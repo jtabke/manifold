@@ -26,14 +26,18 @@ process.on("message", async (msg) => {
   process.stdout.write = capture;
   process.stderr.write = capture;
   let code = 0;
+  let hasUnhandled = false;
   let unhandled;
   const onReject = (reason) => {
-    unhandled = reason;
+    if (!hasUnhandled) {
+      hasUnhandled = true;
+      unhandled = reason;
+    }
   };
   process.on("unhandledRejection", onReject);
   try {
     await import(`${pathToFileURL(msg.file).href}?run=${msg.seq}`);
-    if (unhandled) throw unhandled;
+    if (hasUnhandled) throw unhandled;
   } catch (error) {
     code = 1;
     buffer += `\n${format(error)}\n`;

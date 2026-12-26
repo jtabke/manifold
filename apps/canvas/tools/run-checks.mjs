@@ -345,22 +345,15 @@ export const checks = names.map((name) => {
     name.endsWith("-browser.mjs") || name === "check-equation-editing.mjs"
       ? "browser"
       : "local";
-  const diagnostic = false;
   // This acceptance check launches real CLI subprocesses and keeps a two-minute budget.
   const cliSequence = name === "check-agent-cli.mjs";
   return {
     name,
     mode,
-    diagnostic,
+    diagnostic: false,
     isolated: mode !== "local" || isolatedLocalChecks.has(name),
     weight: checkWeights[name] ?? (mode === "browser" ? 5 : 1),
-    timeoutMs: diagnostic
-      ? 900000
-      : mode === "browser"
-        ? 300000
-        : cliSequence
-          ? 120000
-          : 60000,
+    timeoutMs: mode === "browser" ? 300000 : cliSequence ? 120000 : 60000,
   };
 });
 

@@ -491,103 +491,90 @@ def list_capabilities() -> dict[str, Any]:
     }
 
 
-def _validate_inputs(
-    spec: dict[str, Any], raw_inputs: Any
+def _validate_ports(
+    spec: dict[str, Any], raw_values: Any, *, is_input: bool
 ) -> dict[str, Any]:
-    if not isinstance(raw_inputs, dict):
-        raise ExternalComputeError(
-            "Request 'inputs' must be an object", status="rejected"
+    status = "rejected" if is_input else "error"
+    port_key = "inputs" if is_input else "outputs"
+    if not isinstance(raw_values, dict):
+        msg = (
+            "Request 'inputs' must be an object"
+            if is_input
+            else "Adapter returned non-object outputs"
         )
-    ports_by_name = {p["name"]: p for p in spec["inputs"]}
-    unknown = sorted(set(raw_inputs.keys()) - set(ports_by_name.keys()))
+        raise ExternalComputeError(msg, status=status)
+    ports = spec[port_key]
+    ports_by_name = {p["name"]: p for p in ports}
+    unknown = sorted(set(raw_values.keys()) - set(ports_by_name.keys()))
     if unknown:
-        raise ExternalComputeError(
-            f"Unknown input port(s): {', '.join(unknown)}", status="rejected"
+        prefix = (
+            "Unknown input port(s)"
+            if is_input
+            else "Adapter returned undeclared output port(s)"
         )
+        raise ExternalComputeError(f"{prefix}: {', '.join(unknown)}", status=status)
     validated: dict[str, Any] = {}
-    for port in spec["inputs"]:
+    for port in ports:
         name = port["name"]
-        if name not in raw_inputs:
+        if name not in raw_values:
             if port.get("optional"):
-                if "default" in port:
+                if is_input and "default" in port:
                     validated[name] = (
                         list(port["default"])
                         if port["kind"] == "vector"
                         else float(port["default"])
                     )
                 continue
-            raise ExternalComputeError(
-                f"Missing required input port '{name}'", status="rejected"
+            missing_msg = (
+                f"Missing required input port '{name}'"
+                if is_input
+                else f"Adapter omitted required output port '{name}'"
             )
-        val = raw_inputs[name]
-        if port["kind"] == "vector":
+            raise ExternalComputeError(missing_msg, status=status)
+        val = raw_values[name]
+        kind = port["kind"]
+        if kind == "vector":
             validated[name] = _finite_vector(
                 val,
                 name,
                 min_val=port.get("min"),
                 max_val=port.get("max"),
-                status="rejected",
+                status=status,
             )
-        elif port["kind"] == "file":
-            validated[name] = _validate_file_ref(val, name, status="rejected")
-        elif port["kind"] == "field":
-            validated[name] = _validate_field_ref(val, name, status="rejected")
+        elif kind == "file":
+            validated[name] = _validate_file_ref(val, name, status=status)
+        elif kind == "field":
+            validated[name] = _validate_field_ref(val, name, status=status)
         else:
             validated[name] = _finite_number(
                 val,
                 name,
                 min_val=port.get("min"),
                 max_val=port.get("max"),
-                status="rejected",
+                status=status,
             )
     return validated
 
 
-def _validate_outputs(
-    spec: dict[str, Any], raw_outputs: Any
+def _error_response(
+    status: str,
+    diagnostic: str,
+    *,
+    adapter_id: str = "",
+    adapter_version: str = "",
+    adapter_digest: str = "",
+    elapsed_ms: float = 0.0,
 ) -> dict[str, Any]:
-    if not isinstance(raw_outputs, dict):
-        raise ExternalComputeError(
-            "Adapter returned non-object outputs", status="error"
-        )
-    ports_by_name = {p["name"]: p for p in spec["outputs"]}
-    unknown = sorted(set(raw_outputs.keys()) - set(ports_by_name.keys()))
-    if unknown:
-        raise ExternalComputeError(
-            f"Adapter returned undeclared output port(s): {', '.join(unknown)}",
-            status="error",
-        )
-    validated: dict[str, Any] = {}
-    for port in spec["outputs"]:
-        name = port["name"]
-        if name not in raw_outputs:
-            if port.get("optional"):
-                continue
-            raise ExternalComputeError(
-                f"Adapter omitted required output port '{name}'", status="error"
-            )
-        val = raw_outputs[name]
-        if port["kind"] == "vector":
-            validated[name] = _finite_vector(
-                val,
-                name,
-                min_val=port.get("min"),
-                max_val=port.get("max"),
-                status="error",
-            )
-        elif port["kind"] == "file":
-            validated[name] = _validate_file_ref(val, name, status="error")
-        elif port["kind"] == "field":
-            validated[name] = _validate_field_ref(val, name, status="error")
-        else:
-            validated[name] = _finite_number(
-                val,
-                name,
-                min_val=port.get("min"),
-                max_val=port.get("max"),
-                status="error",
-            )
-    return validated
+    return {
+        "protocolVersion": PROTOCOL_VERSION,
+        "adapterId": adapter_id,
+        "adapterVersion": adapter_version,
+        "adapterDigest": adapter_digest,
+        "status": status,
+        "diagnostics": [diagnostic],
+        "elapsedMs": elapsed_ms,
+        "physicalValidity": "not-assessed",
+    }
 
 
 def execute_request(payload: Any) -> dict[str, Any]:
@@ -643,7 +630,9 @@ def execute_request(payload: Any) -> dict[str, Any]:
             raise ExternalComputeError(
                 "Request 'options' must be a JSON object", status="rejected"
             )
-        validated_inputs = _validate_inputs(entry.spec, payload.get("inputs"))
+        validated_inputs = _validate_ports(
+            entry.spec, payload.get("inputs"), is_input=True
+        )
         raw_result = entry.handler(validated_inputs, dict(options))
         identity: dict[str, str] = {}
         if isinstance(raw_result, tuple) and len(raw_result) == 3:
@@ -671,7 +660,7 @@ def execute_request(payload: Any) -> dict[str, Any]:
         else:
             raw_outputs = raw_result
             diagnostics = []
-        validated_outputs = _validate_outputs(entry.spec, raw_outputs)
+        validated_outputs = _validate_ports(entry.spec, raw_outputs, is_input=False)
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
         return {
             "protocolVersion": PROTOCOL_VERSION,
@@ -687,28 +676,24 @@ def execute_request(payload: Any) -> dict[str, Any]:
         }
     except ExternalComputeError as exc:
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
-        return {
-            "protocolVersion": PROTOCOL_VERSION,
-            "adapterId": adapter_id,
-            "adapterVersion": adapter_version,
-            "adapterDigest": adapter_digest,
-            "status": exc.status,
-            "diagnostics": [str(exc)],
-            "elapsedMs": elapsed_ms,
-            "physicalValidity": "not-assessed",
-        }
+        return _error_response(
+            exc.status,
+            str(exc),
+            adapter_id=adapter_id,
+            adapter_version=adapter_version,
+            adapter_digest=adapter_digest,
+            elapsed_ms=elapsed_ms,
+        )
     except (ArithmeticError, ValueError, TypeError) as exc:
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
-        return {
-            "protocolVersion": PROTOCOL_VERSION,
-            "adapterId": adapter_id,
-            "adapterVersion": adapter_version,
-            "adapterDigest": adapter_digest,
-            "status": "error",
-            "diagnostics": [f"Adapter computation failed: {exc}"],
-            "elapsedMs": elapsed_ms,
-            "physicalValidity": "not-assessed",
-        }
+        return _error_response(
+            "error",
+            f"Adapter computation failed: {exc}",
+            adapter_id=adapter_id,
+            adapter_version=adapter_version,
+            adapter_digest=adapter_digest,
+            elapsed_ms=elapsed_ms,
+        )
 
 
 _ADAPTERS_MODULE.register_builtin_adapters(register_adapter)
@@ -717,18 +702,14 @@ _ADAPTERS_MODULE.register_builtin_adapters(register_adapter)
 def _write_bounded_json(obj: dict[str, Any]) -> int:
     encoded = _canonical_json(obj)
     if len(encoded.encode("utf-8")) > MAX_RESPONSE_BYTES:
-        fallback = {
-            "protocolVersion": PROTOCOL_VERSION,
-            "adapterId": str(obj.get("adapterId", "")),
-            "adapterVersion": str(obj.get("adapterVersion", "")),
-            "adapterDigest": str(obj.get("adapterDigest", "")),
-            "status": "error",
-            "diagnostics": [
-                f"Response exceeds maximum size of {MAX_RESPONSE_BYTES} bytes"
-            ],
-            "elapsedMs": float(obj.get("elapsedMs", 0.0)),
-            "physicalValidity": "not-assessed",
-        }
+        fallback = _error_response(
+            "error",
+            f"Response exceeds maximum size of {MAX_RESPONSE_BYTES} bytes",
+            adapter_id=str(obj.get("adapterId", "")),
+            adapter_version=str(obj.get("adapterVersion", "")),
+            adapter_digest=str(obj.get("adapterDigest", "")),
+            elapsed_ms=float(obj.get("elapsedMs", 0.0)),
+        )
         sys.stdout.write(_canonical_json(fallback) + "\n")
         sys.stdout.flush()
         return 1
@@ -746,34 +727,15 @@ def main(argv: list[str] | None = None) -> int:
         try:
             payload = _parse_json_strict(raw)
         except ExternalComputeError as exc:
-            _write_bounded_json(
-                {
-                    "protocolVersion": PROTOCOL_VERSION,
-                    "adapterId": "",
-                    "adapterVersion": "",
-                    "adapterDigest": "",
-                    "status": exc.status,
-                    "diagnostics": [str(exc)],
-                    "elapsedMs": 0.0,
-                    "physicalValidity": "not-assessed",
-                }
-            )
+            _write_bounded_json(_error_response(exc.status, str(exc)))
             return 0
         response = execute_request(payload)
         return _write_bounded_json(response)
     _write_bounded_json(
-        {
-            "protocolVersion": PROTOCOL_VERSION,
-            "adapterId": "",
-            "adapterVersion": "",
-            "adapterDigest": "",
-            "status": "rejected",
-            "diagnostics": [
-                "Usage: external_compute.py [--capabilities | --execute]"
-            ],
-            "elapsedMs": 0.0,
-            "physicalValidity": "not-assessed",
-        }
+        _error_response(
+            "rejected",
+            "Usage: external_compute.py [--capabilities | --execute]",
+        )
     )
     return 2
 

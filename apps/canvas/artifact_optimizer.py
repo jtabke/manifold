@@ -700,16 +700,14 @@ def solve(body, *, cancelled=None):
             def _watch():
                 while not done.is_set():
                     remaining = deadline - time.monotonic()
-                    if remaining <= 0:
+                    if remaining <= 0 or (
+                        cancel_event is not None and cancel_event.is_set()
+                    ):
                         if process.poll() is None:
                             process.kill()
                         return
-                    if cancel_event is not None:
-                        if cancel_event.wait(timeout=min(remaining, 0.25)):
-                            if process.poll() is None:
-                                process.kill()
-                            return
-                    elif done.wait(timeout=remaining):
+                    timeout = remaining if cancel_event is None else min(remaining, 0.02)
+                    if done.wait(timeout=timeout):
                         return
 
             watcher = threading.Thread(target=_watch, daemon=True)

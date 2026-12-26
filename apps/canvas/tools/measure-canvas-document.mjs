@@ -9,7 +9,6 @@ import { CanvasDocument } from "../src/regions/app/canvasDocument.ts";
 import { RegionSession, semanticKey } from "../src/regions/document.ts";
 import {
   archive,
-  restore,
   decodeWorkspace,
   makeArtifact,
   prepare,

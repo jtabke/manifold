@@ -4,7 +4,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { cpus, platform, release, arch } from "node:os";
 import * as f from "@manifold/foundation";
-import { RegionSession } from "../src/regions/document.ts";
 import {
   restore,
   prepare,

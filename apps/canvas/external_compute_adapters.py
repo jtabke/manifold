@@ -1,6 +1,6 @@
 """Built-in engineering domain adapters for Manifold's local Python compute worker.
 
-Provides the 8 sanctioned, deterministic domain adapters registered by
+Provides the 9 sanctioned, deterministic domain adapters registered by
 `external_compute.py`:
 - `atmosphere.isa`: ISA 1976 Standard Atmosphere (0-86 km)
 - `root.brent`: Brent's method / Colebrook-White pipe friction factor solver
@@ -10,6 +10,7 @@ Provides the 8 sanctioned, deterministic domain adapters registered by
 - `cad.solid`: Parametric 3D solid mass properties (CadQuery or analytical formulas)
 - `circuit.ac`: CCM buck converter & AC series RLC phasor analyzer (optional ngspice)
 - `catalog.normalize`: Deterministic CSV / numeric vector BOM normalizer
+- `fea.plate_2d`: Steady-state 2D finite-difference thermal conduction plate solver (field + VTK)
 
 Security posture:
 - Pure explicit functions only: no `eval`, `exec`, `compile`, or request-driven imports.

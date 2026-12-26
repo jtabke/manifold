@@ -140,8 +140,9 @@ class PythonModels:
         self._workers: dict[str, tuple[str, _Worker]] = {}
         self._sources: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
         self._lock = threading.Lock()
+        self._closed = False
         self._busy: dict[str, threading.Lock] = {}
-        self._running: dict[str, tuple[float, _Worker]] = {}
+        self._running: dict[str, dict[str, tuple[float, _Worker]]] = {}
         self._artifacts: OrderedDict[str, tuple[int, Any]] = OrderedDict()
         self._artifact_bytes = 0
 
@@ -385,15 +386,22 @@ class PythonModels:
             except (ModelError, OSError) as exc:
                 models.append({"id": model_id, "error": str(exc)})
         now = time.perf_counter()
+        with self._lock:
+            running_snapshot = [
+                (model, list(by_fidelity.values()))
+                for model, by_fidelity in self._running.items()
+            ]
         # Short runs are over before anyone could read about them.
-        running = {
-            model: {
-                "seconds": int(now - started),
-                **({"progress": worker.progress} if worker.progress is not None else {}),
-            }
-            for model, (started, worker) in list(self._running.items())
-            if now - started > 1
-        }
+        running: dict[str, dict[str, Any]] = {}
+        for model, entries in running_snapshot:
+            visible = [(started, worker) for started, worker in entries if now - started > 1]
+            if not visible:
+                continue
+            started, worker = min(visible, key=lambda item: item[0])
+            info: dict[str, Any] = {"seconds": int(now - started)}
+            if worker.progress is not None:
+                info["progress"] = worker.progress
+            running[model] = info
         return {
             "folder": str(self.root),
             "models": models,
@@ -403,12 +411,17 @@ class PythonModels:
     def stop(self, body: dict[str, Any]) -> dict[str, Any]:
         """End a run. The next one starts the model again."""
         model = body.get("model")
-        run = self._running.get(model) if isinstance(model, str) else None
-        if run:
-            run[1].stopped = True
+        with self._lock:
+            workers = (
+                [worker for _, worker in self._running.get(model, {}).values()]
+                if isinstance(model, str)
+                else []
+            )
+        for worker in workers:
+            worker.stopped = True
             with contextlib.suppress(OSError):
-                run[1].process.kill()
-        return {"stopped": run is not None}
+                worker.process.kill()
+        return {"stopped": bool(workers)}
 
     def source(self, body: dict[str, Any]) -> dict[str, Any]:
         """The code that one approval covers, main file first."""
@@ -569,23 +582,51 @@ class PythonModels:
             elapsed_ms = 0.0
             raw_results: list[Any] = []
             if prepared_calls:
-                loaded = self._workers.get(worker_key)
-                if loaded and (loaded[0] != sha256 or not loaded[1].alive):
-                    loaded[1].close()
-                    loaded = None
+                with self._lock:
+                    if self._closed:
+                        raise ModelError("The models folder was closed.", 409)
+                    loaded = self._workers.get(worker_key)
+                    if loaded and (loaded[0] != sha256 or not loaded[1].alive):
+                        self._workers.pop(worker_key, None)
+                        stale_worker = loaded[1]
+                        loaded = None
+                    else:
+                        stale_worker = None
+                if stale_worker is not None:
+                    stale_worker.close()
+                new_worker: _Worker | None = None
                 if loaded is None:
-                    worker = _Worker(file, function, self.timeout_s)
+                    new_worker = _Worker(file, function, self.timeout_s)
                     # The code must not have changed between the check and the load.
                     if self._digest(file, base_function) != sha256:
-                        worker.close()
+                        new_worker.close()
                         raise ModelError("The code changed. Review it and run it again.", 409)
-                    loaded = self._workers[worker_key] = (sha256, worker)
+                    loaded = (sha256, new_worker)
                 started = time.perf_counter()
-                self._running[body["model"]] = (started, loaded[1])
+                closed_before_start = False
+                with self._lock:
+                    if self._closed:
+                        closed_before_start = True
+                    else:
+                        if new_worker is not None:
+                            self._workers[worker_key] = loaded
+                        self._running.setdefault(body["model"], {})[fidelity] = (
+                            started,
+                            loaded[1],
+                        )
+                if closed_before_start:
+                    if new_worker is not None:
+                        new_worker.close()
+                    raise ModelError("The models folder was closed.", 409)
                 try:
                     raw_results = loaded[1].evaluate([c for _, c, _ in prepared_calls], timeout_s)
                 finally:
-                    self._running.pop(body["model"], None)
+                    with self._lock:
+                        active = self._running.get(body["model"])
+                        if active is not None:
+                            active.pop(fidelity, None)
+                            if not active:
+                                self._running.pop(body["model"], None)
                 elapsed_ms = (time.perf_counter() - started) * 1000
             per_call_ms = elapsed_ms / len(prepared_calls) if prepared_calls else 0.0
             model_ms = elapsed_ms + cached_model_ms
@@ -644,6 +685,15 @@ class PythonModels:
         return {"models": [m for m in self.list()["models"] if m.get("file") == name]}
 
     def close(self) -> None:
-        for _, worker in self._workers.values():
+        with self._lock:
+            self._closed = True
+            workers = [worker for _, worker in self._workers.values()]
+            self._workers.clear()
+            running_workers = [
+                worker
+                for by_fidelity in self._running.values()
+                for _, worker in by_fidelity.values()
+            ]
+        for worker in {*workers, *running_workers}:
+            worker.stopped = True
             worker.close()
-        self._workers.clear()

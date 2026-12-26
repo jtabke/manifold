@@ -1,6 +1,7 @@
 """Serve the engineering canvas and its bounded Python plot sampler locally."""
 
 import argparse
+from collections.abc import Callable
 import contextlib
 import gzip
 import hashlib
@@ -16,6 +17,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, TypeVar
 from urllib.parse import urlparse
 
 from artifact_optimizer import BackendUnavailable
@@ -82,12 +84,28 @@ def _reject_non_finite_json(token: str) -> None:
     raise ValueError(f"Non-finite JSON constant '{token}' is not allowed")
 
 
+_T = TypeVar("_T")
+
+
 def _resolve_external_adapter_version(adapter_id: object) -> str:
     if not isinstance(adapter_id, str):
         return ""
     caps = list_external_compute_capabilities()
     matches = [adapter["version"] for adapter in caps["adapters"] if adapter["id"] == adapter_id]
     return matches[-1] if matches else ""
+
+
+def _build_external_worker_payload(
+    body: dict[str, Any], adapter_version: str
+) -> dict[str, Any]:
+    """Build the normalized worker payload dict for an external compute execution/job."""
+    return {
+        "protocolVersion": body.get("protocolVersion", EXTERNAL_COMPUTE_PROTOCOL_VERSION),
+        "adapterId": body.get("adapterId"),
+        "adapterVersion": adapter_version,
+        "inputs": body.get("inputs"),
+        "options": {} if body.get("options") is None else body.get("options"),
+    }
 
 
 def _is_compressible(content_type: str) -> bool:
@@ -172,13 +190,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": str(error)}, 503)
 
     def optimizer_request(self, action: str) -> None:
+        if not self._require_local_origin():
+            return
         try:
-            host = self.headers.get("Host", "")
-            allowed_hosts, origins = self._allowed_hosts_and_origins()
-            if (host not in allowed_hosts
-                    or (self.headers.get("Origin") and self.headers["Origin"] not in origins)):
-                self.send_json({"error": "Use the local canvas origin"}, 403)
-                return
             if action == "capability":
                 self.send_json({"backend": self.server.optimizer.capability()})
                 return
@@ -208,11 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": str(error)}, 400)
 
     def external_compute_request(self, action: str) -> None:
-        host = self.headers.get("Host", "")
-        allowed_hosts, origins = self._allowed_hosts_and_origins()
-        origin = self.headers.get("Origin")
-        if host not in allowed_hosts or (origin is not None and origin not in origins):
-            self.send_json({"error": "Use the local canvas origin"}, 403)
+        if not self._require_local_origin():
             return
         if action == "capabilities":
             caps = list_external_compute_capabilities()
@@ -229,39 +239,10 @@ class Handler(BaseHTTPRequestHandler):
             }
             self.send_json(caps)
             return
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if (not 0 < length <= EXTERNAL_COMPUTE_MAX_REQUEST_BYTES
-                    or not _is_json_content_type(self.headers.get("Content-Type"))
-                    or self.headers.get("Transfer-Encoding")):
-                raise ValueError(
-                    f"Expected a bounded JSON request (1..{EXTERNAL_COMPUTE_MAX_REQUEST_BYTES} bytes)"
-                )
-            self.connection.settimeout(5)
-            raw = self.rfile.read(length)
-            body = json.loads(raw, parse_constant=_reject_non_finite_json)
-            if not isinstance(body, dict):
-                raise ValueError("Request payload must be a JSON object")
-            allowed_fields = {
-                "protocolVersion",
-                "adapterId",
-                "adapterVersion",
-                "inputs",
-                "options",
-                "allowExecution",
-                "timeoutMs",
-            }
-            extra_fields = sorted(set(body.keys()) - allowed_fields)
-            if extra_fields:
-                raise ValueError(f"Unsupported request field(s): {', '.join(extra_fields)}")
-            if body.get("allowExecution") is not True:
-                self.send_json(
-                    {
-                        "error": "Explicit human execution approval (allowExecution: true) is required."
-                    },
-                    403,
-                )
-                return
+
+        def _prepare_execute(
+            body: dict[str, Any], adapter_version: str
+        ) -> tuple[float, bytes]:
             timeout_s = 15.0
             if "timeoutMs" in body and body["timeoutMs"] is not None:
                 raw_timeout = body["timeoutMs"]
@@ -272,27 +253,28 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     raise ValueError("timeoutMs must be a positive finite number")
                 timeout_s = min(float(raw_timeout) / 1000.0, 60.0)
-            adapter_version = (
-                body["adapterVersion"]
-                if "adapterVersion" in body and body["adapterVersion"] is not None
-                else _resolve_external_adapter_version(body.get("adapterId"))
-            )
-            worker_payload = {
-                "protocolVersion": body.get("protocolVersion", EXTERNAL_COMPUTE_PROTOCOL_VERSION),
-                "adapterId": body.get("adapterId"),
-                "adapterVersion": adapter_version,
-                "inputs": body.get("inputs"),
-                "options": {} if body.get("options") is None else body.get("options"),
-            }
+            worker_payload = _build_external_worker_payload(body, adapter_version)
             stdin_bytes = json.dumps(worker_payload, allow_nan=False).encode("utf-8")
             if len(stdin_bytes) > EXTERNAL_COMPUTE_MAX_REQUEST_BYTES:
                 raise ValueError("Encoded compute request exceeds maximum size")
-        except TimeoutError:
-            self.send_json({"error": "External compute request body deadline exceeded"}, 408)
+            return timeout_s, stdin_bytes
+
+        prepared = self._handle_external_compute_submit(
+            {
+                "protocolVersion",
+                "adapterId",
+                "adapterVersion",
+                "inputs",
+                "options",
+                "allowExecution",
+                "timeoutMs",
+            },
+            _prepare_execute,
+            timeout_message="External compute request body deadline exceeded",
+        )
+        if prepared is None:
             return
-        except (ValueError, TypeError, RecursionError, UnicodeDecodeError) as error:
-            self.send_json({"error": str(error)}, 400)
-            return
+        timeout_s, stdin_bytes = prepared
 
         if not self.server.external_compute_slots.acquire(blocking=False):
             self.send_json(
@@ -410,6 +392,39 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Request payload must be a JSON object")
         return body
 
+    def _handle_external_compute_submit(
+        self,
+        allowed_fields: set[str],
+        on_approved: Callable[[dict[str, Any], str], _T],
+        *,
+        timeout_message: str = "Request body deadline exceeded",
+    ) -> _T | None:
+        """Validate, authorize, and dispatch an external compute submission body."""
+        try:
+            body = self._read_bounded_json_body(EXTERNAL_COMPUTE_MAX_REQUEST_BYTES)
+            extra = sorted(set(body.keys()) - allowed_fields)
+            if extra:
+                raise ValueError(f"Unsupported request field(s): {', '.join(extra)}")
+            if body.get("allowExecution") is not True:
+                self.send_json(
+                    {
+                        "error": "Explicit human execution approval (allowExecution: true) is required."
+                    },
+                    403,
+                )
+                return None
+            adapter_version = (
+                body["adapterVersion"]
+                if "adapterVersion" in body and body["adapterVersion"] is not None
+                else _resolve_external_adapter_version(body.get("adapterId"))
+            )
+            return on_approved(body, adapter_version)
+        except TimeoutError:
+            self.send_json({"error": timeout_message}, 408)
+        except (ValueError, TypeError, RecursionError, UnicodeDecodeError) as error:
+            self.send_json({"error": str(error)}, 400)
+        return None
+
     def external_compute_job_request(
         self, action: str, target_id: str | None = None
     ) -> None:
@@ -431,9 +446,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(job, 200)
             return
         if action == "submit":
-            try:
-                body = self._read_bounded_json_body(EXTERNAL_COMPUTE_MAX_REQUEST_BYTES)
-                allowed_fields = {
+            def _submit_job(body: dict[str, Any], adapter_version: str) -> None:
+                worker_payload = _build_external_worker_payload(body, adapter_version)
+                job = mgr.submit_job(
+                    worker_payload,
+                    timeout_ms=body.get("timeoutMs"),
+                    bypass_cache=bool(body.get("bypassCache", False)),
+                )
+                self.send_json(job, 202)
+
+            self._handle_external_compute_submit(
+                {
                     "protocolVersion",
                     "adapterId",
                     "adapterVersion",
@@ -442,42 +465,9 @@ class Handler(BaseHTTPRequestHandler):
                     "allowExecution",
                     "timeoutMs",
                     "bypassCache",
-                }
-                extra = sorted(set(body.keys()) - allowed_fields)
-                if extra:
-                    raise ValueError(f"Unsupported request field(s): {', '.join(extra)}")
-                if body.get("allowExecution") is not True:
-                    self.send_json(
-                        {
-                            "error": "Explicit human execution approval (allowExecution: true) is required."
-                        },
-                        403,
-                    )
-                    return
-                adapter_version = (
-                    body["adapterVersion"]
-                    if "adapterVersion" in body and body["adapterVersion"] is not None
-                    else _resolve_external_adapter_version(body.get("adapterId"))
-                )
-                worker_payload = {
-                    "protocolVersion": body.get(
-                        "protocolVersion", EXTERNAL_COMPUTE_PROTOCOL_VERSION
-                    ),
-                    "adapterId": body.get("adapterId"),
-                    "adapterVersion": adapter_version,
-                    "inputs": body.get("inputs"),
-                    "options": {} if body.get("options") is None else body.get("options"),
-                }
-                job = mgr.submit_job(
-                    worker_payload,
-                    timeout_ms=body.get("timeoutMs"),
-                    bypass_cache=bool(body.get("bypassCache", False)),
-                )
-                self.send_json(job, 202)
-            except TimeoutError:
-                self.send_json({"error": "Request body deadline exceeded"}, 408)
-            except (ValueError, TypeError, RecursionError, UnicodeDecodeError) as error:
-                self.send_json({"error": str(error)}, 400)
+                },
+                _submit_job,
+            )
             return
         self.send_json({"error": "Unknown job action"}, 404)
 
@@ -502,36 +492,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(sweep, 200)
             return
         if action == "submit":
-            try:
-                body = self._read_bounded_json_body(EXTERNAL_COMPUTE_MAX_REQUEST_BYTES)
-                allowed_fields = {
-                    "protocolVersion",
-                    "adapterId",
-                    "adapterVersion",
-                    "points",
-                    "options",
-                    "allowExecution",
-                    "timeoutMs",
-                }
-                extra = sorted(set(body.keys()) - allowed_fields)
-                if extra:
-                    raise ValueError(f"Unsupported request field(s): {', '.join(extra)}")
-                if body.get("allowExecution") is not True:
-                    self.send_json(
-                        {
-                            "error": "Explicit human execution approval (allowExecution: true) is required."
-                        },
-                        403,
-                    )
-                    return
+            def _submit_sweep(body: dict[str, Any], adapter_version: str) -> None:
                 adapter_id = body.get("adapterId")
                 if not isinstance(adapter_id, str) or not adapter_id:
                     raise ValueError("adapterId must be a non-empty string")
-                adapter_version = (
-                    body["adapterVersion"]
-                    if "adapterVersion" in body and body["adapterVersion"] is not None
-                    else _resolve_external_adapter_version(adapter_id)
-                )
                 sweep = mgr.submit_sweep(
                     protocol_version=body.get(
                         "protocolVersion", EXTERNAL_COMPUTE_PROTOCOL_VERSION
@@ -543,10 +507,19 @@ class Handler(BaseHTTPRequestHandler):
                     timeout_ms=body.get("timeoutMs"),
                 )
                 self.send_json(sweep, 202)
-            except TimeoutError:
-                self.send_json({"error": "Request body deadline exceeded"}, 408)
-            except (ValueError, TypeError, RecursionError, UnicodeDecodeError) as error:
-                self.send_json({"error": str(error)}, 400)
+
+            self._handle_external_compute_submit(
+                {
+                    "protocolVersion",
+                    "adapterId",
+                    "adapterVersion",
+                    "points",
+                    "options",
+                    "allowExecution",
+                    "timeoutMs",
+                },
+                _submit_sweep,
+            )
             return
         self.send_json({"error": "Unknown sweep action"}, 404)
 
@@ -603,11 +576,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"error": "Unknown artifact action"}, 404)
 
     def project_request(self) -> None:
-        host = self.headers.get("Host", "")
-        allowed_hosts, origins = self._allowed_hosts_and_origins()
-        origin = self.headers.get("Origin")
-        if host not in allowed_hosts or (origin is not None and origin not in origins):
-            self.send_json({"error": "Use the local canvas origin"}, 403)
+        if not self._require_local_origin():
             return
         project_dir: Path | None = self.server.project_dir
         if project_dir is None:
@@ -649,7 +618,8 @@ class Handler(BaseHTTPRequestHandler):
         if not target.is_file():
             return 404, {"error": "Configured watch path is not a regular file."}
         mtime_ms = int(st.st_mtime_ns // 1_000_000)
-        if st.st_size > _DSL_SYNC_MAX_READ_BYTES:
+
+        def _oversized_response() -> tuple[int, dict]:
             if include_text:
                 return 413, {"error": "Watched DSL file exceeds 1 MiB limit."}
             return 200, {
@@ -659,18 +629,13 @@ class Handler(BaseHTTPRequestHandler):
                 "mtimeMs": mtime_ms,
                 "sha256": None,
             }
+
+        if st.st_size > _DSL_SYNC_MAX_READ_BYTES:
+            return _oversized_response()
         with target.open("rb") as stream:
             raw = stream.read(_DSL_SYNC_MAX_READ_BYTES + 1)
         if len(raw) > _DSL_SYNC_MAX_READ_BYTES:
-            if include_text:
-                return 413, {"error": "Watched DSL file exceeds 1 MiB limit."}
-            return 200, {
-                "enabled": True,
-                "filename": target.name,
-                "exists": True,
-                "mtimeMs": mtime_ms,
-                "sha256": None,
-            }
+            return _oversized_response()
         digest = hashlib.sha256(raw).hexdigest()
         if not include_text:
             return 200, {
@@ -708,11 +673,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
     def dsl_sync_request(self, action: str) -> None:
-        host = self.headers.get("Host", "")
-        allowed_hosts, origins = self._allowed_hosts_and_origins()
-        origin = self.headers.get("Origin")
-        if host not in allowed_hosts or (origin is not None and origin not in origins):
-            self.send_json({"error": "Use the local canvas origin"}, 403)
+        if not self._require_local_origin():
             return
         target: Path | None = self.server.watch_dsl_path
         if action == "status":
@@ -742,20 +703,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         # action == "push"
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if (
-                not 0 < length <= _DSL_SYNC_MAX_REQUEST_BYTES
-                or not _is_json_content_type(self.headers.get("Content-Type"))
-                or self.headers.get("Transfer-Encoding")
-            ):
-                raise ValueError(
-                    f"Expected a bounded JSON request (1..{_DSL_SYNC_MAX_REQUEST_BYTES} bytes)"
-                )
-            self.connection.settimeout(5)
-            raw = self.rfile.read(length)
-            body = json.loads(raw, parse_constant=_reject_non_finite_json)
-            if not isinstance(body, dict):
-                raise ValueError("Request payload must be a JSON object")
+            body = self._read_bounded_json_body(_DSL_SYNC_MAX_REQUEST_BYTES)
             extra_fields = sorted(set(body.keys()) - {"dsl", "expectedSha256"})
             if extra_fields:
                 raise ValueError(f"Unsupported request field(s): {', '.join(extra_fields)}")

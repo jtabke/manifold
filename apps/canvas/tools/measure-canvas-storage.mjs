@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { cpus, platform, release, arch } from "node:os";
 import * as f from "@manifold/foundation";
-import { RegionSession } from "../src/regions/document.ts";
 import { makeArtifact, prepare, acceptData } from "../src/regions/artifacts.ts";
 import { canvasLocalStore } from "../src/regions/app/canvasLocalStore.ts";
 import { canvasSourceDigest } from "./canvas-source-digest.mjs";

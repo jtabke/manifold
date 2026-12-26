@@ -299,14 +299,37 @@ function parse(args) {
   for (const name of ["expansion", "improvement-inputs"])
     if (options[name] !== undefined && !options.improvements)
       fail(`--${name} requires --improvements`);
-  if (options.expansion !== undefined) {
+  const parseNonnegativeFloat = (
+    value,
+    message,
+    { min = 0, exclusiveMin = false, max = Infinity } = {},
+  ) => {
+    const number = Number(value);
     if (
-      !/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(options.expansion) ||
-      !Number.isFinite(Number(options.expansion))
+      !/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) ||
+      !Number.isFinite(number) ||
+      (exclusiveMin ? number <= min : number < min) ||
+      number > max
     )
-      fail("--expansion expects a finite nonnegative fraction");
-    options.expansion = Number(options.expansion);
-  }
+      fail(message);
+    return number;
+  };
+  const parseBoundedInt = (value, min, max, message) => {
+    const number = Number(value);
+    if (
+      !/^\d+$/.test(value) ||
+      !Number.isSafeInteger(number) ||
+      number < min ||
+      number > max
+    )
+      fail(message);
+    return number;
+  };
+  if (options.expansion !== undefined)
+    options.expansion = parseNonnegativeFloat(
+      options.expansion,
+      "--expansion expects a finite nonnegative fraction",
+    );
   if (options["improvement-inputs"] !== undefined)
     options["improvement-inputs"] = options["improvement-inputs"].split(",");
   if (options.adaptive && !options.problem)
@@ -336,14 +359,13 @@ function parse(args) {
       );
     options[name] = Number(options[name]);
   }
-  if (
-    options["timeout-ms"] !== undefined &&
-    (!/^\d+$/.test(options["timeout-ms"]) ||
-      !Number.isSafeInteger(Number(options["timeout-ms"])) ||
-      Number(options["timeout-ms"]) < 1 ||
-      Number(options["timeout-ms"]) > 2147483647)
-  )
-    fail("--timeout-ms must be an integer between 1 and 2147483647");
+  if (options["timeout-ms"] !== undefined)
+    options["timeout-ms"] = parseBoundedInt(
+      options["timeout-ms"],
+      1,
+      2147483647,
+      "--timeout-ms must be an integer between 1 and 2147483647",
+    );
   if (options["max-evaluations"] !== undefined) {
     if (
       !/^\d{1,7}$/.test(options["max-evaluations"]) ||
@@ -371,49 +393,32 @@ function parse(args) {
       if (options.format === "markdown" && options.json)
         fail("Choose --format markdown or --json.");
     }
-    if (options["min-yield"] !== undefined) {
-      if (
-        !/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(
-          options["min-yield"],
-        ) ||
-        !Number.isFinite(Number(options["min-yield"])) ||
-        Number(options["min-yield"]) < 0 ||
-        Number(options["min-yield"]) > 100
-      )
-        fail("--min-yield must be a finite percentage in [0, 100]");
-      options["min-yield"] = Number(options["min-yield"]);
-    }
-    if (options["yield-sigma"] !== undefined) {
-      if (
-        !/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(
-          options["yield-sigma"],
-        ) ||
-        !Number.isFinite(Number(options["yield-sigma"])) ||
-        Number(options["yield-sigma"]) <= 0 ||
-        Number(options["yield-sigma"]) > 100
-      )
-        fail("--yield-sigma must be a finite percentage in (0, 100]");
-      options["yield-sigma"] = Number(options["yield-sigma"]);
-    }
-    if (options["yield-samples"] !== undefined) {
-      if (
-        !/^\d+$/.test(options["yield-samples"]) ||
-        !Number.isSafeInteger(Number(options["yield-samples"])) ||
-        Number(options["yield-samples"]) < 10 ||
-        Number(options["yield-samples"]) > 5000
-      )
-        fail("--yield-samples must be an integer between 10 and 5000");
-      options["yield-samples"] = Number(options["yield-samples"]);
-    }
-    if (options["yield-seed"] !== undefined) {
-      if (
-        !/^\d+$/.test(options["yield-seed"]) ||
-        !Number.isSafeInteger(Number(options["yield-seed"])) ||
-        Number(options["yield-seed"]) > 2147483647
-      )
-        fail("--yield-seed must be an integer between 0 and 2147483647");
-      options["yield-seed"] = Number(options["yield-seed"]);
-    }
+    if (options["min-yield"] !== undefined)
+      options["min-yield"] = parseNonnegativeFloat(
+        options["min-yield"],
+        "--min-yield must be a finite percentage in [0, 100]",
+        { max: 100 },
+      );
+    if (options["yield-sigma"] !== undefined)
+      options["yield-sigma"] = parseNonnegativeFloat(
+        options["yield-sigma"],
+        "--yield-sigma must be a finite percentage in (0, 100]",
+        { exclusiveMin: true, max: 100 },
+      );
+    if (options["yield-samples"] !== undefined)
+      options["yield-samples"] = parseBoundedInt(
+        options["yield-samples"],
+        10,
+        5000,
+        "--yield-samples must be an integer between 10 and 5000",
+      );
+    if (options["yield-seed"] !== undefined)
+      options["yield-seed"] = parseBoundedInt(
+        options["yield-seed"],
+        0,
+        2147483647,
+        "--yield-seed must be an integer between 0 and 2147483647",
+      );
   }
   return { command, options, paths };
 }
@@ -646,9 +651,6 @@ async function main() {
       owners.push(workspace);
       return workspace;
     }
-    async function loadCiWorkspace(path) {
-      return load(path, true);
-    }
     if (options.models && command !== "external") {
       const { setLiveModelHost } = await import("../src/regions/liveModels.ts");
       liveModels = openLiveModels(options.models, {
@@ -661,9 +663,7 @@ async function main() {
     }
     const workspace =
       paths.length && command !== "check-model"
-        ? command === "ci-check"
-          ? await loadCiWorkspace(paths[0])
-          : await load(paths[0])
+        ? await load(paths[0], command === "ci-check")
         : undefined;
     let data;
     switch (command) {

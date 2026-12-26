@@ -15,7 +15,6 @@ import re
 import struct
 import tempfile
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -115,6 +114,14 @@ class ArtifactStore:
                     pass
             total -= sz
 
+    def _atomic_write_bytes(self, target: Path, data: bytes) -> None:
+        tmp = self.root / f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            tmp.write_bytes(data)
+            os.replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
+
     def put_bytes(
         self,
         data: bytes,
@@ -143,17 +150,14 @@ class ArtifactStore:
             "sha256": digest,
         }
         with self._lock:
-            self._evict_if_needed(len(raw))
             dp = self._data_path(digest)
             mp = self._meta_path(digest)
             if not dp.exists():
-                tmp = self.root / f".{digest}.{os.getpid()}.{threading.get_ident()}.tmp"
-                try:
-                    tmp.write_bytes(raw)
-                    os.replace(tmp, dp)
-                finally:
-                    tmp.unlink(missing_ok=True)
-            mp.write_text(json.dumps(meta, sort_keys=True), encoding="utf-8")
+                self._evict_if_needed(len(raw))
+                self._atomic_write_bytes(dp, raw)
+            self._atomic_write_bytes(
+                mp, json.dumps(meta, sort_keys=True).encode("utf-8")
+            )
         return meta
 
     def put_field(
@@ -225,7 +229,7 @@ class ArtifactStore:
             "preview": preview,
         }
 
-    def get_meta(self, artifact_id: str) -> dict[str, Any] | None:
+    def _get_meta_locked(self, artifact_id: str) -> dict[str, Any] | None:
         if not is_valid_artifact_id(artifact_id):
             return None
         mp = self._meta_path(artifact_id)
@@ -237,7 +241,10 @@ class ArtifactStore:
                 return json.loads(mp.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 pass
-        st = dp.stat()
+        try:
+            st = dp.stat()
+        except OSError:
+            return None
         return {
             "kind": "file",
             "artifactId": artifact_id,
@@ -247,20 +254,32 @@ class ArtifactStore:
             "sha256": artifact_id,
         }
 
+    def get_meta(self, artifact_id: str) -> dict[str, Any] | None:
+        if not is_valid_artifact_id(artifact_id):
+            return None
+        with self._lock:
+            return self._get_meta_locked(artifact_id)
+
     def get_path(self, artifact_id: str) -> Path | None:
         if not is_valid_artifact_id(artifact_id):
             return None
-        dp = self._data_path(artifact_id)
-        return dp if dp.exists() else None
+        with self._lock:
+            dp = self._data_path(artifact_id)
+            return dp if dp.exists() else None
 
     def get_bytes(self, artifact_id: str) -> tuple[bytes, dict[str, Any]] | None:
-        dp = self.get_path(artifact_id)
-        if dp is None:
+        if not is_valid_artifact_id(artifact_id):
             return None
-        meta = self.get_meta(artifact_id)
-        if meta is None:
-            return None
-        return dp.read_bytes(), meta
+        with self._lock:
+            dp = self._data_path(artifact_id)
+            try:
+                raw = dp.read_bytes()
+            except OSError:
+                return None
+            meta = self._get_meta_locked(artifact_id)
+            if meta is None:
+                return None
+            return raw, meta
 
     def close(self) -> None:
         if self._owns_dir:

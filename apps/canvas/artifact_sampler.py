@@ -187,7 +187,7 @@ def execute(body: object) -> dict:
 
     functions = {"sqrt": math.sqrt, "abs": abs, "sin": math.sin, "cos": math.cos, "tan": math.tan, "exp": math.exp, "log": math.log, "log10": math.log10, "min": min, "max": max, "atan2": math.atan2} if body.get("mathVersion") in (2, 3) else {}
     if body.get("mathVersion") == 3:
-        functions.update({name: getattr(math, name) for name in ("asin", "acos", "atan", "sinh", "cosh", "tanh", "floor", "ceil", "cbrt")})
+        functions.update({name: getattr(math, name) for name in ("asin", "acos", "atan", "sinh", "cosh", "tanh", "cbrt")})
         functions.update({"round": scientific_round, "floor": lambda value: scientific_integer(value, False), "ceil": lambda value: scientific_integer(value, True)})
         # Reject nonfinite intermediate function inputs/outputs, even if later arithmetic masks them.
         def checked(fn):

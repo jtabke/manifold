@@ -136,45 +136,35 @@ async function main() {
     ...(artifactsDir ? ["--artifacts-dir", artifactsDir] : []),
   ];
 
-  let groups;
-  let headline;
-  if (smoke) {
-    const smokeChecks = selectChecks(checks, {
-      mode: "browser",
-      requested: UI_SMOKE_CHECKS,
-    });
-    const bins = packChecks(
-      smokeChecks,
-      Math.min(workerCount, smokeChecks.length),
-    ).filter((bin) => bin.length);
-    groups = bins.map((bin, i) => ({
-      label: `smoke-${i + 1}`,
-      args: [...commonArgs, ...bin.map((c) => c.name)],
-    }));
-    headline = `Running ${smokeChecks.length} UI smoke browser checks across ${groups.length} parallel workers...`;
-  } else if (shard) {
-    const shardChecks = selectChecks(checks, { mode: "browser", shard });
-    const bins = packChecks(
-      shardChecks,
-      Math.min(workerCount, shardChecks.length),
-    ).filter((bin) => bin.length);
-    groups = bins.map((bin, i) => ({
-      label: `shard ${shard} worker ${i + 1}/${bins.length} (${bin.length} checks)`,
-      args: [...commonArgs, ...bin.map((c) => c.name)],
-    }));
-    headline = `Running ${shardChecks.length} browser checks for shard ${shard} across ${groups.length} parallel workers...`;
-  } else {
-    const allChecks = selectChecks(checks, { mode: "browser" });
-    const bins = packChecks(
-      allChecks,
-      Math.min(workerCount, allChecks.length),
-    ).filter((bin) => bin.length);
-    groups = bins.map((bin, i) => ({
-      label: `worker ${i + 1}/${bins.length} (${bin.length} checks)`,
-      args: [...commonArgs, ...bin.map((c) => c.name)],
-    }));
-    headline = `Running ${allChecks.length} browser checks across ${groups.length} parallel workers...`;
-  }
+  const mode = smoke
+    ? {
+        select: { mode: "browser", requested: UI_SMOKE_CHECKS },
+        label: (i) => `smoke-${i + 1}`,
+        describe: "UI smoke browser checks",
+      }
+    : shard
+      ? {
+          select: { mode: "browser", shard },
+          label: (i, total, count) =>
+            `shard ${shard} worker ${i + 1}/${total} (${count} checks)`,
+          describe: `browser checks for shard ${shard}`,
+        }
+      : {
+          select: { mode: "browser" },
+          label: (i, total, count) =>
+            `worker ${i + 1}/${total} (${count} checks)`,
+          describe: "browser checks",
+        };
+  const selected = selectChecks(checks, mode.select);
+  const bins = packChecks(
+    selected,
+    Math.min(workerCount, selected.length),
+  ).filter((bin) => bin.length);
+  const groups = bins.map((bin, i) => ({
+    label: mode.label(i, bins.length, bin.length),
+    args: [...commonArgs, ...bin.map((c) => c.name)],
+  }));
+  const headline = `Running ${selected.length} ${mode.describe} across ${groups.length} parallel workers...`;
 
   const servers = [];
   const cleanup = () => {

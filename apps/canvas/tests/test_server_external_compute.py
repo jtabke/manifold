@@ -17,6 +17,49 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from server import CanvasServer
 
 
+def _request_raw(
+    server: CanvasServer,
+    method: str,
+    path: str,
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+    *,
+    timeout: float = 20,
+) -> tuple[int, dict]:
+    connection = HTTPConnection(*server.server_address, timeout=timeout)
+    req_headers = dict(headers or {})
+    try:
+        connection.request(method, path, body, req_headers)
+        response = connection.getresponse()
+        raw = response.read()
+        return response.status, json.loads(raw.decode("utf-8"))
+    finally:
+        connection.close()
+
+
+def _request_json(
+    server: CanvasServer,
+    method: str,
+    path: str,
+    payload: object | None = None,
+    *,
+    origin: str | None = None,
+    host: str | None = None,
+    content_type: str = "application/json",
+    timeout: float = 20,
+) -> tuple[int, dict]:
+    headers: dict[str, str] = {}
+    raw: bytes | None = None
+    if payload is not None:
+        raw = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = content_type
+    if origin is not None:
+        headers["Origin"] = origin
+    if host is not None:
+        headers["Host"] = host
+    return _request_raw(server, method, path, raw, headers, timeout=timeout)
+
+
 class ServerExternalComputeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -37,15 +80,7 @@ class ServerExternalComputeTests(unittest.TestCase):
         body: bytes | None = None,
         headers: dict[str, str] | None = None,
     ) -> tuple[int, dict]:
-        connection = HTTPConnection(*self.server.server_address, timeout=20)
-        req_headers = dict(headers or {})
-        try:
-            connection.request(method, path, body, req_headers)
-            response = connection.getresponse()
-            raw = response.read()
-            return response.status, json.loads(raw.decode("utf-8"))
-        finally:
-            connection.close()
+        return _request_raw(self.server, method, path, body, headers)
 
     def request_json(
         self,
@@ -57,16 +92,15 @@ class ServerExternalComputeTests(unittest.TestCase):
         host: str | None = None,
         content_type: str = "application/json",
     ) -> tuple[int, dict]:
-        headers: dict[str, str] = {}
-        raw: bytes | None = None
-        if payload is not None:
-            raw = json.dumps(payload).encode("utf-8")
-            headers["Content-Type"] = content_type
-        if origin is not None:
-            headers["Origin"] = origin
-        if host is not None:
-            headers["Host"] = host
-        return self.request_raw(method, path, raw, headers)
+        return _request_json(
+            self.server,
+            method,
+            path,
+            payload,
+            origin=origin,
+            host=host,
+            content_type=content_type,
+        )
 
     # ------------------------------------------------------------------
     # Capabilities discovery & origin security
@@ -448,46 +482,6 @@ class ServerExternalComputeTests(unittest.TestCase):
 
 
 class ServerDslSyncTests(unittest.TestCase):
-    def _request_raw(
-        self,
-        server: CanvasServer,
-        method: str,
-        path: str,
-        body: bytes | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> tuple[int, dict]:
-        connection = HTTPConnection(*server.server_address, timeout=10)
-        req_headers = dict(headers or {})
-        try:
-            connection.request(method, path, body, req_headers)
-            response = connection.getresponse()
-            raw = response.read()
-            return response.status, json.loads(raw.decode("utf-8"))
-        finally:
-            connection.close()
-
-    def _request_json(
-        self,
-        server: CanvasServer,
-        method: str,
-        path: str,
-        payload: object | None = None,
-        *,
-        origin: str | None = None,
-        host: str | None = None,
-        content_type: str = "application/json",
-    ) -> tuple[int, dict]:
-        headers: dict[str, str] = {}
-        raw: bytes | None = None
-        if payload is not None:
-            raw = json.dumps(payload).encode("utf-8")
-            headers["Content-Type"] = content_type
-        if origin is not None:
-            headers["Origin"] = origin
-        if host is not None:
-            headers["Host"] = host
-        return self._request_raw(server, method, path, raw, headers)
-
     def _start_server(self, watch_dsl_path: Path | None = None) -> tuple[CanvasServer, threading.Thread]:
         server = CanvasServer(("127.0.0.1", 0), watch_dsl_path=watch_dsl_path)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -502,7 +496,7 @@ class ServerDslSyncTests(unittest.TestCase):
     def test_disabled_dsl_sync_status_pull_push_and_origin_guard(self) -> None:
         server, thread = self._start_server(watch_dsl_path=None)
         try:
-            status, data = self._request_json(server, "GET", "/api/dsl-sync/status")
+            status, data = _request_json(server, "GET", "/api/dsl-sync/status")
             self.assertEqual(status, 200)
             self.assertEqual(
                 data,
@@ -515,10 +509,10 @@ class ServerDslSyncTests(unittest.TestCase):
                 },
             )
 
-            pull_status, _ = self._request_json(server, "GET", "/api/dsl-sync/pull")
+            pull_status, _ = _request_json(server, "GET", "/api/dsl-sync/pull")
             self.assertEqual(pull_status, 404)
 
-            push_status, _ = self._request_json(
+            push_status, _ = _request_json(
                 server,
                 "POST",
                 "/api/dsl-sync/push",
@@ -532,11 +526,11 @@ class ServerDslSyncTests(unittest.TestCase):
                 ("GET", "/api/dsl-sync/pull", None),
                 ("POST", "/api/dsl-sync/push", {"dsl": "input x = 1\n"}),
             ):
-                s_origin, _ = self._request_json(
+                s_origin, _ = _request_json(
                     server, method, path, payload, origin="https://evil.example"
                 )
                 self.assertEqual(s_origin, 403)
-                s_host, _ = self._request_json(
+                s_host, _ = _request_json(
                     server, method, path, payload, host="evil.example:58310"
                 )
                 self.assertEqual(s_host, 403)
@@ -556,7 +550,7 @@ class ServerDslSyncTests(unittest.TestCase):
                 local_origin = f"http://127.0.0.1:{port}"
 
                 # Status reflects watched file metadata
-                st_code, st_data = self._request_json(
+                st_code, st_data = _request_json(
                     server, "GET", "/api/dsl-sync/status", origin=local_origin
                 )
                 self.assertEqual(st_code, 200)
@@ -567,7 +561,7 @@ class ServerDslSyncTests(unittest.TestCase):
                 self.assertEqual(st_data["sha256"], initial_sha)
 
                 # Pull returns UTF-8 text + matching sha256
-                pull_code, pull_data = self._request_json(
+                pull_code, pull_data = _request_json(
                     server, "GET", "/api/dsl-sync/pull", origin=local_origin
                 )
                 self.assertEqual(pull_code, 200)
@@ -577,7 +571,7 @@ class ServerDslSyncTests(unittest.TestCase):
                 self.assertEqual(pull_data["dsl"], initial_dsl)
 
                 # Foreign origin/host rejected with 403 without writing to disk
-                bad_origin_code, _ = self._request_json(
+                bad_origin_code, _ = _request_json(
                     server,
                     "POST",
                     "/api/dsl-sync/push",
@@ -585,7 +579,7 @@ class ServerDslSyncTests(unittest.TestCase):
                     origin="https://evil.example",
                 )
                 self.assertEqual(bad_origin_code, 403)
-                bad_host_code, _ = self._request_json(
+                bad_host_code, _ = _request_json(
                     server,
                     "POST",
                     "/api/dsl-sync/push",
@@ -596,7 +590,7 @@ class ServerDslSyncTests(unittest.TestCase):
                 self.assertEqual(watch_file.read_text(encoding="utf-8"), initial_dsl)
 
                 # Reject unsupported fields (e.g. arbitrary path injection) & non-JSON
-                extra_code, _ = self._request_json(
+                extra_code, _ = _request_json(
                     server,
                     "POST",
                     "/api/dsl-sync/push",
@@ -604,7 +598,7 @@ class ServerDslSyncTests(unittest.TestCase):
                     origin=local_origin,
                 )
                 self.assertEqual(extra_code, 400)
-                bad_ct_code, _ = self._request_json(
+                bad_ct_code, _ = _request_json(
                     server,
                     "POST",
                     "/api/dsl-sync/push",
@@ -617,7 +611,7 @@ class ServerDslSyncTests(unittest.TestCase):
                 # Push with matching expectedSha256 writes atomically and returns new sha256
                 updated_dsl = 'workspace "Thermal"\ninput p_loss = 45 W\n'
                 expected_new_sha = hashlib.sha256(updated_dsl.encode("utf-8")).hexdigest()
-                push_code, push_data = self._request_json(
+                push_code, push_data = _request_json(
                     server,
                     "POST",
                     "/api/dsl-sync/push",
@@ -639,7 +633,7 @@ class ServerDslSyncTests(unittest.TestCase):
                 external_sha = hashlib.sha256(external_dsl.encode("utf-8")).hexdigest()
 
                 # Push with stale expectedSha256 returns 409 Conflict and preserves disk!
-                conflict_code, conflict_data = self._request_json(
+                conflict_code, conflict_data = _request_json(
                     server,
                     "POST",
                     "/api/dsl-sync/push",
@@ -656,7 +650,7 @@ class ServerDslSyncTests(unittest.TestCase):
 
                 # Pull returns 413 when watched file exceeds 1 MiB
                 watch_file.write_bytes(b"#" * (1_048_576 + 1))
-                too_large_code, _ = self._request_json(
+                too_large_code, _ = _request_json(
                     server, "GET", "/api/dsl-sync/pull", origin=local_origin
                 )
                 self.assertEqual(too_large_code, 413)
@@ -668,7 +662,7 @@ class ServerDslSyncTests(unittest.TestCase):
             watch_file = Path(tmp) / "new_design.msys"
             server, thread = self._start_server(watch_dsl_path=watch_file)
             try:
-                st_code, st_data = self._request_json(server, "GET", "/api/dsl-sync/status")
+                st_code, st_data = _request_json(server, "GET", "/api/dsl-sync/status")
                 self.assertEqual(st_code, 200)
                 self.assertEqual(
                     st_data,
@@ -680,11 +674,11 @@ class ServerDslSyncTests(unittest.TestCase):
                         "sha256": None,
                     },
                 )
-                pull_code, _ = self._request_json(server, "GET", "/api/dsl-sync/pull")
+                pull_code, _ = _request_json(server, "GET", "/api/dsl-sync/pull")
                 self.assertEqual(pull_code, 404)
 
                 # Stale expectedSha256 when file does not exist -> 409
-                conflict_code, conflict_data = self._request_json(
+                conflict_code, conflict_data = _request_json(
                     server,
                     "POST",
                     "/api/dsl-sync/push",
@@ -694,7 +688,7 @@ class ServerDslSyncTests(unittest.TestCase):
                 self.assertIsNone(conflict_data["currentSha256"])
 
                 # Push without expectedSha256 creates the file cleanly
-                push_code, push_data = self._request_json(
+                push_code, push_data = _request_json(
                     server,
                     "POST",
                     "/api/dsl-sync/push",

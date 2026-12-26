@@ -80,10 +80,88 @@ class ExternalComputeJobManager:
             max_workers=self.max_workers, thread_name_prefix="manifold-ext"
         )
         self._lock = threading.Lock()
+        self._shutdown = False
         self._jobs: dict[str, dict[str, Any]] = {}
         self._procs: dict[str, subprocess.Popen[bytes]] = {}
         self._sweeps: dict[str, dict[str, Any]] = {}
         self._cache: dict[str, dict[str, Any]] = {}
+
+    @staticmethod
+    def _terminate_and_reap(
+        proc: subprocess.Popen[bytes], *, close_pipes: bool = False
+    ) -> None:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        if close_pipes:
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+
+    def _cached_artifacts_present(self, cached: dict[str, Any]) -> bool:
+        outputs = cached.get("outputs")
+        if not isinstance(outputs, dict):
+            return True
+        for val in outputs.values():
+            if isinstance(val, dict) and val.get("kind") in ("file", "field"):
+                aid = val.get("artifactId")
+                if not isinstance(aid, str) or self.artifact_store.get_path(aid) is None:
+                    return False
+        return True
+
+    @staticmethod
+    def _resolve_timeout_ms(timeout_ms: int | float | None) -> float:
+        if timeout_ms is None:
+            return float(DEFAULT_ASYNC_TIMEOUT_MS)
+        if (
+            isinstance(timeout_ms, bool)
+            or not isinstance(timeout_ms, (int, float))
+            or not math.isfinite(timeout_ms)
+            or timeout_ms < 50
+        ):
+            raise ValueError("timeoutMs must be a finite number >= 50")
+        return min(float(timeout_ms), float(MAX_ASYNC_TIMEOUT_MS))
+
+    def _validate_worker_payload(self, worker_payload: dict[str, Any]) -> None:
+        stdin_bytes = json.dumps(worker_payload, allow_nan=False).encode("utf-8")
+        if len(stdin_bytes) > self.max_request_bytes:
+            raise ValueError("Encoded compute request exceeds maximum size")
+
+    @staticmethod
+    def _make_job_record(
+        job_id: str,
+        worker_payload: dict[str, Any],
+        timeout_ms: float,
+        submitted_at: float,
+    ) -> dict[str, Any]:
+        return {
+            "jobId": job_id,
+            "adapterId": worker_payload.get("adapterId"),
+            "adapterVersion": worker_payload.get("adapterVersion"),
+            "status": "queued",
+            "submittedAt": submitted_at,
+            "startedAt": None,
+            "finishedAt": None,
+            "elapsedMs": 0.0,
+            "timeoutMs": timeout_ms,
+            "result": None,
+            "error": None,
+        }
 
     def _prune_old(self) -> None:
         if len(self._jobs) > MAX_RETAINED_JOBS:
@@ -114,16 +192,18 @@ class ExternalComputeJobManager:
     ) -> None:
         with self._lock:
             job = self._jobs.get(job_id)
-            if not job or job["status"] == "cancelled":
+            if not job or job["status"] == "cancelled" or self._shutdown:
                 return
             cached = self._cache.get(cache_key)
             if cached is not None:
-                job["status"] = "completed"
-                job["startedAt"] = time.time()
-                job["finishedAt"] = job["startedAt"]
-                job["elapsedMs"] = 0.0
-                job["result"] = {**cached, "cached": True}
-                return
+                if self._cached_artifacts_present(cached):
+                    job["status"] = "completed"
+                    job["startedAt"] = time.time()
+                    job["finishedAt"] = job["startedAt"]
+                    job["elapsedMs"] = 0.0
+                    job["result"] = {**cached, "cached": True}
+                    return
+                self._cache.pop(cache_key, None)
             job["status"] = "running"
             job["startedAt"] = time.time()
 
@@ -143,22 +223,21 @@ class ExternalComputeJobManager:
                 env=env,
                 cwd=ROOT,
             )
+            cancelled_early = False
             with self._lock:
                 job = self._jobs.get(job_id)
-                if not job or job["status"] == "cancelled":
-                    proc.terminate()
-                    return
-                self._procs[job_id] = proc
+                if not job or job["status"] == "cancelled" or self._shutdown:
+                    cancelled_early = True
+                else:
+                    self._procs[job_id] = proc
+            if cancelled_early:
+                self._terminate_and_reap(proc, close_pipes=True)
+                return
 
             try:
                 stdout, stderr = proc.communicate(input=stdin_bytes, timeout=timeout_s)
             except subprocess.TimeoutExpired:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+                self._terminate_and_reap(proc, close_pipes=True)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 with self._lock:
                     self._procs.pop(job_id, None)
@@ -244,44 +323,23 @@ class ExternalComputeJobManager:
         timeout_ms: int | float | None = None,
         bypass_cache: bool = False,
     ) -> dict[str, Any]:
-        if timeout_ms is None:
-            t_ms = DEFAULT_ASYNC_TIMEOUT_MS
-        else:
-            if (
-                isinstance(timeout_ms, bool)
-                or not isinstance(timeout_ms, (int, float))
-                or not math.isfinite(timeout_ms)
-                or timeout_ms < 50
-            ):
-                raise ValueError("timeoutMs must be a finite number >= 50")
-            t_ms = min(float(timeout_ms), float(MAX_ASYNC_TIMEOUT_MS))
-
-        stdin_bytes = json.dumps(worker_payload, allow_nan=False).encode("utf-8")
-        if len(stdin_bytes) > self.max_request_bytes:
-            raise ValueError("Encoded compute request exceeds maximum size")
+        t_ms = self._resolve_timeout_ms(timeout_ms)
+        self._validate_worker_payload(worker_payload)
 
         job_id = f"job-{uuid.uuid4().hex[:16]}"
         cache_key = (
             f"nocache-{job_id}" if bypass_cache else _canonical_key(worker_payload)
         )
         now = time.time()
-        record: dict[str, Any] = {
-            "jobId": job_id,
-            "adapterId": worker_payload.get("adapterId"),
-            "adapterVersion": worker_payload.get("adapterVersion"),
-            "status": "queued",
-            "submittedAt": now,
-            "startedAt": None,
-            "finishedAt": None,
-            "elapsedMs": 0.0,
-            "timeoutMs": t_ms,
-            "result": None,
-            "error": None,
-        }
+        record = self._make_job_record(job_id, worker_payload, t_ms, now)
         with self._lock:
+            if self._shutdown:
+                raise RuntimeError("External compute job manager is shut down")
             self._prune_old()
             self._jobs[job_id] = record
-        self._pool.submit(self._run_job, job_id, worker_payload, t_ms / 1000.0, cache_key)
+            self._pool.submit(
+                self._run_job, job_id, worker_payload, t_ms / 1000.0, cache_key
+            )
         return self.get_job(job_id) or record
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
@@ -308,15 +366,7 @@ class ExternalComputeJobManager:
                 job["error"] = "Cancelled by caller."
                 proc = self._procs.pop(job_id, None)
         if proc is not None:
-            try:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-            except OSError:
-                pass
+            self._terminate_and_reap(proc, close_pipes=False)
         return self.get_job(job_id)
 
     def submit_sweep(
@@ -333,8 +383,8 @@ class ExternalComputeJobManager:
             raise ValueError(
                 f"points must be an array of 1..{MAX_SWEEP_POINTS} input maps"
             )
-        sweep_id = f"sweep-{uuid.uuid4().hex[:16]}"
-        job_ids: list[str] = []
+        t_ms = self._resolve_timeout_ms(timeout_ms)
+        prepared: list[tuple[str, dict[str, Any], str]] = []
         for idx, pt in enumerate(points):
             if not isinstance(pt, dict):
                 raise ValueError(f"points[{idx}] must be an input object")
@@ -345,21 +395,33 @@ class ExternalComputeJobManager:
                 "inputs": pt,
                 "options": options,
             }
-            j = self.submit_job(payload, timeout_ms=timeout_ms)
-            job_ids.append(j["jobId"])
+            self._validate_worker_payload(payload)
+            job_id = f"job-{uuid.uuid4().hex[:16]}"
+            prepared.append((job_id, payload, _canonical_key(payload)))
 
+        sweep_id = f"sweep-{uuid.uuid4().hex[:16]}"
+        job_ids = [job_id for job_id, _, _ in prepared]
+        now = time.time()
         sweep_record: dict[str, Any] = {
             "sweepId": sweep_id,
             "adapterId": adapter_id,
             "adapterVersion": adapter_version,
             "jobIds": job_ids,
             "total": len(job_ids),
-            "submittedAt": time.time(),
+            "submittedAt": now,
             "status": "running",
         }
         with self._lock:
+            if self._shutdown:
+                raise RuntimeError("External compute job manager is shut down")
             self._prune_old()
+            for job_id, payload, _ in prepared:
+                self._jobs[job_id] = self._make_job_record(job_id, payload, t_ms, now)
             self._sweeps[sweep_id] = sweep_record
+            for job_id, payload, cache_key in prepared:
+                self._pool.submit(
+                    self._run_job, job_id, payload, t_ms / 1000.0, cache_key
+                )
         return self.get_sweep(sweep_id) or sweep_record
 
     def get_sweep(self, sweep_id: str) -> dict[str, Any] | None:
@@ -449,13 +511,11 @@ class ExternalComputeJobManager:
 
     def shutdown(self) -> None:
         with self._lock:
+            self._shutdown = True
             procs = list(self._procs.values())
             self._procs.clear()
         for proc in procs:
-            try:
-                proc.terminate()
-            except OSError:
-                pass
-        self._pool.shutdown(wait=False, cancel_futures=True)
+            self._terminate_and_reap(proc, close_pipes=False)
+        self._pool.shutdown(wait=True, cancel_futures=True)
         if self._owns_artifacts:
             self.artifact_store.close()
