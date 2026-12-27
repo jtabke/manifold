@@ -52,6 +52,10 @@ import {
   DrawingCanvas,
   type useDrawingActions,
 } from "../renderers/DrawingCanvas";
+import { CanvasReferenceLayer } from "../renderers/CanvasReferenceLayer";
+import { CanvasBlockLayer } from "../renderers/CanvasBlockLayer";
+import { referenceImages } from "../referenceImages";
+import { systemBlocks } from "../systemBlocks";
 import type { TrialDisplay } from "../renderers/FocusTrial";
 import type { AcceptGoal } from "../renderers/GoalSeek";
 import {
@@ -566,6 +570,14 @@ export interface RegionsWorldContentProps {
     >
   >;
   askAboutObject: (id: string, at: Point) => void;
+  markupTargetId: string | undefined;
+  setMarkupTargetId: Dispatch<SetStateAction<string | undefined>>;
+  openAssistant: (
+    at: Point,
+    focus?: string[],
+    question?: string,
+    submit?: boolean,
+  ) => boolean;
   requireIndexedEdit: () => void;
   showAnalysis: { dataset: string } | undefined;
   indexedPlacement: (id: string) => Point;
@@ -784,6 +796,9 @@ export function RegionsWorldContent(props: RegionsWorldContentProps) {
     setTrialDisplay,
     shareLive,
     askAboutObject,
+    markupTargetId,
+    setMarkupTargetId,
+    openAssistant,
     requireIndexedEdit,
     showAnalysis,
     indexedPlacement,
@@ -834,6 +849,9 @@ export function RegionsWorldContent(props: RegionsWorldContentProps) {
       setOverlay(overlay === "dependencies" ? "none" : "dependencies"),
   };
 
+  const referenceImageEntries = referenceImages(acceptedDocument);
+  const systemBlockEntries = systemBlocks(acceptedDocument);
+
   return (
     <div className="er-world">
       <div
@@ -857,6 +875,36 @@ export function RegionsWorldContent(props: RegionsWorldContentProps) {
           if (e.altKey !== altHeld) setAltHeld(e.altKey);
         }}
       >
+        {!systemActive && (
+          <>
+            <CanvasReferenceLayer
+              document={acceptedDocument}
+              page={page}
+              projection={accepted}
+              places={places}
+              frames={spatial.frames}
+              session={session}
+              selected={selected}
+              markupTargetId={markupTargetId}
+              setMarkupTargetId={setMarkupTargetId}
+              zoom={zoom}
+              setSelected={setSelected}
+              setCanvasSelection={setCanvasSelection}
+              setMessage={setMessage}
+              openAssistant={openAssistant}
+            />
+            <CanvasBlockLayer
+              document={acceptedDocument}
+              session={session}
+              selected={selected}
+              zoom={zoom}
+              setSelected={setSelected}
+              setCanvasSelection={setCanvasSelection}
+              setMessage={setMessage}
+              openAssistant={openAssistant}
+            />
+          </>
+        )}
         <DrawingCanvas
           session={session}
           buffers={editBuffers}
@@ -874,10 +922,12 @@ export function RegionsWorldContent(props: RegionsWorldContentProps) {
         />
         {!page.regions.length &&
           !modelFrames.length &&
-          !drawingEntries.length && (
+          !drawingEntries.length &&
+          !referenceImageEntries.length &&
+          !systemBlockEntries.length && (
             <div className="er-empty">
               <p>Or start typing, or click anywhere to write.</p>
-              <small>Drop a CSV or a Python file here to use it.</small>
+              <small>Drop a CSV, image or Python file here to use it.</small>
             </div>
           )}
         <Suspense

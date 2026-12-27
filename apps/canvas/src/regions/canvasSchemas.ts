@@ -5,6 +5,14 @@ import {
   scaledDrawingSchema,
   curvedDrawingSchema,
 } from "./drawing.ts";
+import { canvasAssetSchema, referenceImageSchema } from "./referenceImages.ts";
+import { derivationSchema } from "./derivations.ts";
+import { objectMarkupSchema } from "./objectMarkup.ts";
+import {
+  systemBlockSchema,
+  systemWireSchema,
+  systemDesignSchema,
+} from "./systemBlocks.ts";
 import { sceneSchemas } from "./sceneRecords.ts";
 import { samplingPlanSchema } from "./samplingPlanSchema.ts";
 import { samplingHistorySchema } from "./samplingHistorySchema.ts";
@@ -193,6 +201,13 @@ export const canvasSchemas = f.createSchemas([
   drawingSchema,
   scaledDrawingSchema,
   curvedDrawingSchema,
+  canvasAssetSchema,
+  referenceImageSchema,
+  derivationSchema,
+  objectMarkupSchema,
+  systemBlockSchema,
+  systemWireSchema,
+  systemDesignSchema,
   ...sceneSchemas,
   samplingPlanSchema,
   samplingHistorySchema,

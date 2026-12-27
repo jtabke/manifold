@@ -43,6 +43,8 @@ import {
   type DesignPair,
 } from "../renderers/DesignComparison";
 import { scenarioPage } from "../designScenarios";
+import { referenceImages } from "../referenceImages";
+import { systemBlocks } from "../systemBlocks";
 import { useCsvImport } from "./useCsvImport";
 import { CanvasMcp } from "./CanvasMcp";
 import {
@@ -694,6 +696,7 @@ export default function Regions({
   const [selected, setSelected] = useState<string | undefined>(
       resume?.selected,
     ),
+    [markupTargetId, setMarkupTargetId] = useState<string>(),
     [editing, setEditing] = useState<string>();
   const [writing] = useState<RegionEditorDraft>(() => ({
     text: "",
@@ -2274,6 +2277,8 @@ export default function Regions({
     !answerPage.plots.length &&
     !modelFrames.length &&
     !drawingEntries.length &&
+    !referenceImages(acceptedDocument).length &&
+    !systemBlocks(acceptedDocument).length &&
     !session.artifacts.length &&
     !dashboard &&
     !systemActive;
@@ -3715,6 +3720,9 @@ export default function Regions({
                       setTrialDisplay={setTrialDisplay}
                       shareLive={shareLive}
                       askAboutObject={askAboutObject}
+                      markupTargetId={markupTargetId}
+                      setMarkupTargetId={setMarkupTargetId}
+                      openAssistant={openAssistant}
                       requireIndexedEdit={requireIndexedEdit}
                       showAnalysis={showAnalysis}
                       indexedPlacement={indexedPlacement}
@@ -3822,6 +3830,9 @@ export default function Regions({
                     organizeSelection={organizeSelection}
                     pickConnection={pickConnection}
                     prepareModel={prepareModel}
+                    markupTargetId={markupTargetId}
+                    setMarkupTargetId={setMarkupTargetId}
+                    openAssistant={openAssistant}
                   />
                 )}
                 {!dashboard && !systemActive && !presenting && (

@@ -1,5 +1,10 @@
 import { savePythonFile } from "../pythonModelRunner";
 import {
+  createReferenceImage,
+  isSupportedReferenceImageFile,
+  prepareReferenceImageFile,
+} from "../referenceImages";
+import {
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -1097,7 +1102,7 @@ export function useRegionsCanvasEvents(o: UseRegionsCanvasEventsOptions) {
       if (!e.dataTransfer.files.length) return;
       e.preventDefault();
       if (e.dataTransfer.files.length !== 1) {
-        setMessage("Drop one workspace, CSV or Python file at a time.");
+        setMessage("Drop one workspace, CSV, image or Python file at a time.");
         return;
       }
       const file = e.dataTransfer.files[0];
@@ -1152,13 +1157,25 @@ export function useRegionsCanvasEvents(o: UseRegionsCanvasEventsOptions) {
           .catch((error) => setMessage((error as Error).message));
         return;
       }
+      if (isSupportedReferenceImageFile(file)) {
+        void prepareReferenceImageFile(file)
+          .then((image) => {
+            const id = createReferenceImage(session, image, at);
+            setSelected(id);
+            setMessage(
+              `Placed reference image "${image.name}" — click Mark up to sketch over it or Translate to turn it into a live model.`,
+            );
+          })
+          .catch((error) => setMessage((error as Error).message));
+        return;
+      }
       void importCsv(file, at);
     },
     onPointerDown(e) {
       if (
         e.button !== 0 ||
         (e.target as Element).closest(
-          "button,input,textarea,.er-region,.er-plot,.er-popover,.er-investigation,.er-expansion-position,.er-spatial-compare,.er-selection-tools,.er-link-popover,.cs-tool,.cs-group,.cs-viewpoints,.er-data-result",
+          "button,input,textarea,.er-region,.er-plot,.er-popover,.er-investigation,.er-expansion-position,.er-spatial-compare,.er-selection-tools,.er-link-popover,.cs-tool,.cs-group,.cs-viewpoints,.er-data-result,.ref-img-card,.sb-block,.sb-matrix-card,.sb-wire-pill",
         )
       )
         return;
@@ -1220,7 +1237,7 @@ export function useRegionsCanvasEvents(o: UseRegionsCanvasEventsOptions) {
       }
       if (
         (e.target as Element).closest(
-          "button,input,textarea,.er-region,.er-plot,.er-popover,.er-investigation,.er-expansion-position,.er-spatial-compare,.er-selection-tools,.er-link-popover,.cs-tool,.cs-group,.cs-viewpoints,.er-data-result",
+          "button,input,textarea,.er-region,.er-plot,.er-popover,.er-investigation,.er-expansion-position,.er-spatial-compare,.er-selection-tools,.er-link-popover,.cs-tool,.cs-group,.cs-viewpoints,.er-data-result,.ref-img-card,.sb-block,.sb-matrix-card,.sb-wire-pill",
         )
       )
         return;

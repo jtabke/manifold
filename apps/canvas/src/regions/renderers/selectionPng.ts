@@ -10,6 +10,9 @@ const attributes = [
   "data-data-relation-id",
   "data-model-id",
   "data-tool-id",
+  "data-media-id",
+  "data-block-id",
+  "data-drawing-id",
 ];
 const chrome = [
   "button:not(.er-result, .er-inline-unit, .er-response-key, .er-folded-value, .nm-object[data-folded] .nm-behavior button)",
@@ -171,6 +174,7 @@ export async function selectionPng(
   // Positioned canvas objects paint by z-index, then DOM order.
   const ordered = nodes
     .map((node, index) => ({ node, bounds: bounds[index] }))
+    .filter(({ node }) => !(node instanceof SVGElement))
     .sort(
       (a, b) =>
         (Number.parseInt(getComputedStyle(a.node).zIndex) || 0) -
@@ -224,6 +228,69 @@ export async function selectionPng(
       );
     } finally {
       stage.remove();
+    }
+  }
+  // Composite SVG drawing marks when capturing drawings or reference images with ink markup.
+  const hasSvgTarget = nodes.some((node) => node instanceof SVGElement);
+  const hasMediaTarget = nodes.some((node) =>
+    node.hasAttribute("data-media-id"),
+  );
+  const drawingSurface = root.querySelector<SVGSVGElement>(
+    "svg.drawing-surface",
+  );
+  const paper = root.querySelector<HTMLElement>(".er-paper");
+  if ((hasSvgTarget || hasMediaTarget) && drawingSurface && paper) {
+    const paperRect = paper.getBoundingClientRect();
+    const worldX = (left - paperRect.left) / zoom;
+    const worldY = (top - paperRect.top) / zoom;
+    const svgClone = drawingSurface.cloneNode(true) as SVGSVGElement;
+    svgClone
+      .querySelectorAll(
+        ".drawing-selection,.drawing-lasso,.drawing-resize,.drawing-focus,[data-canvas-controls]",
+      )
+      .forEach((el) => el.remove());
+    const liveElements = [
+      ...drawingSurface.querySelectorAll<SVGElement>(
+        "[data-drawing-id], [data-drawing-id] *",
+      ),
+    ];
+    const cloneElements = [
+      ...svgClone.querySelectorAll<SVGElement>(
+        "[data-drawing-id], [data-drawing-id] *",
+      ),
+    ];
+    for (
+      let i = 0;
+      i < Math.min(liveElements.length, cloneElements.length);
+      i++
+    ) {
+      const computed = getComputedStyle(liveElements[i]);
+      svgStyles.forEach((name) =>
+        cloneElements[i].style.setProperty(
+          name,
+          computed.getPropertyValue(name),
+        ),
+      );
+    }
+    svgClone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    svgClone.setAttribute("viewBox", `${worldX} ${worldY} ${width} ${height}`);
+    svgClone.setAttribute("width", String(width * ratio));
+    svgClone.setAttribute("height", String(height * ratio));
+    const serialized = new XMLSerializer().serializeToString(svgClone);
+    const svgBlob = new Blob([serialized], {
+      type: "image/svg+xml;charset=utf-8",
+    });
+    const url = URL.createObjectURL(svgBlob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Drawing overlay render failed"));
+        el.src = url;
+      });
+      context.drawImage(img, 0, 0, width * ratio, height * ratio);
+    } finally {
+      URL.revokeObjectURL(url);
     }
   }
   // Crop actual painted pixels, not the generous interaction hit boxes.

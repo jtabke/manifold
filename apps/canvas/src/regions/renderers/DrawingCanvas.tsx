@@ -43,8 +43,15 @@ import {
   Table2,
   ExternalLink,
   FileCode2,
+  ImagePlus,
+  Boxes,
   Sparkles,
 } from "lucide-react";
+import {
+  resolveCanvasTransforms,
+  type CanvasTransform,
+} from "../canvasTransforms";
+import { TransformMenu } from "./TransformMenu";
 import { isCurve, MAX_SPLINE_POINTS } from "../drawingCurves";
 import {
   MarkView,
@@ -254,6 +261,37 @@ function useDrawingCanvas(
         "No confident line, circle or rectangle fit. The original stroke was kept.",
       );
     safe(() => editDrawings(session, [{ entry: selectedStroke, mark }]));
+  };
+  const transformContext = useMemo(
+    () =>
+      selected.size
+        ? resolveCanvasTransforms(session.document, session.state, [
+            ...selected,
+          ])
+        : undefined,
+    [session.document, session.state, selected],
+  );
+  const transformSelection = (
+    transform: CanvasTransform,
+    onTransform?: (
+      ids: string[],
+      at: Point,
+      transform: CanvasTransform,
+    ) => void,
+  ) => {
+    if (!onTransform || !selected.size || !transformContext) return;
+    const entries = [...selected]
+      .map((id) => positioned.byId.get(id))
+      .filter((entry): entry is DrawingEntry => !!entry);
+    if (!entries.length) return;
+    const boxes = entries.map((entry) => positioned.bounds(entry));
+    const minY = Math.min(...boxes.map((b) => b.y));
+    const maxX = Math.max(...boxes.map((b) => b.x + b.width));
+    onTransform(
+      [...transformContext.focusIds],
+      { x: maxX + 20, y: minY },
+      transform,
+    );
   };
   const safe = (operation: () => void) => {
     try {
@@ -895,6 +933,8 @@ function useDrawingCanvas(
     drawingKey,
     focused,
     regularize,
+    transformContext,
+    transformSelection,
     canRegularize: !preview && selectedStroke?.mark.kind === "pen",
     guidance: preview?.transform
       ? "Moving / resizing drawings · Release to place · Escape cancels"
@@ -927,6 +967,8 @@ const insertActions = [
   ["palette.open", "Quick Add (Blocks, Cards… · Shift+A)", Sparkles],
   ["python.add", "Python model…", FileCode2],
   ["data.import", "Import CSV…", Table2],
+  ["image.import", "Reference image…", ImagePlus],
+  ["block.add", "System block", Boxes],
   ["view.create", "Live view", PanelsTopLeft],
   ["reference.add", "External reference…", ExternalLink],
 ] as const;
@@ -952,10 +994,12 @@ function InsertMenu({ insert }: { insert: (id: InsertAction) => void }) {
 function DrawingToolbar({
   drawing: d,
   onChooseTool,
+  onTransform,
   hand,
 }: {
   drawing: Controller;
   onChooseTool: () => void;
+  onTransform?: (ids: string[], at: Point, transform: CanvasTransform) => void;
   hand: boolean;
 }) {
   const shapeTools = tools.filter(([tool]) =>
@@ -1126,6 +1170,18 @@ function DrawingToolbar({
           <WandSparkles size={16} />
           <span>Regularize</span>
         </button>
+        {onTransform && d.transformContext && (
+          <TransformMenu
+            transforms={d.transformContext.suggestedTransforms}
+            label="Transform"
+            hidden={!d.selection.size}
+            disabled={!d.selection.size}
+            title="Ask the assistant to read this sketch and any underlying reference image and transform it into live equations, 2D geometry, or a model"
+            onSelect={(transform) =>
+              d.transformSelection(transform, onTransform)
+            }
+          />
+        )}
       </div>
       {hand && (
         <span className="drawing-mode-status" aria-hidden="true">
@@ -1158,6 +1214,11 @@ type DrawingActions = Omit<Parameters<typeof useDrawingCanvas>[6], "ids"> & {
   onChooseTool: () => void;
   onInsert: (id: InsertAction) => void;
   onShortcut: (action: ShortcutAction) => void;
+  onTransformSelection?: (
+    ids: string[],
+    at: Point,
+    transform: CanvasTransform,
+  ) => void;
   point: (x: number, y: number) => Point;
   activate: () => boolean;
 };
@@ -1185,6 +1246,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({
   positioned,
   hidden,
   inModel,
+  penRequest,
 }: {
   session: RegionSession;
   buffers: EditBuffers;
@@ -1199,6 +1261,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({
   positioned: ReturnType<typeof drawingGeometry>;
   hidden: ReadonlySet<string>;
   inModel: boolean;
+  penRequest?: number;
 }) {
   const matchShortcut = useShortcutMatcher();
   const renders = useRef(0);
@@ -1245,6 +1308,11 @@ export const DrawingCanvas = memo(function DrawingCanvas({
   useLayoutEffect(() => {
     latest.current = d;
   });
+  useEffect(() => {
+    if (!penRequest) return;
+    actions.current.onChooseTool();
+    latest.current.choose("pen");
+  }, [penRequest]);
   const [events] = useState(() => ({
     focusDrawing: (id: string) => latest.current.focusDrawing(id),
     drawingKey: ((event, id) =>
@@ -1299,6 +1367,13 @@ export const DrawingCanvas = memo(function DrawingCanvas({
             <DrawingToolbar
               drawing={d}
               onChooseTool={() => actions.current.onChooseTool()}
+              onTransform={(selectedIds, at, transform) =>
+                actions.current.onTransformSelection?.(
+                  selectedIds,
+                  at,
+                  transform,
+                )
+              }
               hand={hand}
             />
           </>,

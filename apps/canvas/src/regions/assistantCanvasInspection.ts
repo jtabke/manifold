@@ -66,6 +66,9 @@ import { dashboardConnections } from "./dashboardConnections.ts";
 import { sameJson } from "./immutableJson.ts";
 import type { Page, Plot, RegionSession } from "./document.ts";
 import { drawings } from "./drawing.ts";
+import { referenceImages, overlappingDrawingIds } from "./referenceImages.ts";
+import { derivations, staleSourcesForDerivation } from "./derivations.ts";
+import { summarizeObjectMarkups } from "./objectRegistry.ts";
 import { plotDetails, plotMath } from "./plotMath.ts";
 import { plotInterval } from "./plotInterval.ts";
 import { canStackOutput, plotSettings } from "./plotView.ts";
@@ -248,12 +251,57 @@ export function inspectCanvas(session: RegionSession) {
         width: tool.width,
         height: tool.height,
       })),
+      ...referenceImages(session.document).map((entry) => ({
+        id: entry.id,
+        at: { x: entry.view.x, y: entry.view.y },
+        width: entry.image.width,
+        height: entry.image.height,
+      })),
     ],
     drawings: drawings(session.document).map(({ id, view, mark }) => ({
       id,
       view: view.id,
       mark,
     })),
+    referenceImages: referenceImages(session.document).map((entry) => ({
+      id: entry.id,
+      view: entry.view.id,
+      assetId: entry.image.assetId,
+      name: entry.image.name,
+      mimeType: entry.image.mimeType,
+      naturalWidth: entry.image.naturalWidth,
+      naturalHeight: entry.image.naturalHeight,
+      width: entry.image.width,
+      height: entry.image.height,
+      at: { x: entry.view.x, y: entry.view.y },
+      opacity: entry.image.opacity ?? 1,
+      locked: !!entry.image.locked,
+      lens: entry.image.lens ?? "source",
+      ...(entry.image.note ? { note: entry.image.note } : {}),
+      attachedStrokeCount: entry.image.strokes?.length ?? 0,
+      attachedLabels: (entry.image.strokes ?? [])
+        .map((s) => s.label)
+        .filter((l): l is string => !!l),
+      overlappingDrawings: overlappingDrawingIds(session.document, entry),
+    })),
+    derivations: derivations(session.document).map((entry) => {
+      const staleSources = staleSourcesForDerivation(session.document, entry);
+      return {
+        id: entry.id,
+        intent: entry.derivation.intent,
+        ...(entry.derivation.summary
+          ? { summary: entry.derivation.summary }
+          : {}),
+        sources: entry.derivation.sources.map((s) => s.sourceId),
+        targets: entry.derivation.targets,
+        isStale: staleSources.length > 0,
+        staleSources: staleSources.map(({ sourceId, reason }) => ({
+          sourceId,
+          reason,
+        })),
+      };
+    }),
+    objectMarkups: summarizeObjectMarkups(session),
     plots: page.plots,
     worksheetModels,
     analyses: [...session.document.views.entries()]
@@ -1502,6 +1550,8 @@ export function canvasChanges(
     ),
     objects: changed(before.objects, after.objects),
     drawings: changed(before.drawings, after.drawings),
+    referenceImages: changed(before.referenceImages, after.referenceImages),
+    derivations: changed(before.derivations, after.derivations),
     plots: changed(before.plots, after.plots).map((change) => {
       const { before: a, after: b } = change;
       const changedSettings =

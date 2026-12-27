@@ -1,4 +1,5 @@
 import type { SystemHealth } from "./regionsHelpers";
+import { summarizeContextHierarchy } from "../contextHierarchy";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import {
   ArrowLeft,
@@ -653,6 +654,29 @@ export function RegionsHeader({
               >
                 +
               </button>
+              {(() => {
+                const activeNode = summarizeContextHierarchy(
+                  page,
+                ).contexts.find((node) => node.isActive && !node.isBaseline);
+                if (!activeNode) return null;
+                return (
+                  <span
+                    className="er-context-inheritance"
+                    data-has-overrides={
+                      activeNode.overrideCount > 0 ? "true" : "false"
+                    }
+                    title={
+                      activeNode.quantities
+                        .filter((q) => q.status === "overridden")
+                        .map((q) => `${q.symbol}: ${q.overrideText}`)
+                        .join(" · ") || "All quantities inherited from baseline"
+                    }
+                  >
+                    {activeNode.overrideCount} overridden ·{" "}
+                    {activeNode.inheritedCount} inherited
+                  </span>
+                );
+              })()}
               <button
                 aria-label="Compare designs"
                 title="Compare designs"

@@ -8,6 +8,7 @@ import {
   Layers,
   LayoutGrid,
   Link2,
+  PenTool,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
@@ -18,9 +19,12 @@ import { buildDefaultCrossoverSpec } from "../architectureTrade";
 import {
   positions,
   type Page,
+  type Point,
   type RegionSession,
   type project,
 } from "../document";
+import { resolveCanvasTransforms } from "../canvasTransforms";
+import { TransformMenu } from "../renderers/TransformMenu";
 import {
   commandSubject,
   type CanvasCommand,
@@ -93,6 +97,14 @@ export interface RegionsSelectionToolbarProps {
   organizeSelection: () => void;
   pickConnection: (source?: string, target?: string) => void;
   prepareModel: (members: string[]) => void;
+  markupTargetId?: string;
+  setMarkupTargetId?: Dispatch<SetStateAction<string | undefined>>;
+  openAssistant: (
+    at: Point,
+    focus?: string[],
+    question?: string,
+    submit?: boolean,
+  ) => boolean;
 }
 
 export function RegionsSelectionToolbar({
@@ -138,7 +150,15 @@ export function RegionsSelectionToolbar({
   organizeSelection,
   pickConnection,
   prepareModel,
+  markupTargetId,
+  setMarkupTargetId,
+  openAssistant,
 }: RegionsSelectionToolbarProps) {
+  const transformContext = resolveCanvasTransforms(
+    session.document,
+    page,
+    canvasSelection,
+  );
   const selectedSearchSources = () =>
     canvasSelection
       .map(
@@ -471,6 +491,38 @@ export function RegionsSelectionToolbar({
         )}
       {selectedFrames.length > 1 && (
         <button onClick={groupSelection}>Group</button>
+      )}
+      {single &&
+        setMarkupTargetId &&
+        !single.startsWith("image-") &&
+        !single.startsWith("drawing-") && (
+          <button
+            type="button"
+            aria-label="Mark up selected object"
+            aria-pressed={markupTargetId === single}
+            title="Sketch attached local-space markup over this object"
+            onClick={() =>
+              setMarkupTargetId((prev) =>
+                prev === single ? undefined : single,
+              )
+            }
+          >
+            <PenTool size={13} />
+            <span>{markupTargetId === single ? "Done" : "Mark up"}</span>
+          </button>
+        )}
+      {canvasSelection.length > 0 && (
+        <TransformMenu
+          transforms={transformContext.suggestedTransforms}
+          onSelect={(transform) => {
+            openAssistant(
+              { x: bounds.x + bounds.width + 20, y: bounds.y },
+              [...transformContext.focusIds],
+              transform.prompt || undefined,
+              transform.autoSubmit,
+            );
+          }}
+        />
       )}
       <details className="er-selection-more">
         <summary>More</summary>

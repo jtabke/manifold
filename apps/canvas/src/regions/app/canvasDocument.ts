@@ -1,5 +1,9 @@
 /** One accepted record owner; Page is a read-only compatibility projection for the current renderer. */
 import { validateDrawingDocument } from "../drawing.ts";
+import { validateReferenceImageDocument } from "../referenceImages.ts";
+import { validateDerivationDocument } from "../derivations.ts";
+import { validateObjectMarkupDocument } from "../objectMarkup.ts";
+import { validateSystemBlockDocument } from "../systemBlocks.ts";
 import { analysisMethodRef } from "../modelAnalysis.ts";
 import { optimizationMethodRef } from "../modelOptimization.ts";
 import {
@@ -753,6 +757,10 @@ export function validateCanvasDocument(
 ) {
   validateSceneDocument(document);
   validateDrawingDocument(document);
+  validateReferenceImageDocument(document);
+  validateDerivationDocument(document);
+  validateObjectMarkupDocument(document);
+  validateSystemBlockDocument(document);
   validateModelViews(document);
   validateAnalysisViews(document);
   validateOptimizationViews(document);

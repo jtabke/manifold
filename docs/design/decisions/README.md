@@ -118,6 +118,8 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0060: System synthesis](0060-system-synthesis.md) | Explore unwired component paths and optimize reviewed alternatives independently. | Proposed. |
 | [0061: Worksheet system map](0061-worksheet-system-map.md) | Trace branches and case-specific limits from saved problems without requiring model authoring. | Proposed. |
 | [0062: Combined input changes](0062-combined-input-changes.md) | Find small sets of changes to meet saved goals and explain each change with a reset test. | Proposed. |
+| [0063: Markable reference images and sketch translation](0063-markable-reference-images-and-sketch-translation.md) | Place PNG/JPEG/WebP reference images beneath canvas ink, composite markup in `look_at_canvas`, and expose sketch-to-model translation with full agent parity. | Proposed. |
+| [0064: Progressive system blocks, wires, and Design Matrix](0064-progressive-blocks-wires-and-design-matrix.md) | Top-down block diagrams with typed live wires, polymorphic in-place block variants, and side-by-side Design Matrix comparison with orthogonal `canvasSystem` agent parity. | Proposed. |
 
 ## Record lifecycle and template
 

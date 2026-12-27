@@ -11,6 +11,8 @@ const attributes = [
   "data-plot-id",
   "data-model-id",
   "data-data-relation-id",
+  "data-media-id",
+  "data-block-id",
 ];
 export const canvasObjectSelector = attributes.map((a) => `[${a}]`).join(",");
 export const canvasSelectorFor = (id: string) =>

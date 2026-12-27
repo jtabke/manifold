@@ -58,6 +58,39 @@ import {
   validateMark,
   type Mark,
 } from "./drawing.ts";
+import {
+  referenceImages,
+  createReferenceImage,
+  editReferenceImage,
+  deleteReferenceImages,
+  type AttachedStroke,
+  type CreateReferenceImageInput,
+  type ReferenceImage,
+  type ReferenceImageLens,
+  type ReferenceImageMimeType,
+} from "./referenceImages.ts";
+import { applyCanvasPatch } from "./objectRegistry.ts";
+import {
+  derivations,
+  createDerivation,
+  refreshDerivation,
+  deleteDerivations,
+} from "./derivations.ts";
+import {
+  addBlockVariant,
+  createSystemBlock,
+  createSystemWire,
+  deleteSystemBlocks,
+  deleteSystemDesigns,
+  deleteSystemWires,
+  editSystemBlock,
+  saveSystemDesign,
+  systemBlocks,
+  systemDesigns,
+  systemWires,
+  type BlockPort,
+  type BlockVariant,
+} from "./systemBlocks.ts";
 import type { PlotView } from "./plotView.ts";
 import type { CsvVisualization } from "./visualization.ts";
 import { planWorkspace } from "./workspaceLayout.ts";
@@ -476,6 +509,204 @@ export function editCanvas(
           { entry, mark: drawingMark(edit.mark, session, target) },
         ]);
       else deleteDrawings(session, [entry.id]);
+    } else if (operation === "addReferenceImage") {
+      const image: CreateReferenceImageInput = {
+        name: text(edit.name),
+        mimeType: edit.mimeType as ReferenceImageMimeType,
+        data: text(edit.data),
+        naturalWidth: edit.naturalWidth as number,
+        naturalHeight: edit.naturalHeight as number,
+        width: edit.width as number,
+        height: edit.height as number,
+        ...(edit.opacity !== undefined
+          ? { opacity: edit.opacity as number }
+          : {}),
+        ...(edit.locked !== undefined
+          ? { locked: edit.locked as boolean }
+          : {}),
+        ...(edit.note !== undefined && edit.note !== ""
+          ? { note: edit.note as string }
+          : {}),
+      };
+      created = createReferenceImage(session, image, at(edit.at));
+    } else if (
+      operation === "updateReferenceImage" ||
+      operation === "deleteReferenceImage"
+    ) {
+      const entry = referenceImages(session.document).find(
+        (item) => item.id === target(edit.image),
+      );
+      if (!entry) throw Error("Unknown reference image");
+      if (operation === "deleteReferenceImage")
+        deleteReferenceImages(session, [entry.id]);
+      else {
+        const imagePatch: Partial<
+          Omit<ReferenceImage, "document" | "assetId">
+        > = {};
+        if (edit.name !== undefined) imagePatch.name = text(edit.name);
+        if (edit.width !== undefined) imagePatch.width = edit.width as number;
+        if (edit.height !== undefined)
+          imagePatch.height = edit.height as number;
+        if (edit.opacity !== undefined)
+          imagePatch.opacity = edit.opacity as number;
+        if (edit.locked !== undefined)
+          imagePatch.locked = edit.locked as boolean;
+        if (edit.note !== undefined) imagePatch.note = edit.note as string;
+        if (edit.lens !== undefined)
+          imagePatch.lens = edit.lens as ReferenceImageLens;
+        const nextAt = edit.at !== undefined ? at(edit.at) : undefined;
+        if (!Object.keys(imagePatch).length && !nextAt)
+          throw Error(
+            "Provide at least one field to update on the reference image",
+          );
+        editReferenceImage(session, entry, {
+          ...(Object.keys(imagePatch).length ? { image: imagePatch } : {}),
+          ...(nextAt ? { at: nextAt } : {}),
+        });
+      }
+    } else if (operation === "canvasPatch") {
+      applyCanvasPatch(session, {
+        target: target(edit.target),
+        ...(edit.patch !== undefined ? { patch: object(edit.patch) } : {}),
+        ...(edit.addStroke !== undefined
+          ? { addStroke: edit.addStroke as unknown as AttachedStroke }
+          : {}),
+        ...(edit.clearMarkup !== undefined
+          ? { clearMarkup: Boolean(edit.clearMarkup) }
+          : {}),
+      });
+    } else if (operation === "recordDerivation") {
+      if (!Array.isArray(edit.sources) || !Array.isArray(edit.targets))
+        throw Error("recordDerivation requires sources and targets arrays");
+      const sourceIds = edit.sources.map((id) => target(id));
+      const targetIds = edit.targets.map((id) => target(id));
+      const intent = text(edit.intent);
+      const summary =
+        edit.summary !== undefined ? String(edit.summary) : undefined;
+      if (edit.derivation !== undefined) {
+        const existing = derivations(session.document).find(
+          (item) => item.id === target(edit.derivation),
+        );
+        if (!existing) throw Error("Unknown derivation");
+        refreshDerivation(session, existing, {
+          sourceIds,
+          targetIds,
+          intent,
+          summary,
+        });
+      } else {
+        created = createDerivation(session, {
+          sourceIds,
+          targetIds,
+          intent,
+          summary,
+        });
+      }
+    } else if (operation === "deleteDerivation") {
+      const existing = derivations(session.document).find(
+        (item) => item.id === target(edit.derivation),
+      );
+      if (!existing) throw Error("Unknown derivation");
+      deleteDerivations(session, [existing.id]);
+    } else if (operation === "canvasSystem") {
+      const action = text(edit.action);
+      if (action === "addBlock") {
+        const variants = (edit.variants as BlockVariant[] | undefined) ?? [
+          {
+            id: "v1",
+            name: "Baseline",
+            fidelity: "budget",
+            lines: [],
+          },
+        ];
+        created = createSystemBlock(
+          session,
+          {
+            name: text(edit.name),
+            width: typeof edit.width === "number" ? edit.width : 280,
+            height: typeof edit.height === "number" ? edit.height : 190,
+            ports: (edit.ports as BlockPort[] | undefined) ?? [],
+            variants,
+            activeVariant:
+              edit.activeVariant !== undefined
+                ? text(edit.activeVariant)
+                : variants[0].id,
+          },
+          edit.at !== undefined ? at(edit.at) : { x: 120, y: 120 },
+        );
+      } else if (action === "updateBlock") {
+        const entry = systemBlocks(session.document).find(
+          (b) => b.id === target(edit.block),
+        );
+        if (!entry) throw Error("Unknown system block");
+        const blockPatch: Record<string, unknown> = {};
+        if (edit.name !== undefined) blockPatch.name = text(edit.name);
+        if (edit.width !== undefined) blockPatch.width = edit.width as number;
+        if (edit.height !== undefined)
+          blockPatch.height = edit.height as number;
+        if (edit.ports !== undefined) blockPatch.ports = edit.ports;
+        if (edit.variants !== undefined) blockPatch.variants = edit.variants;
+        if (edit.activeVariant !== undefined)
+          blockPatch.activeVariant = text(edit.activeVariant);
+        editSystemBlock(session, entry, {
+          ...(Object.keys(blockPatch).length ? { block: blockPatch } : {}),
+          ...(edit.at !== undefined ? { at: at(edit.at) } : {}),
+        });
+      } else if (action === "addVariant") {
+        const entry = systemBlocks(session.document).find(
+          (b) => b.id === target(edit.block),
+        );
+        if (!entry) throw Error("Unknown system block");
+        addBlockVariant(
+          session,
+          entry,
+          edit.variant as unknown as BlockVariant,
+          edit.activate !== false,
+        );
+      } else if (action === "deleteBlock") {
+        const id = target(edit.block);
+        if (!systemBlocks(session.document).some((b) => b.id === id))
+          throw Error("Unknown system block");
+        deleteSystemBlocks(session, [id]);
+      } else if (action === "connectWire") {
+        created = createSystemWire(session, {
+          fromBlock: target(edit.fromBlock),
+          fromPort: text(edit.fromPort),
+          toBlock: target(edit.toBlock),
+          toPort: text(edit.toPort),
+          ...(edit.label !== undefined ? { label: text(edit.label) } : {}),
+        });
+      } else if (action === "deleteWire") {
+        const id = target(edit.wire);
+        if (!systemWires(session.document).some((w) => w.id === id))
+          throw Error("Unknown system wire");
+        deleteSystemWires(session, [id]);
+      } else if (action === "saveDesign") {
+        const rawSelections = edit.selections
+          ? object(edit.selections)
+          : undefined;
+        const resolvedSelections = rawSelections
+          ? Object.fromEntries(
+              Object.entries(rawSelections).map(([k, v]) => [
+                target(k),
+                text(v),
+              ]),
+            )
+          : undefined;
+        created = saveSystemDesign(session, {
+          ...(edit.design !== undefined ? { id: target(edit.design) } : {}),
+          name: text(edit.name),
+          ...(resolvedSelections ? { selections: resolvedSelections } : {}),
+          ...(edit.note !== undefined ? { note: String(edit.note) } : {}),
+        });
+      } else if (action === "deleteDesign") {
+        const id = target(edit.design);
+        if (!systemDesigns(session.document).some((d) => d.id === id))
+          throw Error("Unknown system design");
+        deleteSystemDesigns(session, [id]);
+      } else {
+        throw Error(`Unknown canvasSystem action "${action}"`);
+      }
     } else if (operation === "organizeWorkspace") {
       const plan = workspacePlan(session, edit, inspect, target);
       session.applyWorkspaceLayout(plan.placements);

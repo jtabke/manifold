@@ -100,8 +100,7 @@ export function inspectCanvasWorkspace(
   });
 }
 
-const CANVAS_TOPIC =
-  "Layout, scenarios, plots, drawings, groups, display units, CSV views and deletion on files, plus canvas FILE inspection queries.";
+const CANVAS_TOPIC = "Canvas layout, visuals & derivations.";
 
 /** Capability discovery for the combined file interface. */
 export function canvasAgentCapabilities(options?: AgentCapabilitiesOptions) {

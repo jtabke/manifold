@@ -107,6 +107,14 @@ import {
 } from "./selectionOperations.ts";
 import { ancestors, project } from "./worksheetProjection.ts";
 import { responseQuantity } from "./responsePlot.ts";
+import { resolveCanvasTransforms } from "./canvasTransforms.ts";
+import { summarizeContextHierarchy } from "./contextHierarchy.ts";
+import {
+  evaluateBlockSystem,
+  evaluateDesignMatrix,
+  systemBlocks,
+  systemDesigns,
+} from "./systemBlocks.ts";
 
 export {
   assistantCapabilities,
@@ -898,6 +906,9 @@ export function summarizeCanvas(
     "offset",
     "limit",
     "deletionIds",
+    "transformIds",
+    "contextHierarchy",
+    "blockSystem",
     "answer",
     "pythonModels",
     "compareScenarios",
@@ -986,6 +997,78 @@ export function summarizeCanvas(
       ),
     };
   }
+  let transformContext;
+  if (Object.hasOwn(options, "transformIds")) {
+    if (
+      !Array.isArray(options.transformIds) ||
+      !options.transformIds.length ||
+      options.transformIds.length > 128
+    )
+      throw Error("Expected 1–128 transform object IDs");
+    const transformSelection = [...new Set(options.transformIds.map(text))];
+    transformContext = resolveCanvasTransforms(
+      session.document,
+      session.state,
+      transformSelection,
+    );
+  }
+  const contextHierarchy =
+    options.contextHierarchy === true
+      ? summarizeContextHierarchy(session.state)
+      : undefined;
+  const blockSystem =
+    options.blockSystem === true || systemBlocks(session.document).length > 0
+      ? (() => {
+          const ev = evaluateBlockSystem(session.document);
+          const matrix = evaluateDesignMatrix(session.document);
+          return {
+            blocks: systemBlocks(session.document).map((entry) => {
+              const res = ev.blocks.get(entry.id);
+              return {
+                id: entry.id,
+                name: entry.block.name,
+                at: { x: entry.view.x, y: entry.view.y },
+                width: entry.block.width,
+                height: entry.block.height,
+                activeVariant: entry.block.activeVariant,
+                variants: entry.block.variants.map((v) => ({
+                  id: v.id,
+                  name: v.name,
+                  fidelity: v.fidelity,
+                  lines: v.lines,
+                })),
+                ports: (res?.ports ?? []).map((p) => ({
+                  id: p.port.id,
+                  name: p.port.name,
+                  direction: p.port.direction,
+                  unit: p.port.unit,
+                  value: p.formatted,
+                })),
+                gates: res?.gates ?? [],
+                errors: res?.errors ?? [],
+              };
+            }),
+            wires: ev.wires.map((w) => ({
+              id: w.id,
+              fromBlock: w.wire.fromBlock,
+              fromPort: w.wire.fromPort,
+              toBlock: w.wire.toBlock,
+              toPort: w.wire.toPort,
+              status: w.status,
+              value: w.formatted,
+              ...(w.detail ? { detail: w.detail } : {}),
+            })),
+            designs: systemDesigns(session.document).map((d) => ({
+              id: d.id,
+              name: d.design.name,
+              selections: d.design.selections,
+            })),
+            passingGates: ev.passingGates,
+            totalGates: ev.totalGates,
+            designMatrix: matrix,
+          };
+        })()
+      : undefined;
   let deletion;
   if (Object.hasOwn(options, "deletionIds")) {
     if (
@@ -1395,6 +1478,9 @@ export function summarizeCanvas(
     ...(xray ? { xray } : {}),
     ...(layout ? { layout } : {}),
     ...(deletion ? { deletion } : {}),
+    ...(transformContext ? { transformContext } : {}),
+    ...(contextHierarchy ? { contextHierarchy } : {}),
+    ...(blockSystem ? { blockSystem } : {}),
     pagination: pagination(snapshot.objects.length),
     drawings: snapshot.drawings
       .filter((entry) => ids.has(entry.view))
@@ -1404,6 +1490,11 @@ export function summarizeCanvas(
         pointsTruncated: entry.mark.points.length > 64,
         mark: { ...entry.mark, points: entry.mark.points.slice(0, 64) },
       })),
+    referenceImages: snapshot.referenceImages.filter((entry) =>
+      ids.has(entry.id),
+    ),
+    derivations: snapshot.derivations,
+    objectMarkups: snapshot.objectMarkups,
     plots: snapshot.plots
       .filter((entry) => ids.has(entry.id))
       .map((plot) => ({

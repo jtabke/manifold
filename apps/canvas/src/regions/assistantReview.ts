@@ -1022,6 +1022,29 @@ export function assistantReviewChanges(
         .join(" · "),
     );
   }
+  for (const { id, before, after } of canvas.referenceImages) {
+    const item = after ?? before!;
+    add(id, "reference image", item.name, before, after, (img) =>
+      [
+        `${Math.round(img.width)}×${Math.round(img.height)} px`,
+        img.locked ? "locked" : "",
+        img.opacity < 1 ? `${Math.round(img.opacity * 100)}% opacity` : "",
+        img.attachedStrokeCount ? `${img.attachedStrokeCount} markup` : "",
+        img.note || "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  }
+  for (const { id, before, after } of canvas.derivations) {
+    const item = after ?? before!;
+    add(id, "derivation", item.intent.slice(0, 60), before, after, (drv) =>
+      [
+        `${drv.sources.length} source(s) → ${drv.targets.length} target(s)`,
+        drv.isStale ? "stale" : "current",
+      ].join(" · "),
+    );
+  }
   for (const { before, after } of canvas.analyses) {
     const item = after ?? before!;
     add(

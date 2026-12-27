@@ -52,6 +52,11 @@ import type { BranchPeel } from "../renderers/CanvasSpatialHud";
 import { presentCommand } from "../renderers/commandPresentation";
 import type { DataSelection } from "../renderers/DatasetViews";
 import { useDrawingActions } from "../renderers/DrawingCanvas";
+import {
+  createReferenceImage,
+  prepareReferenceImageFile,
+} from "../referenceImages";
+import { createSystemBlock, systemBlocks } from "../systemBlocks";
 import type { AcceptGoal } from "../renderers/GoalSeek";
 import type { CanvasLink } from "../renderers/LinkedProbe";
 import type { PlotReview } from "../renderers/PlotModelReview";
@@ -242,7 +247,12 @@ export type UseRegionsCommandsOptions = {
   beforeModelAction: () => boolean;
   scrubFor: (id: string) => unknown;
   openLiveDesign: (source?: string, initial?: string, entry?: string) => void;
-  openAssistant: (at: Point, focus?: string[], question?: string) => boolean;
+  openAssistant: (
+    at: Point,
+    focus?: string[],
+    question?: string,
+    submit?: boolean,
+  ) => boolean;
   begin: (id: string, span?: { start: number; end: number }) => void;
   startVariation: (id: string) => void;
   inspectConnections: (source: string, at?: Point) => void;
@@ -1319,6 +1329,58 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
     report: setMessage,
     onChooseTool: () => navigation.setHand(false),
     onInsert: (id) => {
+      if (id === "block.add") {
+        const count = systemBlocks(session.document).length;
+        const created = createSystemBlock(
+          session,
+          {
+            name: `Subsystem ${count + 1}`,
+            width: 280,
+            height: 190,
+            ports: [
+              { id: "in1", name: "P_in", direction: "in", unit: "W" },
+              { id: "out1", name: "P_out", direction: "out", unit: "W" },
+              { id: "m1", name: "mass", direction: "out", unit: "kg" },
+            ],
+            variants: [
+              {
+                id: "v1",
+                name: "Baseline",
+                fidelity: "budget",
+                lines: ["P_out = 45 W", "mass = 1.2 kg"],
+              },
+            ],
+            activeVariant: "v1",
+          },
+          { x: 120 + count * 340, y: 140 },
+        );
+        setSelected(created);
+        setMessage(
+          `Added "Subsystem ${count + 1}" — click ports to wire blocks or + Variant to compare architectures.`,
+        );
+        return;
+      }
+      if (id === "image.import") {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/png,image/jpeg,image/webp";
+        input.onchange = () => {
+          const file = input.files?.[0];
+          if (!file) return;
+          const at = { x: 120, y: 120 };
+          void prepareReferenceImageFile(file)
+            .then((image) => {
+              const created = createReferenceImage(session, image, at);
+              setSelected(created);
+              setMessage(
+                `Placed reference image "${image.name}" — click Mark up to sketch over it or Translate to turn it into a live model.`,
+              );
+            })
+            .catch((error) => setMessage((error as Error).message));
+        };
+        input.click();
+        return;
+      }
       if (id === "palette.open" || id === "python.add") {
         setAddPalette({
           open: true,
@@ -1337,6 +1399,14 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
       if (command) executeCommand(command);
     },
     onShortcut: performShortcut,
+    onTransformSelection: (ids, at, transform) => {
+      openAssistant(
+        at,
+        ids,
+        transform.prompt || undefined,
+        transform.autoSubmit,
+      );
+    },
     point: canvasPoint,
     activate: () => {
       if (editing) {
