@@ -58,7 +58,7 @@ consume model quota.
 
 ## Prepare
 
-Requires Node 22.18+ and `npm ci` at the repository root. From that root:
+Requires Node 24+ and `npm ci` at the repository root. From that root:
 
 ```sh
 node apps/canvas/tools/manifold.mjs --help

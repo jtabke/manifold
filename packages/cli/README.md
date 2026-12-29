@@ -1,7 +1,7 @@
 # Manifold installed tools
 
 Local workspace authoring and a permission-scoped live canvas MCP server, without
-a source checkout at runtime. Requires Node 22.18+. Experimental interfaces.
+a source checkout at runtime. Requires Node 24+. Experimental interfaces.
 
 Build and install a tarball from this repository:
 

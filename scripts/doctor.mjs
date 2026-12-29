@@ -32,7 +32,7 @@ console.log(
 await report("Node", () => {
   if (!nodeSupported())
     throw Error(
-      `Node ${process.versions.node}; install Node 22.18+ (see .nvmrc).`,
+      `Node ${process.versions.node}; install Node 24+ (see .nvmrc).`,
     );
   return `${process.version} (${process.execPath})`;
 });

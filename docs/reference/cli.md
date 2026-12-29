@@ -2,7 +2,7 @@
 
 This page defines Manifold's local CLI contract. For the discover → edit → check → compute
 workflow and a complete edit example, start with the [agent guide](../guides/agents.md).
-The interface is experimental, not a stable protocol guarantee. Requires Node 22.18+.
+The interface is experimental, not a stable protocol guarantee. Requires Node 24+.
 The [installation guide](../guides/agent-tools.md) covers the standalone built package;
 source-checkout use requires `npm ci` at the repository root. Registry publication is a
 separate maintainer action.

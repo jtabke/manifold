@@ -7,7 +7,7 @@ Manifold has two independent workflows:
 - **Live MCP:** connect an external client to an open local canvas. The human grants
   a scope; the browser remains the only writer and keeps normal Undo/Redo.
 
-The tools require **Node 22.18+**. Interfaces are experimental. The installable package
+The tools require **Node 24+**. Interfaces are experimental. The installable package
 is prepared for distribution but is not claimed to be published on npm.
 
 ## Install a built package

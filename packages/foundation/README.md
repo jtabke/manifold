@@ -19,7 +19,7 @@ make measure-foundation-composition
 make measure-foundation-selection
 ```
 
-Use Node 22.18+; browser checks require installed Chrome. The package uses the repository's
+Use Node 24+; browser checks require installed Chrome. The package uses the repository's
 installed TypeScript/Vite/Prettier/Playwright tools rather than another dependency tree.
 The workbench is separate from the current canvas and uses `manifold-foundation-*`
 IndexedDB databases. It can create notes, edit typed inputs, retain explicit comparisons,

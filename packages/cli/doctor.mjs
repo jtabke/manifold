@@ -30,8 +30,8 @@ export async function doctor(args, version) {
     );
     return;
   }
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  const runtime = major > 22 || (major === 22 && minor >= 18);
+  const [major] = process.versions.node.split(".").map(Number);
+  const runtime = major >= 24;
   const assets = await Promise.all(
     ["mcp.mjs", "workspace.mjs", "mcp-preview.html"].map(async (name) => {
       try {
@@ -86,7 +86,7 @@ export async function doctor(args, version) {
         "Not inspected or granted. Connect through MCP and grant permissions in the canvas.",
       recovery: ready
         ? "Use manifold mcp-config to configure your client, then call connect_canvas."
-        : "Use Node 22.18+ and a complete package installation. Start the canvas separately (make canvas in a source checkout), or set MANIFOLD_CANVAS_URL to an existing local canvas.",
+        : "Use Node 24+ and a complete package installation. Start the canvas separately (make canvas in a source checkout), or set MANIFOLD_CANVAS_URL to an existing local canvas.",
     }),
   );
   if (!ready) process.exitCode = 1;

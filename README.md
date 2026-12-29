@@ -34,7 +34,7 @@ Watch an **eVTOL Multi-Architecture** trade study swap **`Li-Ion Battery` → `S
 
 ## Run locally
 
-From the repository root, with **Python 3.11+**, **Node 22.18+**, and npm:
+From the repository root, with **Python 3.11+**, **Node 24+**, and npm:
 
 ```sh
 npm ci

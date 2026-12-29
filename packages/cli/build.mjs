@@ -31,7 +31,7 @@ const result = await build({
   minify: true,
   format: "esm",
   platform: "node",
-  target: "node22",
+  target: "node24",
   external: ["ws"],
   plugins: [
     {

@@ -23,8 +23,8 @@ export function config(env = process.env) {
 }
 
 export function nodeSupported(version = process.versions.node) {
-  const [major, minor] = version.split(".").map(Number);
-  return major > 22 || (major === 22 && minor >= 18);
+  const [major] = version.split(".").map(Number);
+  return major >= 24;
 }
 
 export function pythonInfo(python) {

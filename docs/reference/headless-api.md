@@ -7,7 +7,7 @@ The `manifold-canvas/headless` workspace entry point hosts real canvas documents
 React, the DOM, IndexedDB, a server, or browser automation. It reuses the canvas's schemas,
 methods, admission limits, native file verification/migration, and operation owner.
 This is an initial repository-local TypeScript API, not a published stable SDK.
-Requires Node 22.18+ (native TypeScript stripping), or a compatible TypeScript toolchain.
+Requires Node 24+ (native TypeScript stripping), or a compatible TypeScript toolchain.
 
 ## Open, inspect, edit and export
 

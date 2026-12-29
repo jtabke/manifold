@@ -6,7 +6,7 @@ An optional local Pi assistant can inspect work and propose reviewed edits.
 
 ## Start the canvas
 
-Requires Python 3.11+, Node 22.18+ and npm. From the repository root:
+Requires Python 3.11+, Node 24+ and npm. From the repository root:
 
 ```sh
 make setup

@@ -149,9 +149,9 @@ test("configuration validates ports and supported Node versions", () => {
   for (const value of ["0", "65536", "12.5", "NaN", "", "-1"])
     assert.throws(() => config({ MANIFOLD_DEV_PORT: value }), /integer/);
   assert.throws(() => config({ MANIFOLD_DEV_PORT: "58310" }), /must differ/);
-  for (const version of ["20.19.0", "22.17.0"])
+  for (const version of ["20.19.0", "22.18.0", "23.11.0"])
     assert.equal(nodeSupported(version), false);
-  for (const version of ["22.18.0", "24.0.0"])
+  for (const version of ["24.0.0", "24.14.0", "25.0.0"])
     assert.equal(nodeSupported(version), true);
   assert.throws(() => pythonInfo("/no/such/python"), /Install Python/);
   assert.doesNotThrow(

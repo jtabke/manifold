@@ -2,7 +2,7 @@
 
 ## Setup and local development
 
-Requires **Node 22.18+**, npm and **Python 3.11+**. Run from the repository root.
+Requires **Node 24+**, npm and **Python 3.11+**. Run from the repository root.
 If you use nvm, `nvm install` selects the supported Node line from `.nvmrc`.
 Basic canvas operation uses only Python's standard library; no AI credentials are required.
 

@@ -65,7 +65,7 @@ class AssistantBridge:
         if not node or not os.path.isabs(node):
             raise AssistantUnavailable(
                 "Node.js is required for the assistant. "
-                "Install Node 22.18+ and restart Manifold."
+                "Install Node 24+ and restart Manifold."
             )
         args = [node, str(ROOT / "apps/assistant/src/main.mjs"), "--managed", "--port", "0"]
         for origin in self.origins:

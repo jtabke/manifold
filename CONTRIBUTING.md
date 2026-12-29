@@ -11,7 +11,7 @@ choices in an ADR. The [repository map](docs/repository.md) identifies module bo
 
 ## Setup
 
-Requires Python 3.11+, Node 22.18+ and npm.
+Requires Python 3.11+, Node 24+ and npm.
 
 ```sh
 npm ci

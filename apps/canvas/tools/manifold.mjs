@@ -11,7 +11,7 @@ import {
 } from "./python-model.mjs";
 import { openLiveModels } from "./python-model-live.mjs";
 
-const help = `Manifold agent CLI (experimental, protocolVersion 1; Node 22.18+)
+const help = `Manifold agent CLI (experimental, protocolVersion 1; Node 24+)
 Usage: manifold <command> [workspace.json] [options]
   capabilities [--compact|--topic NAME|--operation OP]
                                        Discover operations and edit JSON schema (prefer --compact first, ~3.5 KB)

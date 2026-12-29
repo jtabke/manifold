@@ -205,7 +205,7 @@ export async function runDev({
 
 async function main() {
   try {
-    if (!nodeSupported()) throw Error("Node 22.18+ is required.");
+    if (!nodeSupported()) throw Error("Node 24+ is required.");
     const settings = config();
     pythonInfo(settings.python);
     checkDependencies();

@@ -7,7 +7,7 @@ use the shared [`@manifold/foundation`](../../packages/foundation/README.md) own
 
 ## Run locally
 
-From the repository root, with Python 3.11+, Node 22.18+ and npm:
+From the repository root, with Python 3.11+, Node 24+ and npm:
 
 ```sh
 make setup

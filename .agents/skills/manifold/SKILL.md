@@ -2,7 +2,7 @@
 name: manifold
 description: Inspect, author, and compute Manifold engineering workspaces using the local CLI. Use for units-aware worksheet or scalar-model changes, constraint checks, and reviewable candidate files; not for arbitrary code execution or general CAD/solver tasks.
 license: Apache-2.0
-compatibility: Requires Node 22.18+ and either the installed Manifold tools or a repository checkout with npm dependencies installed. Python is only needed for browser/sampling workflows, not this local CLI.
+compatibility: Requires Node 24+ and either the installed Manifold tools or a repository checkout with npm dependencies installed. Python is only needed for browser/sampling workflows, not this local CLI.
 ---
 
 # Manifold engineering workspaces
