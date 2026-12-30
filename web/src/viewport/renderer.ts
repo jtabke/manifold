@@ -1380,6 +1380,72 @@ function drawRoundedPolyline(ctx: CanvasRenderingContext2D, pts: Point2D[], radi
   ctx.lineTo(last.x, last.y);
 }
 
+function parseMetricValue(formatted: string): { kind: "power" | "mass"; si: number } | null {
+  const clean = formatted.split("±")[0].trim();
+  const m = clean.match(/^(-?[\d.]+)\s*(GW|MW|kW|W|mW|Mg|t|kg|g)$/);
+  if (!m) return null;
+  const v = Number(m[1]);
+  if (!Number.isFinite(v)) return null;
+  switch (m[2]) {
+    case "GW": return { kind: "power", si: v * 1e9 };
+    case "MW": return { kind: "power", si: v * 1e6 };
+    case "kW": return { kind: "power", si: v * 1e3 };
+    case "W": return { kind: "power", si: v };
+    case "mW": return { kind: "power", si: v * 1e-3 };
+    case "Mg":
+    case "t": return { kind: "mass", si: v * 1e3 };
+    case "kg": return { kind: "mass", si: v };
+    case "g": return { kind: "mass", si: v * 1e-3 };
+    default: return null;
+  }
+}
+
+function formatCompactSi(kind: "power" | "mass", si: number): string {
+  const abs = Math.abs(si);
+  if (kind === "power") {
+    if (abs >= 1e6) return `${(si / 1e6).toFixed(2).replace(/\.?0+$/, "")} MW`;
+    if (abs >= 1e3) return `${(si / 1e3).toFixed(abs >= 1e4 ? 1 : 2).replace(/\.?0+$/, "")} kW`;
+    return `${si.toFixed(0)} W`;
+  }
+  if (abs >= 1e3) return `${(si / 1e3).toFixed(2).replace(/\.?0+$/, "")} Mg`;
+  if (abs >= 1) return `${si.toFixed(abs >= 10 ? 0 : 1).replace(/\.?0+$/, "")} kg`;
+  return `${(si * 1e3).toFixed(0)} g`;
+}
+
+function computeHullBudgetSummary(
+  hull: SubsystemHull,
+  doc: Document,
+  snap: EvaluatedSnapshot,
+): string {
+  let maxPowerW = 0;
+  let totalMassKg = 0;
+  for (const cid of hull.cardIds) {
+    const ce = snap.cards[cid];
+    if (!ce) continue;
+    const card = doc.cards[cid];
+    for (const [sym, ev] of Object.entries(ce.symbols)) {
+      const parsed = parseMetricValue(ev.formatted);
+      if (!parsed) continue;
+      if (parsed.kind === "mass" && (sym === "mass" || card?.model?.symbols[sym]?.rollup === "sum")) {
+        totalMassKg += parsed.si;
+      } else if (parsed.kind === "power") {
+        maxPowerW = Math.max(maxPowerW, parsed.si);
+      }
+    }
+  }
+  const parts: string[] = [];
+  if (maxPowerW > 0) parts.push(formatCompactSi("power", maxPowerW));
+  if (totalMassKg > 0) parts.push(formatCompactSi("mass", totalMassKg));
+  return parts.join(" · ");
+}
+
+function shortModuleName(name: string): string {
+  const words = name.replace(/\([^)]*\)/g, "").trim().split(/\s+/);
+  const meaningful = words.filter((w) => !/^(VDC|VAC|Main|Deployable|Pressurized|Zero-Boiloff|Fault-Tolerant)$/i.test(w));
+  const pick = meaningful.length > 0 ? meaningful : words;
+  return pick.slice(0, 2).join(" ");
+}
+
 function drawSubsystemHull(
   ctx: CanvasRenderingContext2D,
   hull: SubsystemHull,
@@ -1416,7 +1482,7 @@ function drawSubsystemHull(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Unified header cleanly ABOVE top edge across all 3 LODs (zero overlap at any aspect ratio!)
+  // Unified header cleanly ABOVE top edge across all 3 LODs (with live rolled-up budget at LOD 2!)
   const fontPx = (lod === 2 ? 13 : 11.5) / zoom;
   const headerY = r.y - 16 / zoom;
   const headerX = r.x + 6 / zoom;
@@ -1424,8 +1490,10 @@ function drawSubsystemHull(
   ctx.font = `700 ${fontPx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
   ctx.fillStyle = lod === 2 ? t.ink : t.inkMuted;
   ctx.textBaseline = "middle";
-  ctx.fillText(`${hull.label}  ·  ${hull.cardIds.length}`, headerX, headerY);
+  const labelStr = `${hull.label}  ·  ${hull.cardIds.length}`;
+  ctx.fillText(labelStr, headerX, headerY);
 
+  let rightLimitX = r.x + r.width - 4 / zoom;
   if (lod >= 1 && hull.passing + hull.failing > 0) {
     const badgeText = hasFail
       ? `✕ ${hull.failing} FAIL`
@@ -1434,17 +1502,35 @@ function drawSubsystemHull(
     ctx.font = `600 ${bFontPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
     const bw = ctx.measureText(badgeText).width + 12 / zoom;
     const bh = 18 / zoom;
-    const bx = r.x + r.width - 4 / zoom - bw;
+    const bx = rightLimitX - bw;
     const by = headerY - bh / 2;
     roundRect(ctx, bx, by, bw, bh, 4.5 / zoom);
     ctx.fillStyle = hasFail ? t.failBg : t.passBg;
     ctx.fill();
     ctx.fillStyle = hasFail ? t.failFg : t.passFg;
     ctx.fillText(badgeText, bx + 6 / zoom, headerY + 0.5 / zoom);
+    rightLimitX = bx - 8 / zoom;
   }
 
-  // At LOD 2: render ghosted spatial mini-cards in their true child positions + concise worst-margin pill on failing cards
-  // (eliminates hollow dark voids, preserves 100% spatial memory into LOD 1 -> LOD 0, and has zero fingernail bars!)
+  // Live rolled-up subsystem budget (e.g. "35.7 kW · 7.8 Mg") right in the LOD 2 header
+  if (lod === 2) {
+    const budget = computeHullBudgetSummary(hull, doc, snap);
+    if (budget) {
+      ctx.font = `700 ${fontPx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
+      const labelW = ctx.measureText(labelStr).width;
+      const budgetX = headerX + labelW + 10 / zoom;
+      const availW = rightLimitX - budgetX;
+      if (availW > 36 / zoom) {
+        const bPx = 10 / zoom;
+        ctx.font = `500 ${bPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+        ctx.fillStyle = t.inkMuted;
+        ctx.fillText(truncateToWidth(ctx, budget, availW), budgetX, headerY + 0.5 / zoom);
+      }
+    }
+  }
+
+  // At LOD 2: render informative 2-line spatial mini-cards (short name + live value + failing margin)
+  // so every module's real numerical state is readable even at 25% zoom!
   if (lod === 2) {
     for (const cid of hull.cardIds) {
       const card = doc.cards[cid];
@@ -1460,39 +1546,64 @@ function drawSubsystemHull(
       ctx.fillStyle = cFail ? t.failRowWash : t.cardBg;
       ctx.fill();
       ctx.strokeStyle = cFail ? t.failFg : t.cardBorder;
-      ctx.globalAlpha = cFail ? 0.55 : 0.75;
+      ctx.globalAlpha = cFail ? 0.55 : 0.78;
       ctx.lineWidth = (cFail ? 1.3 : 1.0) / zoom;
       ctx.stroke();
       ctx.globalAlpha = 1;
 
-      // Subtle card status dot + short name or worst failing margin
-      const dotR = 3.2 / zoom;
-      const pad = 12 / zoom;
+      const padX = 14;
+      const topY = card.bounds.y + ch * 0.32;
+      const botY = card.bounds.y + ch * 0.7;
+
+      // Top line: subtle status dot + clean short module name
+      const dotR = 3.0 / zoom;
       ctx.fillStyle = cFail ? t.failFg : cPass ? t.passFg : t.inkSubtle;
       ctx.beginPath();
-      ctx.arc(card.bounds.x + pad, card.bounds.y + ch * 0.5, dotR, 0, Math.PI * 2);
+      ctx.arc(card.bounds.x + padX + dotR, topY, dotR, 0, Math.PI * 2);
       ctx.fill();
 
-      const labelPx = Math.min(28, 9.5 / zoom);
-      ctx.font = `600 ${labelPx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
-      ctx.fillStyle = cFail ? t.ink : t.inkMuted;
+      const namePx = Math.min(26, 8.8 / zoom);
+      ctx.font = `600 ${namePx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.fillStyle = t.inkMuted;
       ctx.textBaseline = "middle";
+      const nameStart = card.bounds.x + padX + dotR * 2.8;
+      ctx.fillText(
+        truncateToWidth(ctx, shortModuleName(card.name), card.bounds.x + card.bounds.width - nameStart - padX),
+        nameStart,
+        topY,
+      );
+
+      // Bottom line: live primary numeric readout + failing margin in coral
+      const firstSym = ce ? Object.values(ce.symbols)[0] : undefined;
+      const valStr = firstSym ? compactValueText(firstSym.formatted).split("±")[0].trim() : "";
       const worst = failingGates[0];
       const marginStr =
-        worst && worst.marginPct !== undefined && worst.marginPct !== null
-          ? ` ${worst.marginPct.toFixed(0)}%`
+        cFail && worst && worst.marginPct !== undefined && worst.marginPct !== null
+          ? `${worst.marginPct.toFixed(0)}%`
           : "";
-      const shortName =
-        card.name
-          .split(/\s+/)
-          .find((tok) => /[A-Za-z]{3,}/.test(tok) && !/^(VDC|VAC|Main|Deployable)$/i.test(tok)) ??
-        card.name.split(" ")[0];
-      const text = cFail && marginStr ? `${shortName}${marginStr}` : card.name;
-      ctx.fillText(
-        truncateToWidth(ctx, text, card.bounds.width - pad * 2.2),
-        card.bounds.x + pad + dotR * 2.4,
-        card.bounds.y + ch * 0.5,
-      );
+
+      const valPx = Math.min(30, 10 / zoom);
+      ctx.font = `600 ${valPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+      if (marginStr) {
+        const mw = ctx.measureText(marginStr).width;
+        ctx.fillStyle = t.failFg;
+        ctx.fillText(marginStr, card.bounds.x + card.bounds.width - padX - mw, botY);
+        if (valStr) {
+          ctx.fillStyle = t.ink;
+          ctx.fillText(
+            truncateToWidth(ctx, valStr, card.bounds.width - padX * 2 - mw - 12),
+            card.bounds.x + padX,
+            botY,
+          );
+        }
+      } else if (valStr) {
+        ctx.fillStyle = t.ink;
+        ctx.fillText(
+          truncateToWidth(ctx, valStr, card.bounds.width - padX * 2),
+          card.bounds.x + padX,
+          botY,
+        );
+      }
       ctx.restore();
     }
   }
@@ -1522,6 +1633,10 @@ function drawSubsystemFlowBundles(
     count: number;
     hasError: boolean;
     sampleLabel: string | null;
+    sumPowerW: number;
+    powerCount: number;
+    sumMassKg: number;
+    massCount: number;
     fromSide: "left" | "right" | "top" | "bottom";
     toSide: "left" | "right" | "top" | "bottom";
     crossesOther: boolean;
@@ -1583,6 +1698,10 @@ function drawSubsystemFlowBundles(
         count: 0,
         hasError: false,
         sampleLabel: null,
+        sumPowerW: 0,
+        powerCount: 0,
+        sumMassKg: 0,
+        massCount: 0,
         fromSide,
         toSide,
         crossesOther,
@@ -1594,8 +1713,18 @@ function drawSubsystemFlowBundles(
     if (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle") {
       entry.hasError = true;
     }
-    if (!entry.sampleLabel && le?.formatted && le.formatted !== "—") {
-      entry.sampleLabel = compactValueText(le.formatted).split("±")[0].trim();
+    if (le?.formatted && le.formatted !== "—") {
+      const parsed = parseMetricValue(le.formatted);
+      if (parsed?.kind === "power") {
+        entry.sumPowerW += parsed.si;
+        entry.powerCount++;
+      } else if (parsed?.kind === "mass") {
+        entry.sumMassKg += parsed.si;
+        entry.massCount++;
+      }
+      if (!entry.sampleLabel) {
+        entry.sampleLabel = compactValueText(le.formatted).split("±")[0].trim();
+      }
     }
   }
 
@@ -1688,7 +1817,19 @@ function drawSubsystemFlowBundles(
     ctx.fill();
     ctx.restore();
 
-    const text = b.count === 1 && b.sampleLabel ? b.sampleLabel : `${b.count} flows`;
+    // Show real summed physical flow totals (e.g. "2.68 kW", "21.8 kW") instead of generic "2 flows"!
+    let text: string;
+    if (b.powerCount === b.count && b.powerCount > 0) {
+      text = formatCompactSi("power", b.sumPowerW);
+    } else if (b.massCount === b.count && b.massCount > 0) {
+      text = formatCompactSi("mass", b.sumMassKg);
+    } else if (b.count === 1 && b.sampleLabel) {
+      text = b.sampleLabel;
+    } else if (b.powerCount > 0) {
+      text = `${formatCompactSi("power", b.sumPowerW)} · ${b.count}`;
+    } else {
+      text = `${b.count} flows`;
+    }
     placedPills.push({ x: labelPt.x, y: labelPt.y, text, stroke });
   }
 
