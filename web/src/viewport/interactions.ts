@@ -778,6 +778,11 @@ export function initInteractions(state: AppState, hud: HudController): void {
         return;
       }
     }
+    if (e.key.toLowerCase() === "l" && e.shiftKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      state.organizeLayout();
+      return;
+    }
     if (e.key.toLowerCase() === "t" && !e.metaKey && !e.ctrlKey) {
       state.setTheme(cycleTheme(state.theme));
       hud.renderHud();

@@ -64,6 +64,7 @@ export function initHud(state: AppState): HudController {
   const toolDock = document.getElementById("tool-dock")!;
   const btnCmd = document.getElementById("btn-cmd") as HTMLButtonElement;
   const btnFit = document.getElementById("btn-fit") as HTMLButtonElement;
+  const btnMap = document.getElementById("btn-map") as HTMLButtonElement;
   const btnHelp = document.getElementById("btn-help") as HTMLButtonElement;
   const themeMenuList = document.getElementById("theme-menu-list")!;
   const helpPopover = document.getElementById("help-popover")!;
@@ -81,6 +82,7 @@ export function initHud(state: AppState): HudController {
   const selAlignTop = document.getElementById("sel-align-top") as HTMLButtonElement;
   const selDistH = document.getElementById("sel-dist-h") as HTMLButtonElement;
   const selDistV = document.getElementById("sel-dist-v") as HTMLButtonElement;
+  const selOrganize = document.getElementById("sel-organize") as HTMLButtonElement;
   const selMultiMute = document.getElementById("sel-multi-mute") as HTMLButtonElement;
   const selMultiDel = document.getElementById("sel-multi-del") as HTMLButtonElement;
 
@@ -703,9 +705,15 @@ export function initHud(state: AppState): HudController {
     btnZoom.textContent = "100%";
     state.scheduleDraw();
   };
-  btnFit.onclick = () => {
+    btnFit.onclick = () => {
     state.fitCameraToCards(state.selectedCardIds.size > 0 ? Array.from(state.selectedCardIds) : undefined);
   };
+  btnMap.onclick = () => {
+    state.showMinimap = !state.showMinimap;
+    btnMap.classList.toggle("active", state.showMinimap);
+    state.scheduleDraw();
+  };
+  selOrganize.onclick = () => state.organizeLayout();
   statusGates.onclick = () => {
     const failing = Object.values(state.snap.cards).filter((c) => c.gates.some((g) => !g.pass));
     if (failing.length === 0) {

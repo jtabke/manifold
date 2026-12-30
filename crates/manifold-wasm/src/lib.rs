@@ -245,6 +245,19 @@ impl WasmEngine {
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    #[wasm_bindgen(js_name = autoOrganizeBatchJson)]
+    pub fn auto_organize_batch_json(&self, card_ids_json: Option<String>) -> Result<String, JsValue> {
+        let parsed: Option<Vec<String>> = match card_ids_json {
+            Some(s) if !s.trim().is_empty() => {
+                Some(serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?)
+            }
+            _ => None,
+        };
+        let batch =
+            manifold_graph::layout::build_auto_organize_batch(self.graph.document(), parsed.as_deref());
+        serde_json::to_string(&batch).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     pub fn undo(&mut self) -> bool {
         let changed = self.graph.undo();
         if changed {

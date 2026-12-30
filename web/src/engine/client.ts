@@ -113,6 +113,12 @@ export class EngineClient {
     ) as GoalSeekResult;
   }
 
+  autoOrganizeBatch(cardIds?: string[]): CommandBatch {
+    return JSON.parse(
+      this.wasm.autoOrganizeBatchJson(cardIds && cardIds.length > 0 ? JSON.stringify(cardIds) : undefined),
+    ) as CommandBatch;
+  }
+
   undo(): boolean {
     return this.wasm.undo();
   }

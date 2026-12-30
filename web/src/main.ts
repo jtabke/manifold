@@ -92,6 +92,7 @@ async function boot(): Promise<void> {
           probe: state.probe,
           scrubLabel: state.scrubLabel,
           imageCache: state.imageCache,
+          showMinimap: state.showMinimap,
         });
         hud.positionSelectionBar();
       });
@@ -132,6 +133,7 @@ async function boot(): Promise<void> {
       hud.renderHud();
       state.scheduleDraw();
     },
+    organize: (ids?: string[]) => state.organizeLayout(ids),
   };
 
   state.refresh();

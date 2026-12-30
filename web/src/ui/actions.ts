@@ -55,6 +55,25 @@ export const ACTIONS: ActionDef[] = [
     },
   },
   {
+    id: "auto-organize",
+    label: "Auto-Organize Layout by Signal Flow",
+    shortcut: "Shift+L",
+    keywords: "layout tidy clean arrange sort align desktop subsystem",
+    run: (state) => {
+      state.organizeLayout();
+    },
+  },
+  {
+    id: "toggle-minimap",
+    label: "Toggle Canvas Minimap",
+    keywords: "overview map radar navigation",
+    run: (state, hud) => {
+      state.showMinimap = !state.showMinimap;
+      hud.renderHud();
+      state.scheduleDraw();
+    },
+  },
+  {
     id: "cycle-theme",
     label: "Cycle Studio Theme",
     shortcut: "T",

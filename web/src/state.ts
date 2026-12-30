@@ -51,6 +51,7 @@ export interface AppState {
   globalPlanes: [boolean, boolean, boolean];
   theme: ThemeId;
   activeTool: ToolMode;
+  showMinimap: boolean;
   outlinerTab: "tree" | "cases";
   failingGateCursor: number;
   proposalIndex: number;
@@ -78,6 +79,7 @@ export interface AppState {
   scheduleDraw: () => void;
   showToast: (msg: string) => void;
   setTheme: (id: ThemeId, silent?: boolean) => void;
+  organizeLayout: (cardIds?: string[]) => void;
   closeAllPopovers: () => void;
   togglePopover: (el: HTMLElement) => void;
   dispatch: (batch: CommandBatch) => DispatchResponse;
@@ -126,6 +128,7 @@ export function createAppState(
     globalPlanes: [true, true, true],
     theme: loadSavedThemeId(),
     activeTool: "select",
+    showMinimap: false,
     outlinerTab: "tree",
     failingGateCursor: 0,
     proposalIndex: 0,
@@ -167,6 +170,22 @@ export function createAppState(
       state.theme = def.id;
       if (!silent) state.showToast(`Theme: ${def.name}`);
       state.scheduleDraw();
+    },
+    organizeLayout(cardIds?: string[]) {
+      const target =
+        cardIds && cardIds.length >= 2
+          ? cardIds
+          : state.selectedCardIds.size >= 2
+            ? Array.from(state.selectedCardIds)
+            : undefined;
+      const batch = state.engine.autoOrganizeBatch(target);
+      if (batch.commands.length === 0) return;
+      state.dispatch(batch);
+      state.refresh();
+      if (!target) state.fitCameraToCards();
+      state.showToast(
+        target ? `Organized ${target.length} selected cards` : "Organized workspace by signal flow",
+      );
     },
     closeAllPopovers() {
       for (const el of popovers) el.classList.add("hidden");

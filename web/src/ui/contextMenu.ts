@@ -572,6 +572,15 @@ export function handleCanvasContextMenu(
         },
         {
           kind: "item",
+          label:
+            state.selectedCardIds.size >= 2
+              ? `Organize ${state.selectedCardIds.size} Selected`
+              : "Auto-Organize Workspace",
+          shortcut: "Shift+L",
+          onClick: () => state.organizeLayout(),
+        },
+        {
+          kind: "item",
           label: "Toggle Outliner",
           shortcut: "Alt+O",
           onClick: () => {

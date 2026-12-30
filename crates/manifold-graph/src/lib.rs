@@ -4,6 +4,7 @@
 
 pub mod archive;
 pub mod commands;
+pub mod layout;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
