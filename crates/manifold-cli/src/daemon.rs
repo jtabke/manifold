@@ -26,7 +26,7 @@ use serde_json::{json, Value as JsonValue};
 use tokio::sync::broadcast;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::plugin_host::{describe_plugin, run_plugin_cached, PluginRegistry};
+use crate::plugin_host::{decode_base64, describe_plugin, run_plugin_cached, PluginRegistry};
 use crate::storage::{generate_session_token, write_file_atomic};
 
 pub struct DaemonState {
@@ -90,6 +90,7 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
         .route("/api/proposals/{id}/dismiss", post(post_dismiss_proposal))
         .route("/api/plugins", get(get_plugins))
         .route("/api/plugins/run", post(post_run_plugin))
+        .route("/api/plugins/artifact/{hash}/{index}", get(get_plugin_artifact))
         .route("/ws", get(ws_handler))
         .layer(cors)
         .with_state(state)
@@ -127,12 +128,29 @@ pub async fn serve(
         .map_err(|e| format!("Server error: {e}"))
 }
 
+/// Strip heavy `data_base64` artifact payloads before broadcasting state over WS/HTTP;
+/// browser fetches validated binary bytes lazily via `/api/plugins/artifact/{hash}/{index}`.
+fn strip_artifact_blobs(
+    entries: &BTreeMap<String, manifold_protocol::PluginEvalResponse>,
+) -> BTreeMap<String, manifold_protocol::PluginEvalResponse> {
+    entries
+        .iter()
+        .map(|(k, resp)| {
+            let mut slim = resp.clone();
+            for art in &mut slim.artifacts {
+                art.data_base64.clear();
+            }
+            (k.clone(), slim)
+        })
+        .collect()
+}
+
 fn broadcast_state(state: &DaemonState, doc: &manifold_protocol::Document) {
     let (snap, plugin_results) = {
         let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
         (
             evaluate_document_with_plugins(doc, None, &cache),
-            cache.entries().clone(),
+            strip_artifact_blobs(cache.entries()),
         )
     };
     let proposals: Vec<Proposal> = state
@@ -165,7 +183,7 @@ async fn get_state(
         let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
         (
             evaluate_document_with_plugins(eng.document(), None, &cache),
-            cache.entries().clone(),
+            strip_artifact_blobs(cache.entries()),
         )
     };
     let proposals: Vec<Proposal> = state
@@ -592,6 +610,50 @@ async fn post_run_plugin(
     })))
 }
 
+async fn get_plugin_artifact(
+    headers: HeaderMap,
+    State(state): State<Arc<DaemonState>>,
+    AxumPath((hash, index)): AxumPath<(String, usize)>,
+) -> Result<impl IntoResponse, (StatusCode, Json<JsonValue>)> {
+    require_auth(&headers, &state)?;
+    let (mime, b64) = {
+        let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let resp = cache.get(&hash).ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "code": "not_found", "message": "Plugin result not found." })),
+            )
+        })?;
+        let art = resp.artifacts.get(index).ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "code": "not_found", "message": "Artifact index out of bounds." })),
+            )
+        })?;
+        (art.mime.clone(), art.data_base64.clone())
+    };
+    let bytes = decode_base64(&b64).ok_or_else(|| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "code": "corrupt_artifact", "message": "Invalid base64 artifact." })),
+        )
+    })?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, mime),
+            (
+                axum::http::header::X_CONTENT_TYPE_OPTIONS,
+                "nosniff".to_string(),
+            ),
+            (
+                axum::http::header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable".to_string(),
+            ),
+        ],
+        bytes,
+    ))
+}
+
 async fn handle_socket(socket: WebSocket, state: Arc<DaemonState>) {
     let (mut sender, mut receiver) = socket.split();
     let init_msg = {
@@ -600,7 +662,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<DaemonState>) {
             let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
             (
                 evaluate_document_with_plugins(eng.document(), None, &cache),
-                cache.entries().clone(),
+                strip_artifact_blobs(cache.entries()),
             )
         };
         let proposals: Vec<Proposal> = state

@@ -34,6 +34,8 @@ pub enum Value {
     },
     AxisSeries {
         axis: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x_unit: Option<String>,
         x_values: Vec<f64>,
         values: Vec<f64>,
         unit: String,
@@ -121,6 +123,19 @@ pub struct CardTelemetry {
     pub sparkline: Vec<f64>,
 }
 
+/// Lightweight content-addressed reference to a compute plugin's visual artifact (SVG/PNG).
+/// Bytes are served out-of-band so `EvaluatedSnapshot` stays tiny for 60fps Canvas2D & MCP.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactRef {
+    pub input_hash: String,
+    pub index: u32,
+    pub name: String,
+    pub mime: String,
+    #[ts(type = "number")]
+    pub byte_length: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CardEval {
@@ -135,6 +150,8 @@ pub struct CardEval {
     pub bound_symbols: Vec<String>,
     #[serde(default)]
     pub telemetry: CardTelemetry,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<ArtifactRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

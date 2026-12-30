@@ -304,8 +304,17 @@ pub struct DataColumn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DataLayer {
+    #[serde(default)]
     pub asset: AssetHash,
+    #[serde(default)]
     pub columns: Vec<DataColumn>,
+    /// Optional bounded inline CSV (`<= 64 KiB`) so agents & standalone WASM can author/diff/undo
+    /// tabular catalogs (`lookup()` / `interp()`) transactionally via `Command::SetCardData`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline_csv: Option<String>,
+    /// Optional primary-key column name for key-addressed `lookup(table, "PART-ID", "col")`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_column: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

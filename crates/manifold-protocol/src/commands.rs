@@ -146,6 +146,12 @@ pub enum Command {
     ClearMarkup {
         card_id: CardId,
     },
+    /// Attach, update, or clear a Card's tabular CSV `DataLayer` (`<= 64 KiB` inline CSV).
+    SetCardData {
+        card_id: CardId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        data: Option<DataLayer>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

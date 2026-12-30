@@ -507,6 +507,25 @@ pub fn execute_batch(
                 card.markup.clear();
                 card.revision = next_rev;
             }
+            Command::SetCardData { card_id, data } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                if let Some(d) = data {
+                    if let Some(csv) = &d.inline_csv {
+                        if csv.len() > 65_536 {
+                            return Err(GraphError::InvalidModel {
+                                card_id: id,
+                                reason: "inlineCsv exceeds 64 KiB limit".to_string(),
+                            });
+                        }
+                    }
+                }
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                card.data = data.clone();
+                card.revision = next_rev;
+            }
         }
     }
 
