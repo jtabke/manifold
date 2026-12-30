@@ -50,6 +50,8 @@ export interface AppState {
   hoveredBundleKey: string | null;
   selectedBundleLinkIds: string[] | null;
   gateFlipRipples: Map<string, { startMs: number; pass: boolean }>;
+  shadowPrices: Map<string, number> | null;
+  previewMutedCards: Set<string> | null;
   impact: ImpactGraph | null;
   activeTag: string | null;
   globalPlanes: [boolean, boolean, boolean];
@@ -131,6 +133,8 @@ export function createAppState(
     hoveredBundleKey: null,
     selectedBundleLinkIds: null,
     gateFlipRipples: new Map(),
+    shadowPrices: null,
+    previewMutedCards: null,
     impact: null,
     activeTag: null,
     globalPlanes: [true, true, true],

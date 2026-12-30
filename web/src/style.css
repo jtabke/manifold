@@ -1069,6 +1069,160 @@ kbd {
   width: 100%;
 }
 
+.pareto-popover {
+  bottom: 54px;
+  right: 12px;
+  width: 320px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 48;
+}
+
+.pareto-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pareto-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.pareto-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.pareto-chart-wrap {
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 4px;
+}
+
+.pareto-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pareto-axis {
+  fill: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+}
+
+.pareto-dot {
+  cursor: pointer;
+  transition: r 0.12s ease;
+}
+
+.pareto-archetypes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pareto-card {
+  appearance: none;
+  text-align: left;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pareto-card:hover,
+.pareto-card.active {
+  border-color: var(--accent);
+  background: var(--surface-elev);
+}
+
+.pareto-card-top,
+.pareto-card-bot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pareto-arch {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.pareto-gates {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.pareto-gates.pass { color: var(--pass); }
+.pareto-gates.fail { color: var(--fail); }
+
+.pareto-desc {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pareto-mass {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.pareto-drivers {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pareto-driver-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 1px 4px;
+}
+
+.pareto-driver-pct {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--amber);
+}
+
+.pareto-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.pareto-actions .hud-btn {
+  flex: 1;
+  justify-content: center;
+}
+
 .toast {
   position: fixed;
   top: 56px;

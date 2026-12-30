@@ -25,7 +25,7 @@ use manifold_units::{
 };
 use sha2::{Digest, Sha256};
 
-pub use explore::{sensitivity, solve_for, sweep};
+pub use explore::{pareto_explore, sensitivity, solve_for, sweep};
 
 const ENSEMBLE_DRAWS: usize = 16;
 

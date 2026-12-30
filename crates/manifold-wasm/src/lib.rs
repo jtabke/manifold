@@ -4,10 +4,14 @@ use std::collections::BTreeMap;
 
 use manifold_eval::{
     evaluate_active, evaluate_compare_matrix, evaluate_document_with_plugins,
-    evaluate_with_overrides, prepare_edit, sensitivity, solve_for, sweep, PluginResultStore,
+    evaluate_with_overrides, pareto_explore, prepare_edit, sensitivity, solve_for, sweep,
+    PluginResultStore,
 };
 use manifold_graph::GraphEngine;
-use manifold_protocol::{CaseId, CommandBatch, DispatchResponse, PluginEvalResponse, Rect};
+use manifold_protocol::{
+    Case, CaseId, CaseKind, CaseStatus, CommandBatch, DispatchResponse, ParetoCandidate,
+    PluginEvalResponse, Rect,
+};
 use manifold_spatial::{route_all_links, SpatialIndex};
 use manifold_units::Quantity;
 use serde::Deserialize;
@@ -243,6 +247,44 @@ impl WasmEngine {
             None,
         );
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = paretoExploreJson)]
+    pub fn pareto_explore_json(&self, case_ids_json: Option<String>) -> Result<String, JsValue> {
+        let parsed: Option<Vec<CaseId>> = match case_ids_json {
+            Some(s) if !s.trim().is_empty() => {
+                Some(serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?)
+            }
+            _ => None,
+        };
+        let res = pareto_explore(self.graph.document(), parsed.as_deref());
+        serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Evaluates a candidate Pareto `Case` overlay transiently without mutating the document or Undo stack.
+    #[wasm_bindgen(js_name = previewCaseOverlayJson)]
+    pub fn preview_case_overlay_json(&self, candidate_json: &str) -> Result<String, JsValue> {
+        let cand: ParetoCandidate =
+            serde_json::from_str(candidate_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mut temp_doc = self.graph.document().clone();
+        let probe_id = "__pareto_preview__".to_string();
+        temp_doc.cases.push(Case {
+            id: probe_id.clone(),
+            name: cand.summary,
+            status: CaseStatus::Draft,
+            author: None,
+            kind: CaseKind::Overlay,
+            overrides: cand.overrides,
+            tab_selections: cand.tab_selections,
+            muted_cards: cand.muted_cards,
+            active_counts: cand.active_counts,
+            added_cards: Vec::new(),
+            added_links: Vec::new(),
+        });
+        let mut cases = temp_doc.active_cases.clone();
+        cases.push(probe_id);
+        let snap = evaluate_active(&temp_doc, Some(&cases), &self.plugins);
+        serde_json::to_string(&snap).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     #[wasm_bindgen(js_name = autoOrganizeBatchJson)]

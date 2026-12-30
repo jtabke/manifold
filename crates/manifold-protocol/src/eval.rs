@@ -253,3 +253,47 @@ pub struct GoalSeekResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
+
+/// One candidate architecture on a multi-objective Pareto trade frontier,
+/// represented directly as a ready-to-adopt `Case` overlay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ParetoCandidate {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archetype: Option<String>,
+    pub summary: String,
+    pub passing_gates: u32,
+    pub total_gates: u32,
+    pub worst_margin_pct: f64,
+    pub total_mass_kg: f64,
+    #[serde(default)]
+    pub overrides: BTreeMap<String, String>,
+    #[serde(default)]
+    pub tab_selections: BTreeMap<CardId, String>,
+    #[serde(default)]
+    pub muted_cards: Vec<CardId>,
+    #[serde(default)]
+    pub active_counts: BTreeMap<CardId, f64>,
+}
+
+/// Normalized sensitivity ("shadow-price blame") pointing to the highest-leverage
+/// upstream parameter driving failing or tightest binding gates.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ShadowPriceDriver {
+    pub card_id: CardId,
+    pub card_name: String,
+    pub symbol: String,
+    pub impact_pct: f64,
+    pub binding_gate: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ParetoResult {
+    pub baseline: ParetoCandidate,
+    pub frontier: Vec<ParetoCandidate>,
+    pub evaluated_count: u32,
+    pub shadow_prices: Vec<ShadowPriceDriver>,
+}

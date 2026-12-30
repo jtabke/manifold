@@ -4,6 +4,7 @@ import { seedFullOutpost, seedLunarBase } from "./engine/lunarStarter.ts";
 import { createAppState, LENSES } from "./state.ts";
 import { initDaemonSync } from "./ui/daemonSync.ts";
 import { initHud, type HudController } from "./ui/hud.ts";
+import { initParetoExplorer } from "./ui/paretoExplorer.ts";
 import { initInteractions } from "./viewport/interactions.ts";
 import { renderCanvas } from "./viewport/renderer.ts";
 
@@ -22,6 +23,7 @@ async function boot(): Promise<void> {
     document.getElementById("tag-popover")!,
     document.getElementById("trust-popover")!,
     document.getElementById("gates-popover")!,
+    document.getElementById("pareto-popover")!,
     document.getElementById("help-popover")!,
     document.getElementById("spawn-palette")!,
   ];
@@ -93,6 +95,8 @@ async function boot(): Promise<void> {
           hoveredBundleKey: state.hoveredBundleKey,
           selectedBundleLinkIds: state.selectedBundleLinkIds,
           gateFlipRipples: state.gateFlipRipples,
+          shadowPrices: state.shadowPrices,
+          previewMutedCards: state.previewMutedCards,
           impact: state.impact,
           activeTag: state.activeTag,
           globalPlanes: state.globalPlanes,
@@ -123,6 +127,8 @@ async function boot(): Promise<void> {
   );
 
   hud = initHud(state);
+  const pareto = initParetoExplorer(state, hud);
+  document.getElementById("btn-explore")!.onclick = () => pareto.toggle();
   initInteractions(state, hud);
   initDaemonSync(state);
   state.setTheme(state.theme, true);
@@ -157,6 +163,8 @@ async function boot(): Promise<void> {
       state.scheduleDraw();
     },
     organize: (ids?: string[]) => state.organizeLayout(ids),
+    openPareto: () => pareto.open(),
+    previewPareto: (idx: number) => pareto.previewIndex(idx),
   };
 
   state.refresh();

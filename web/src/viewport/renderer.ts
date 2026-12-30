@@ -107,6 +107,8 @@ export interface RenderState {
   hoveredBundleKey?: string | null;
   selectedBundleLinkIds?: string[] | null;
   gateFlipRipples?: Map<string, { startMs: number; pass: boolean }>;
+  shadowPrices?: Map<string, number> | null;
+  previewMutedCards?: Set<string> | null;
   impact: ImpactGraph | null;
   activeTag: string | null;
   globalPlanes: [boolean, boolean, boolean];
@@ -253,6 +255,8 @@ export function renderCanvas(
         upstreamSet,
         downstreamSet,
         gateFlipRipples: state.gateFlipRipples,
+        shadowPrices: state.shadowPrices,
+        previewMutedCards: state.previewMutedCards,
         hitRegions,
       });
     }
@@ -522,6 +526,7 @@ export function renderCanvas(
       hoveredSubsystemTag: state.hoveredSubsystemTag ?? null,
       hoveredBundleKey: state.hoveredBundleKey ?? null,
       selectedBundleLinkIds: state.selectedBundleLinkIds ?? null,
+      previewMutedCards: state.previewMutedCards ?? null,
       hitRegions,
     });
   }

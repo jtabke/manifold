@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use manifold_math::{is_quantity_literal, parse_statement, Relation};
 use manifold_protocol::{
-    CaseId, Document, GoalSeekResult, SensitivityEntry, SweepResult, Value,
+    Case, CaseId, CaseKind, CaseStatus, Document, GoalSeekResult, ParetoCandidate, ParetoResult,
+    SensitivityEntry, ShadowPriceDriver, SweepResult, Value,
 };
 use manifold_units::{display, reading_unit, Quantity};
 
@@ -364,5 +365,388 @@ pub fn solve_for(
         residual: fmid,
         iterations: iters,
         message: None,
+    }
+}
+
+/// Multi-objective Pareto frontier explorer + shadow-price driver analysis.
+/// Searches discrete subsystem load-shedding, asset redundancy (`active_counts`),
+/// alternate `Card` tabs, and top tunable scalar levers, returning non-dominated
+/// `Case` overlays and 3 named Archetypes (*Minimalist*, *Balanced*, *Fortress*).
+pub fn pareto_explore(doc: &Document, case_ids: Option<&[CaseId]>) -> ParetoResult {
+    let active = case_ids.unwrap_or(&doc.active_cases);
+    let plugins = PluginResultStore::default();
+
+    let eval_overlay = |id: String,
+                        summary: String,
+                        overrides: BTreeMap<String, String>,
+                        tab_selections: BTreeMap<String, String>,
+                        muted_cards: Vec<String>,
+                        active_counts: BTreeMap<String, f64>|
+     -> ParetoCandidate {
+        let mut temp_doc = doc.clone();
+        let probe_id = "__pareto_probe__".to_string();
+        temp_doc.cases.push(Case {
+            id: probe_id.clone(),
+            name: summary.clone(),
+            status: CaseStatus::Draft,
+            author: None,
+            kind: CaseKind::Overlay,
+            overrides: overrides.clone(),
+            tab_selections: tab_selections.clone(),
+            muted_cards: muted_cards.clone(),
+            active_counts: active_counts.clone(),
+            added_cards: Vec::new(),
+            added_links: Vec::new(),
+        });
+        let mut probe_cases = active.to_vec();
+        probe_cases.push(probe_id);
+        let ev = evaluate_core(&temp_doc, &probe_cases, None, &plugins, 0, 1);
+
+        let mut worst_margin = f64::INFINITY;
+        for ce in ev.snapshot.cards.values() {
+            for g in &ce.gates {
+                let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+                if m < worst_margin {
+                    worst_margin = m;
+                }
+            }
+        }
+        if !worst_margin.is_finite() {
+            worst_margin = 0.0;
+        }
+
+        // Sum rolled-up mass across non-muted cards (accounting for extra hardware when active_count > installed count)
+        let mut total_mass_kg = 0.0;
+        for (cid, val_map) in &ev.raw_card_values {
+            if muted_cards.contains(cid) || doc.cards.get(cid).map(|c| c.muted).unwrap_or(false) {
+                continue;
+            }
+            if let Some(&q) = val_map.get("mass") {
+                if q.dimension == manifold_units::Dimension::MASS && q.value.is_finite() {
+                    let installed = doc.cards.get(cid).map(|c| c.count.max(1.0)).unwrap_or(1.0);
+                    let active_c = active_counts.get(cid).copied().unwrap_or(installed);
+                    let scale = if active_c > installed {
+                        active_c / installed
+                    } else {
+                        1.0
+                    };
+                    total_mass_kg += q.value * scale;
+                }
+            }
+        }
+
+        ParetoCandidate {
+            id,
+            archetype: None,
+            summary,
+            passing_gates: ev.snapshot.passing_gates,
+            total_gates: ev.snapshot.total_gates,
+            worst_margin_pct: (worst_margin * 10.0).round() / 10.0,
+            total_mass_kg: total_mass_kg.round(),
+            overrides,
+            tab_selections,
+            muted_cards,
+            active_counts,
+        }
+    };
+
+    let baseline = eval_overlay(
+        "baseline".to_string(),
+        "Current Baseline".to_string(),
+        BTreeMap::new(),
+        BTreeMap::new(),
+        Vec::new(),
+        BTreeMap::new(),
+    );
+
+    // 1. Discover discrete levers: subsystems (for load-shedding), countable assets, alternate tabs
+    let mut sub_cards: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut countable: Vec<(String, String, f64)> = Vec::new();
+    let mut alt_tabs: Vec<(String, String, String, String)> = Vec::new();
+    for (cid, card) in &doc.cards {
+        if let Some(tag) = card.tags.first() {
+            sub_cards.entry(tag.clone()).or_default().push(cid.clone());
+        }
+        if card.count >= 2.0 {
+            countable.push((cid.clone(), card.name.clone(), card.count));
+        }
+        if let Some(m) = &card.model {
+            for t in &m.tabs {
+                if t.id != m.active_tab {
+                    alt_tabs.push((cid.clone(), card.name.clone(), t.id.clone(), t.name.clone()));
+                }
+            }
+        }
+    }
+
+    // Check active counts already overridden by active cases
+    let mut cur_counts: BTreeMap<String, f64> = BTreeMap::new();
+    for cid in active {
+        if let Some(k) = doc.cases.iter().find(|c| &c.id == cid) {
+            for (card_id, &cnt) in &k.active_counts {
+                cur_counts.insert(card_id.clone(), cnt);
+            }
+        }
+    }
+
+    let mut all_candidates: Vec<ParetoCandidate> = vec![baseline.clone()];
+    let mut cid_seq = 1u32;
+
+    // Candidate family A: Shed individual non-power subsystems (e.g. ISRU, COMMS)
+    let sheddable_subs: Vec<(String, Vec<String>)> = sub_cards
+        .iter()
+        .filter(|(tag, ids)| tag.as_str() != "power" && tag.as_str() != "thermal" && ids.len() >= 2)
+        .map(|(t, ids)| (t.clone(), ids.clone()))
+        .collect();
+
+    for (tag, ids) in &sheddable_subs {
+        all_candidates.push(eval_overlay(
+            format!("p-{cid_seq}"),
+            format!("Shed {}", tag.to_uppercase()),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            ids.clone(),
+            BTreeMap::new(),
+        ));
+        cid_seq += 1;
+    }
+
+    // Candidate family B: Restore / uprate countable assets (e.g. FSP 3->4 or 4->5, Radiator 2->3)
+    let mut count_options: Vec<(String, String, f64)> = Vec::new();
+    for (card_id, name, installed) in &countable {
+        let cur = cur_counts.get(card_id).copied().unwrap_or(*installed);
+        let short = name.split_whitespace().next().unwrap_or(card_id).to_string();
+        if cur < *installed {
+            count_options.push((card_id.clone(), format!("{short} {}×", *installed as u32), *installed));
+        }
+        count_options.push((card_id.clone(), format!("{short} {}×", (*installed + 1.0) as u32), *installed + 1.0));
+    }
+    count_options.truncate(6);
+
+    for (card_id, label, cnt) in &count_options {
+        let mut ac = BTreeMap::new();
+        ac.insert(card_id.clone(), *cnt);
+        all_candidates.push(eval_overlay(
+            format!("p-{cid_seq}"),
+            label.clone(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            Vec::new(),
+            ac,
+        ));
+        cid_seq += 1;
+    }
+
+    // Candidate family C: Alternate Card tabs
+    for (card_id, name, tab_id, tab_name) in alt_tabs.iter().take(4) {
+        let mut ts = BTreeMap::new();
+        ts.insert(card_id.clone(), tab_id.clone());
+        let short = name.split_whitespace().next().unwrap_or(card_id);
+        all_candidates.push(eval_overlay(
+            format!("p-{cid_seq}"),
+            format!("{short}: {tab_name}"),
+            BTreeMap::new(),
+            ts,
+            Vec::new(),
+            BTreeMap::new(),
+        ));
+        cid_seq += 1;
+    }
+
+    // Candidate family D: Cross-combinations (Shed subsystem + Asset count boost, and Pairwise asset boosts)
+    for (tag, ids) in sheddable_subs.iter().take(3) {
+        for (card_id, label, cnt) in count_options.iter().take(4) {
+            let mut ac = BTreeMap::new();
+            ac.insert(card_id.clone(), *cnt);
+            all_candidates.push(eval_overlay(
+                format!("p-{cid_seq}"),
+                format!("Shed {} + {label}", tag.to_uppercase()),
+                BTreeMap::new(),
+                BTreeMap::new(),
+                ids.clone(),
+                ac,
+            ));
+            cid_seq += 1;
+        }
+    }
+    for i in 0..count_options.len() {
+        for j in (i + 1)..count_options.len() {
+            if count_options[i].0 == count_options[j].0 {
+                continue;
+            }
+            let mut ac = BTreeMap::new();
+            ac.insert(count_options[i].0.clone(), count_options[i].2);
+            ac.insert(count_options[j].0.clone(), count_options[j].2);
+            all_candidates.push(eval_overlay(
+                format!("p-{cid_seq}"),
+                format!("{} + {}", count_options[i].1, count_options[j].1),
+                BTreeMap::new(),
+                BTreeMap::new(),
+                Vec::new(),
+                ac,
+            ));
+            cid_seq += 1;
+        }
+    }
+
+    let evaluated_count = all_candidates.len() as u32;
+
+    // 2. Non-dominated Pareto filtering (maximize pass_ratio & worst_margin_pct, minimize total_mass_kg)
+    let pass_ratio = |c: &ParetoCandidate| -> f64 {
+        if c.total_gates == 0 {
+            1.0
+        } else {
+            (c.passing_gates as f64) / (c.total_gates as f64)
+        }
+    };
+    let mut frontier: Vec<ParetoCandidate> = Vec::new();
+    for (i, a) in all_candidates.iter().enumerate() {
+        let ra = pass_ratio(a);
+        let dominated = all_candidates.iter().enumerate().any(|(j, b)| {
+            if i == j {
+                return false;
+            }
+            let rb = pass_ratio(b);
+            let ge_all = rb >= ra - 1e-6
+                && b.worst_margin_pct >= a.worst_margin_pct - 1e-6
+                && b.total_mass_kg <= a.total_mass_kg + 1e-6;
+            let gt_any = rb > ra + 1e-6
+                || b.worst_margin_pct > a.worst_margin_pct + 0.5
+                || b.total_mass_kg < a.total_mass_kg - 1.0;
+            ge_all && gt_any
+        });
+        if !dominated {
+            // Deduplicate identical objective points
+            let dup = frontier.iter().any(|f| {
+                f.passing_gates == a.passing_gates
+                    && f.total_gates == a.total_gates
+                    && (f.worst_margin_pct - a.worst_margin_pct).abs() < 0.5
+                    && (f.total_mass_kg - a.total_mass_kg).abs() < 1.0
+            });
+            if !dup {
+                frontier.push(a.clone());
+            }
+        }
+    }
+    frontier.sort_by(|a, b| {
+        a.total_mass_kg
+            .partial_cmp(&b.total_mass_kg)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                b.worst_margin_pct
+                    .partial_cmp(&a.worst_margin_pct)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+    frontier.truncate(12);
+
+    // 3. Tag 3 intuitive Archetypes on the Pareto frontier
+    if !frontier.is_empty() {
+        // Minimalist Survival: lowest mass among highest pass-rate points (or first point)
+        let min_idx = 0;
+        frontier[min_idx].archetype = Some("Minimalist Survival".to_string());
+
+        // High-Margin Fortress: highest worst_margin_pct (tie-break highest passing_gates)
+        if let Some((fort_idx, _)) = frontier.iter().enumerate().max_by(|(_, a), (_, b)| {
+            pass_ratio(a)
+                .partial_cmp(&pass_ratio(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    a.worst_margin_pct
+                        .partial_cmp(&b.worst_margin_pct)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        }) {
+            if fort_idx != min_idx {
+                frontier[fort_idx].archetype = Some("High-Margin Fortress".to_string());
+            }
+            // Balanced Workhorse: middle knee if >= 3 frontier points
+            if frontier.len() >= 3 {
+                let mid = frontier.len() / 2;
+                if frontier[mid].archetype.is_none() {
+                    frontier[mid].archetype = Some("Balanced Workhorse".to_string());
+                }
+            }
+        }
+    }
+
+    // 4. Shadow-Price Drivers: compute top sensitivities across failing/tightest gates
+    let base_eval = evaluate_core(doc, active, None, &plugins, 0, 1);
+    let mut binding_targets: Vec<(String, String, f64)> = Vec::new();
+    for (cid, ce) in &base_eval.snapshot.cards {
+        if let Some(worst_g) = ce
+            .gates
+            .iter()
+            .min_by(|a, b| {
+                a.margin_pct
+                    .unwrap_or(0.0)
+                    .partial_cmp(&b.margin_pct.unwrap_or(0.0))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        {
+            let m = worst_g.margin_pct.unwrap_or(0.0);
+            if !worst_g.pass || m < 15.0 {
+                if let Some(sym) = ce.symbols.keys().next() {
+                    binding_targets.push((cid.clone(), sym.clone(), m));
+                }
+            }
+        }
+    }
+    binding_targets.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+    binding_targets.truncate(3);
+
+    let mut driver_scores: BTreeMap<(String, String), (f64, String)> = BTreeMap::new();
+    for (target_cid, target_sym, _) in &binding_targets {
+        let gate_name = doc
+            .cards
+            .get(target_cid)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| target_cid.clone());
+        for s in sensitivity(doc, target_cid, target_sym, case_ids).into_iter().take(4) {
+            let score = s.elasticity.abs();
+            if score < 1e-4 {
+                continue;
+            }
+            let entry = driver_scores
+                .entry((s.input_card_id, s.input_symbol))
+                .or_insert((0.0, gate_name.clone()));
+            entry.0 += score;
+        }
+    }
+    let total_score: f64 = driver_scores.values().map(|v| v.0).sum();
+    let mut shadow_prices: Vec<ShadowPriceDriver> = driver_scores
+        .into_iter()
+        .map(|((card_id, symbol), (score, binding_gate))| {
+            let card_name = doc
+                .cards
+                .get(&card_id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| card_id.clone());
+            let impact_pct = if total_score > 0.0 {
+                ((score / total_score) * 1000.0).round() / 10.0
+            } else {
+                0.0
+            };
+            ShadowPriceDriver {
+                card_id,
+                card_name,
+                symbol,
+                impact_pct,
+                binding_gate,
+            }
+        })
+        .collect();
+    shadow_prices.sort_by(|a, b| {
+        b.impact_pct
+            .partial_cmp(&a.impact_pct)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    shadow_prices.truncate(5);
+
+    ParetoResult {
+        baseline,
+        frontier,
+        evaluated_count,
+        shadow_prices,
     }
 }

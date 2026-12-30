@@ -42,6 +42,7 @@ mod tests {
         SweepResult::export_all(&cfg).expect("export SweepResult");
         SensitivityEntry::export_all(&cfg).expect("export SensitivityEntry");
         GoalSeekResult::export_all(&cfg).expect("export GoalSeekResult");
+        ParetoResult::export_all(&cfg).expect("export ParetoResult");
         ComputePluginManifest::export_all(&cfg).expect("export ComputePluginManifest");
         PluginEvalRequest::export_all(&cfg).expect("export PluginEvalRequest");
         PluginEvalResponse::export_all(&cfg).expect("export PluginEvalResponse");

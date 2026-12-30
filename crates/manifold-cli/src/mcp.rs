@@ -131,7 +131,7 @@ pub fn mcp_tools_list() -> JsonValue {
                 "type": "object",
                 "required": ["action"],
                 "properties": {
-                    "action": { "type": "string", "enum": ["impact", "sensitivity", "sweep", "solve_for"] },
+                    "action": { "type": "string", "enum": ["impact", "sensitivity", "sweep", "solve_for", "pareto"] },
                     "cardId": { "type": "string" },
                     "symbol": { "type": "string" },
                     "gateLineIndex": { "type": "integer" },
@@ -561,6 +561,10 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                                 || k.split('.').next_back().is_some_and(|s| keep.contains(s))
                         });
                     }
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
+                }
+                "pareto" => {
+                    let res = manifold_eval::pareto_explore(ctx.engine.document(), case_ids.as_deref());
                     Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
                 }
                 "solve_for" => {

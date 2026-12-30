@@ -163,13 +163,17 @@ export function drawSubsystemHull(
     upstreamSet?: Set<string>;
     downstreamSet?: Set<string>;
     gateFlipRipples?: Map<string, { startMs: number; pass: boolean }>;
+    shadowPrices?: Map<string, number> | null;
+    previewMutedCards?: Set<string> | null;
     hitRegions: HitRegion[];
   },
 ): void {
   const { theme: t, zoom, lod } = opts;
   const r = hull.rect;
   const hasFail = hull.failing > 0;
-  const allMuted = hull.cardIds.length > 0 && hull.cardIds.every((id) => doc.cards[id]?.muted);
+  const isCardMuted = (id: string) =>
+    Boolean(doc.cards[id]?.muted || opts.previewMutedCards?.has(id) || snap.cards[id]?.status.state === "muted");
+  const allMuted = hull.cardIds.length > 0 && hull.cardIds.every(isCardMuted);
   const radius = Math.min(34, 12 / zoom);
 
   ctx.save();
@@ -269,10 +273,11 @@ export function drawSubsystemHull(
       const failingGates = ce ? ce.gates.filter((g) => !g.pass) : [];
       const cFail = failingGates.length > 0;
       const cPass = ce && ce.gates.length > 0 && !cFail;
-      const cMuted = card.muted || ce?.status.state === "muted";
+      const cMuted = isCardMuted(cid);
       const cSelected = opts.selectedCardIds?.has(cid) ?? false;
       const cUp = opts.upstreamSet?.has(cid) ?? false;
       const cDown = opts.downstreamSet?.has(cid) ?? false;
+      const shadowPct = opts.shadowPrices?.get(cid);
 
       ctx.save();
       if (cMuted) ctx.globalAlpha *= 0.45;
@@ -281,17 +286,37 @@ export function drawSubsystemHull(
       ctx.fill();
       ctx.strokeStyle = cSelected
         ? t.cardSelectedBorder
-        : cUp
+        : shadowPct !== undefined
           ? t.amberFg
-          : cDown
-            ? t.accent
-            : cFail
-              ? t.failFg
-              : t.cardBorder;
-      ctx.globalAlpha *= cSelected || cUp || cDown ? 1 : cFail ? 0.55 : 0.78;
-      ctx.lineWidth = (cSelected ? 2.0 : cUp || cDown || cFail ? 1.4 : 1.0) / zoom;
+          : cUp
+            ? t.amberFg
+            : cDown
+              ? t.accent
+              : cFail
+                ? t.failFg
+                : t.cardBorder;
+      ctx.globalAlpha *= cSelected || shadowPct !== undefined || cUp || cDown ? 1 : cFail ? 0.55 : 0.78;
+      ctx.lineWidth = (cSelected ? 2.0 : shadowPct !== undefined || cUp || cDown || cFail ? 1.5 : 1.0) / zoom;
       ctx.stroke();
       ctx.globalAlpha = opts.dimmed ? 0.24 : cMuted ? 0.45 : 1;
+
+      // Subtle Shadow-Price Leverage badge in top-right when Pareto / Tension Field is active
+      let nameRightLimit = card.bounds.x + card.bounds.width - 14;
+      if (shadowPct !== undefined && shadowPct >= 5 && !cMuted) {
+        const spText = `${shadowPct.toFixed(0)}%`;
+        ctx.font = `700 ${Math.min(22, 8.2 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+        const sw = ctx.measureText(spText).width + 8 / zoom;
+        const sh = 14 / zoom;
+        const sx = card.bounds.x + card.bounds.width - 10 - sw;
+        const sy = card.bounds.y + 10;
+        roundRect(ctx, sx, sy, sw, sh, 3.5 / zoom);
+        ctx.fillStyle = t.amberBg;
+        ctx.fill();
+        ctx.fillStyle = t.amberFg;
+        ctx.textBaseline = "middle";
+        ctx.fillText(spText, sx + 4 / zoom, sy + sh / 2 + 0.5 / zoom);
+        nameRightLimit = sx - 6;
+      }
 
       // 260ms expanding emerald/coral gate-flip bloom halo
       const ripple = opts.gateFlipRipples?.get(cid);
@@ -330,7 +355,7 @@ export function drawSubsystemHull(
       ctx.textBaseline = "middle";
       const nameStart = card.bounds.x + padX + dotR * 2.8;
       ctx.fillText(
-        truncateToWidth(ctx, shortModuleName(card.name), card.bounds.x + card.bounds.width - nameStart - padX),
+        truncateToWidth(ctx, shortModuleName(card.name), Math.max(24, nameRightLimit - nameStart)),
         nameStart,
         topY,
       );
@@ -382,6 +407,7 @@ export function drawSubsystemFlowBundles(
     hoveredSubsystemTag: string | null;
     hoveredBundleKey: string | null;
     selectedBundleLinkIds: string[] | null;
+    previewMutedCards?: Set<string> | null;
     hitRegions: HitRegion[];
   },
 ): void {
@@ -421,7 +447,12 @@ export function drawSubsystemFlowBundles(
     }
     entry.linkIds.push(link.id);
     entry.count++;
-    const linkInactive = link.muted || Boolean(fc?.muted) || Boolean(tc?.muted);
+    const linkInactive =
+      link.muted ||
+      Boolean(fc?.muted) ||
+      Boolean(tc?.muted) ||
+      Boolean(opts?.previewMutedCards?.has(link.from.cardId)) ||
+      Boolean(opts?.previewMutedCards?.has(link.to.cardId));
     if (!linkInactive) entry.allMuted = false;
     const le = linkEvalMap.get(link.id);
     if (!linkInactive && (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle")) {

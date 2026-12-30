@@ -7,6 +7,8 @@ import type {
   EvaluatedSnapshot,
   GoalSeekResult,
   ImpactGraph,
+  ParetoCandidate,
+  ParetoResult,
   Proposal,
   RoutedLink,
   SensitivityEntry,
@@ -111,6 +113,16 @@ export class EngineClient {
     return JSON.parse(
       this.wasm.solveForJson(gateCardId, gateLineIdx, inputCardId, inputSymbol, min, max),
     ) as GoalSeekResult;
+  }
+
+  paretoExplore(caseIds?: string[]): ParetoResult {
+    return JSON.parse(
+      this.wasm.paretoExploreJson(caseIds ? JSON.stringify(caseIds) : undefined),
+    ) as ParetoResult;
+  }
+
+  previewCaseOverlay(candidate: ParetoCandidate): EvaluatedSnapshot {
+    return JSON.parse(this.wasm.previewCaseOverlayJson(JSON.stringify(candidate))) as EvaluatedSnapshot;
   }
 
   autoOrganizeBatch(cardIds?: string[]): CommandBatch {
