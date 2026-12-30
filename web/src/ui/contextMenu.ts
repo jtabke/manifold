@@ -127,7 +127,7 @@ export function handleCanvasContextMenu(
       if (tab) {
         entries.push({
           label: "Edit Equation…",
-          shortcut: "Dbl",
+          shortcut: "2× Click",
           onClick: () => {
             hud.openTransientInput(lineHit.rect, rawLine, (val) => {
               const next = [...tab.lines];
@@ -280,7 +280,7 @@ export function handleCanvasContextMenu(
   showContextMenu(state, e.clientX, e.clientY, [
     {
       label: "+ New Card here",
-      shortcut: "Dbl",
+      shortcut: "2× Click",
       onClick: () => {
         const beforeIds = new Set(Object.keys(state.doc.cards));
         state.dispatch({
