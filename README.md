@@ -1,6 +1,9 @@
-# Manifold
+<p align="center">
+  <img src="docs/images/manifold-aurora.svg" alt="Manifold" width="420">
+</p>
 
-**A bicycle for the engineering mind.**
+<h1 align="center">Manifold</h1>
+<p align="center"><strong>A bicycle for the engineering mind.</strong></p>
 
 Manifold is a local-first, Rust-powered spatial engineering engine that compiles to both **WebAssembly** (for a 60–120 fps immediate-mode Canvas2D web workspace) and a **single native binary** (`manifold`) providing CLI, live HTTP+WebSocket daemon (`manifoldd`), universal MCP server (`< 6 KB` schema), and out-of-process compute plugins (Python/SciPy/FEA/CAD).
 
