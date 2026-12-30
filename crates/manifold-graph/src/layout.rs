@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use manifold_protocol::{Card, CardId, CardMove, Command, CommandBatch, Document, LinkKind, Rect};
 
 const CARD_GAP_X: f64 = 76.0;
-const CARD_GAP_Y: f64 = 38.0;
-const SUBSYSTEM_GAP_X: f64 = 156.0;
-const SUBSYSTEM_GAP_Y: f64 = 128.0;
+const CARD_GAP_Y: f64 = 42.0;
+const SUBSYSTEM_GAP_X: f64 = 280.0;
+const SUBSYSTEM_GAP_Y: f64 = 150.0;
 
 fn effective_card_height(card: &Card) -> f64 {
     let lines = card
@@ -195,6 +195,51 @@ fn layout_subgraph(
         cur_x += col_widths[l_idx] + gap_x;
     }
     let total_w = (cur_x - gap_x).max(0.0);
+
+    // Fold skinny linear chains (aspect > 2.2:1 with >= 3 layers) into a balanced 2-row grid
+    // so subsystems like Thermal (1x4) become clean 2x2 architectural blocks.
+    if layers.len() >= 3 && total_h > 0.0 && total_w / total_h > 2.2 {
+        let cols = layers.len().div_ceil(2);
+        let mut folded: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+        let mut row0_h: f64 = 0.0;
+        let mut max_x: f64 = 0.0;
+        let mut max_y: f64 = 0.0;
+
+        // First pass: row 0 (layers 0..cols)
+        let mut rx: f64 = 0.0;
+        for layer in layers.iter().take(cols) {
+            let mut ry: f64 = 0.0;
+            let mut cw: f64 = 0.0;
+            for &id in layer {
+                let (w, h) = sizes.get(id).copied().unwrap_or((292.0, 150.0));
+                folded.insert(id.to_string(), (rx.round(), ry.round()));
+                cw = cw.max(w);
+                ry += h + gap_y;
+                max_x = max_x.max(rx + w);
+                row0_h = row0_h.max(ry - gap_y);
+            }
+            rx += cw + gap_x;
+        }
+
+        // Second pass: row 1 (layers cols..)
+        rx = 0.0;
+        let row1_y = row0_h + gap_y;
+        for layer in layers.iter().skip(cols) {
+            let mut ry = row1_y;
+            let mut cw: f64 = 0.0;
+            for &id in layer {
+                let (w, h) = sizes.get(id).copied().unwrap_or((292.0, 150.0));
+                folded.insert(id.to_string(), (rx.round(), ry.round()));
+                cw = cw.max(w);
+                ry += h + gap_y;
+                max_x = max_x.max(rx + w);
+                max_y = max_y.max(ry - gap_y);
+            }
+            rx += cw + gap_x;
+        }
+        return (folded, max_x, max_y.max(row0_h));
+    }
+
     (positions, total_w, total_h)
 }
 

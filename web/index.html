@@ -85,6 +85,9 @@
         <div id="trust-details" class="trust-grid"></div>
       </div>
 
+      <!-- FAILURE TRIAGE POPOVER (Bottom-Left) -->
+      <div id="gates-popover" class="popover gates-popover hidden" role="menu"></div>
+
       <!-- LEFT OUTLINER RAIL (NX / Blender Tree + Cases, closed by default, Alt+O) -->
       <aside id="outliner-rail" class="side-rail left-rail hidden" aria-label="System Outliner">
         <div class="rail-header">
@@ -167,6 +170,7 @@
           <span class="hud-sep"></span>
           <button id="btn-zoom" class="hud-btn zoom-btn" title="Reset Zoom to 100%">100%</button>
           <button id="btn-fit" class="hud-btn" title="Frame Selection or Fit All (F)">Fit</button>
+          <button id="btn-organize" class="hud-btn" title="Auto-Organize Layout by Signal Flow (Shift+L)">Organize</button>
           <button id="btn-map" class="hud-btn" title="Toggle Minimap">Map</button>
         </div>
 
@@ -224,6 +228,7 @@
           <kbd>Alt + Hover</kbd><span>Screen-space sensitivity probe</span>
           <kbd>Alt + O</kbd><span>Toggle System Outliner</span>
           <kbd>T</kbd><span>Cycle studio themes</span>
+          <kbd>Shift+L</kbd><span>Auto-organize layout by flow</span>
         </div>
       </div>
 

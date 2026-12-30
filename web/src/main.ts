@@ -21,6 +21,7 @@ async function boot(): Promise<void> {
     document.getElementById("case-popover")!,
     document.getElementById("tag-popover")!,
     document.getElementById("trust-popover")!,
+    document.getElementById("gates-popover")!,
     document.getElementById("help-popover")!,
     document.getElementById("spawn-palette")!,
   ];

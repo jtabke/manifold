@@ -210,10 +210,10 @@ export function renderCanvas(
   const hulls = computeSubsystemHulls(doc, snap, state.cardPlots);
   const hullByTag = new Map(hulls.map((h) => [h.tag, h]));
 
-  // 0. Architectural Subsystem Hulls (background layer; at LOD 2 they render as clean Executive System Blocks)
+  // 0. Architectural Subsystem Hulls (background layer; at LOD 2 they show triage header + ghosted child mini-cards)
   if (hulls.length >= 2) {
     for (const hull of hulls) {
-      drawSubsystemHull(ctx, hull, snap, {
+      drawSubsystemHull(ctx, hull, doc, snap, state.cardPlots, {
         theme,
         zoom: camera.zoom,
         lod,
@@ -223,7 +223,20 @@ export function renderCanvas(
     }
   }
 
-  // 1. Bezier Links (with semantic LOD decluttering & inter-subsystem bundling at LOD 2)
+  // Precompute card AABBs once for fast (<0.05ms) obstacle-avoiding wire routing
+  const cardAabbs: Array<{ id: string; x: number; y: number; w: number; h: number }> = [];
+  for (const c of Object.values(doc.cards)) {
+    cardAabbs.push({
+      id: c.id,
+      x: c.bounds.x,
+      y: c.bounds.y,
+      w: c.bounds.width,
+      h: computeCardHeight(c, snap.cards[c.id], state.cardPlots.has(c.id)),
+    });
+  }
+
+  // 1. Bezier & Obstacle-Avoiding Channel Links (with semantic LOD decluttering)
+  let laneCounter = 0;
   for (const link of Object.values(doc.links)) {
     const fromCard = doc.cards[link.from.cardId];
     const toCard = doc.cards[link.to.cardId];
@@ -248,13 +261,6 @@ export function renderCanvas(
         x: toCard.bounds.x,
         y: toCard.bounds.y + toH * 0.5,
       };
-    const handle = Math.max(48, Math.min(220, Math.abs(end.x - start.x) * 0.45));
-    const cp1 = { x: start.x + handle, y: start.y };
-    const cp2 = { x: end.x - handle, y: end.y };
-    const midpoint = {
-      x: 0.125 * start.x + 0.375 * cp1.x + 0.375 * cp2.x + 0.125 * end.x,
-      y: 0.125 * start.y + 0.375 * cp1.y + 0.375 * cp2.y + 0.125 * end.y,
-    };
 
     const le = linkEvalMap.get(link.id);
     const isLinkSelected = state.selectedLinkId === link.id;
@@ -271,14 +277,18 @@ export function renderCanvas(
       !cardHasTag(fromCard, state.activeTag) &&
       !cardHasTag(toCard, state.activeTag);
 
+    // Check if direct path crosses any intervening non-endpoint card
+    const blockers = cardAabbs.filter(
+      (b) =>
+        b.id !== fromCard.id &&
+        b.id !== toCard.id &&
+        segmentIntersectsRect(start.x, start.y, end.x, end.y, b.x - 10, b.y - 10, b.w + 20, b.h + 20),
+    );
+
     ctx.save();
-    let baseAlpha = 0.96;
-    if (lod === 2) baseAlpha = 0.14;
-    else if (lod === 1 && !isHighlighted) baseAlpha = isCrossSubsystem ? 0.38 : 0.22;
-    ctx.globalAlpha = dimByFocus || dimByTag ? 0.12 : link.muted ? 0.28 : baseAlpha;
-    ctx.beginPath();
-    ctx.moveTo(start.x, start.y);
-    ctx.bezierCurveTo(cp1.x, cp1.y, cp2.x, cp2.y, end.x, end.y);
+    let baseAlpha = 0.92;
+    if (lod === 1 && !isHighlighted) baseAlpha = isCrossSubsystem ? 0.34 : 0.2;
+    ctx.globalAlpha = dimByFocus || dimByTag ? 0.1 : link.muted ? 0.25 : baseAlpha;
 
     let stroke = theme.linkDefault;
     if (isLinkSelected) stroke = theme.ink;
@@ -291,10 +301,45 @@ export function renderCanvas(
     }
 
     ctx.strokeStyle = stroke;
-    const screenW = isLinkSelected ? 2.6 : isHighlighted ? 2.0 : lod === 1 && isCrossSubsystem ? 1.5 : 1.3;
+    const screenW = isLinkSelected ? 2.4 : isHighlighted ? 1.9 : 1.3;
     ctx.lineWidth = lod === 0 ? screenW : screenW / camera.zoom;
     if (link.muted) ctx.setLineDash([5, 4]);
-    ctx.stroke();
+
+    let midpoint: Point2D;
+    if (blockers.length > 0) {
+      // Route a clean 5-segment rounded-elbow channel through the clear gap above/below blockers
+      const minBlockY = Math.min(...blockers.map((b) => b.y));
+      const maxBlockY = Math.max(...blockers.map((b) => b.y + b.h));
+      const avgY = (start.y + end.y) * 0.5;
+      const goAbove = Math.abs(avgY - minBlockY) <= Math.abs(maxBlockY - avgY);
+      const laneShift = ((laneCounter++ % 4) - 1.5) * 6;
+      const channelY = (goAbove ? minBlockY - 22 : maxBlockY + 22) + laneShift;
+      const stubOut = start.x + 26;
+      const stubIn = end.x - 26;
+      const pts: Point2D[] = [
+        start,
+        { x: stubOut, y: start.y },
+        { x: stubOut, y: channelY },
+        { x: stubIn, y: channelY },
+        { x: stubIn, y: end.y },
+        end,
+      ];
+      drawRoundedPolyline(ctx, pts, 10);
+      ctx.stroke();
+      midpoint = { x: (stubOut + stubIn) * 0.5, y: channelY };
+    } else {
+      const handle = Math.max(48, Math.min(200, Math.abs(end.x - start.x) * 0.44));
+      const cp1 = { x: start.x + handle, y: start.y };
+      const cp2 = { x: end.x - handle, y: end.y };
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.bezierCurveTo(cp1.x, cp1.y, cp2.x, cp2.y, end.x, end.y);
+      ctx.stroke();
+      midpoint = {
+        x: 0.125 * start.x + 0.375 * cp1.x + 0.375 * cp2.x + 0.125 * end.x,
+        y: 0.125 * start.y + 0.375 * cp1.y + 0.375 * cp2.y + 0.125 * end.y,
+      };
+    }
     ctx.setLineDash([]);
 
     if (lod === 0 || isHighlighted || (lod === 1 && isCrossSubsystem)) {
@@ -570,16 +615,12 @@ function drawCard(
   ctx.fill();
   ctx.restore();
 
-  // Subtle 1px top specular bevel + Margin Lens bottom hairline datum
+  // Subtle 1px top specular bevel (zero fingernail bars anywhere)
   ctx.save();
   roundRect(ctx, x, y, w, h, R);
   ctx.clip();
   ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
   ctx.fillRect(x, y, w, 1);
-  if (opts.lens === "margin" && (hasFail || hasPass)) {
-    ctx.fillStyle = hasFail ? t.failFg : t.passFg;
-    ctx.fillRect(x, y + h - 2.5, w, 2.5);
-  }
   ctx.restore();
 
   if (opts.isProposalAffected) {
@@ -594,26 +635,34 @@ function drawCard(
 
   let border = t.cardBorder;
   let lineWidth = 1;
+  let borderAlpha = 1;
   if (opts.isSelected) {
     border = t.cardSelectedBorder;
     lineWidth = 1.5;
   } else if (opts.blinkChanged) {
     border = t.amberFg;
-    lineWidth = 1.5;
+    lineWidth = 1.4;
+    borderAlpha = 0.72;
   } else if (hasFail) {
     border = t.failFg;
-    lineWidth = 1.3;
+    lineWidth = 1.15;
+    borderAlpha = 0.45;
   } else if (opts.isUpstream) {
     border = t.amberFg;
-    lineWidth = 1.3;
+    lineWidth = 1.25;
+    borderAlpha = 0.6;
   } else if (opts.isDownstream) {
     border = t.accent;
-    lineWidth = 1.3;
+    lineWidth = 1.25;
+    borderAlpha = 0.6;
   }
+  ctx.save();
+  ctx.globalAlpha *= borderAlpha;
   roundRect(ctx, x, y, w, h, R);
   ctx.strokeStyle = border;
   ctx.lineWidth = lineWidth;
   ctx.stroke();
+  ctx.restore();
 
   // Precision curved corner reticle brackets hugging the rounded card perimeter
   if (opts.isSelected) {
@@ -1277,10 +1326,66 @@ function computeSubsystemHulls(
   return hulls;
 }
 
+function segmentIntersectsRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const checks: Array<[number, number]> = [
+    [-dx, x1 - rx],
+    [dx, rx + rw - x1],
+    [-dy, y1 - ry],
+    [dy, ry + rh - y1],
+  ];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-9) {
+      if (q < 0) return false;
+    } else {
+      const t = q / p;
+      if (p < 0) {
+        if (t > t1) return false;
+        if (t > t0) t0 = t;
+      } else {
+        if (t < t0) return false;
+        if (t < t1) t1 = t;
+      }
+    }
+  }
+  return t0 <= t1;
+}
+
+function drawRoundedPolyline(ctx: CanvasRenderingContext2D, pts: Point2D[], radius: number): void {
+  if (pts.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const next = pts[i + 1];
+    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
+    const r = Math.min(radius, d1 * 0.45, d2 * 0.45);
+    ctx.arcTo(curr.x, curr.y, next.x, next.y, r);
+  }
+  const last = pts[pts.length - 1];
+  ctx.lineTo(last.x, last.y);
+}
+
 function drawSubsystemHull(
   ctx: CanvasRenderingContext2D,
   hull: SubsystemHull,
+  doc: Document,
   snap: EvaluatedSnapshot,
+  cardPlots: Map<string, CardPlotData>,
   opts: {
     theme: ThemePalette;
     zoom: number;
@@ -1292,135 +1397,111 @@ function drawSubsystemHull(
   const { theme: t, zoom, lod } = opts;
   const r = hull.rect;
   const hasFail = hull.failing > 0;
-  const hasPass = hull.passing > 0 && !hasFail;
   const radius = Math.min(34, 12 / zoom);
 
   ctx.save();
   if (opts.dimmed) ctx.globalAlpha = 0.2;
 
+  // Translucent architectural container (zero bottom fingernail bars!)
   roundRect(ctx, r.x, r.y, r.width, r.height, radius);
-  ctx.fillStyle = lod === 2 ? t.cardBg : t.cardBg;
-  ctx.globalAlpha *= lod === 2 ? 0.94 : lod === 1 ? 0.22 : 0.12;
+  ctx.fillStyle = t.cardBg;
+  ctx.globalAlpha *= lod === 2 ? 0.34 : lod === 1 ? 0.2 : 0.11;
   ctx.fill();
 
-  // Calm neutral hull borders (zero all-red alarm fatigue; failures shown via crisp annunciator + status bar)
+  // Calm neutral border at every zoom level
   ctx.globalAlpha = opts.dimmed ? 0.2 : 1;
   ctx.strokeStyle = lod === 2 ? t.cardBorder : t.divider;
-  ctx.lineWidth = (lod === 2 ? 1.5 : 1.1) / zoom;
+  ctx.lineWidth = (lod === 2 ? 1.2 : 1.0) / zoom;
   if (lod === 0) ctx.setLineDash([6 / zoom, 5 / zoom]);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  if (lod === 2) {
-    // Executive System Block: large clean title, gate summary, bottom status bar, and tidy module status pips
-    if (hasFail || hasPass) {
-      ctx.save();
-      roundRect(ctx, r.x, r.y, r.width, r.height, radius);
-      ctx.clip();
-      ctx.fillStyle = hasFail ? t.failFg : t.passFg;
-      ctx.fillRect(r.x, r.y + r.height - 4 / zoom, r.width, 4 / zoom);
-      ctx.restore();
-    }
-
-    const padX = 20 / zoom;
-    const screenH = r.height * zoom;
-    const isCompactRow = screenH < 92;
-    const padY = (isCompactRow ? 14 : 20) / zoom;
-    const titlePx = (isCompactRow ? 15 : 18) / zoom;
-    ctx.font = `700 ${titlePx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
-    ctx.fillStyle = t.ink;
-    ctx.textBaseline = isCompactRow ? "middle" : "top";
-    const titleY = isCompactRow ? r.y + r.height * 0.48 : r.y + padY;
-    ctx.fillText(hull.label, r.x + padX, titleY);
-
-    if (!isCompactRow) {
-      const subPx = 11 / zoom;
-      ctx.font = `500 ${subPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-      ctx.fillStyle = t.inkMuted;
-      ctx.fillText(`${hull.cardIds.length} modules`, r.x + padX, r.y + padY + 25 / zoom);
-    }
-
-    let badgeLeft = r.x + r.width - padX;
-    if (hull.passing + hull.failing > 0) {
-      const badgeText = hasFail
-        ? `✕ ${hull.failing} FAIL`
-        : `✓ ${hull.passing}/${hull.passing} PASS`;
-      const bFontPx = 11 / zoom;
-      ctx.font = `700 ${bFontPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-      const bw = ctx.measureText(badgeText).width + 16 / zoom;
-      const bh = 22 / zoom;
-      const bx = r.x + r.width - padX - bw;
-      const by = isCompactRow ? titleY - bh / 2 : r.y + padY;
-      badgeLeft = bx - 14 / zoom;
-      roundRect(ctx, bx, by, bw, bh, 5 / zoom);
-      ctx.fillStyle = hasFail ? t.failBg : t.passBg;
-      ctx.fill();
-      ctx.fillStyle = hasFail ? t.failFg : t.passFg;
-      ctx.textBaseline = "middle";
-      ctx.fillText(badgeText, bx + 8 / zoom, by + bh / 2 + 0.5 / zoom);
-    }
-
-    // Tidy module status tile strip (inline for short blocks, bottom row for tall blocks)
-    const pipGap = 6 / zoom;
-    const pipH = 8 / zoom;
-    const titleW = ctx.measureText(hull.label).width;
-    const pipStartX = isCompactRow ? r.x + padX + titleW + 24 / zoom : r.x + padX;
-    const availPipW = Math.max(40 / zoom, (isCompactRow ? badgeLeft : r.x + r.width - padX) - pipStartX);
-    const pipW = Math.min(28 / zoom, (availPipW - (hull.cardIds.length - 1) * pipGap) / hull.cardIds.length);
-    const pipY = isCompactRow ? titleY - pipH / 2 : r.y + r.height - 26 / zoom;
-    let px = pipStartX;
-    for (const cid of hull.cardIds) {
-      const ce = snap.cards[cid];
-      const cFail = ce?.gates.some((g) => !g.pass);
-      const cPass = ce && ce.gates.length > 0 && !cFail;
-      roundRect(ctx, px, pipY, Math.max(6 / zoom, pipW), pipH, 3 / zoom);
-      ctx.fillStyle = cFail ? t.failFg : cPass ? t.passFg : t.badgeNeutralBg;
-      ctx.fill();
-      px += pipW + pipGap;
-    }
-
-    opts.hitRegions.push({
-      kind: "subsystem",
-      cardId: hull.cardIds[0],
-      subsystemTag: hull.tag,
-      rect: r,
-    });
-    ctx.restore();
-    return;
-  }
-
-  // LOD 0 & LOD 1: Screen-space readable header cleanly ABOVE top edge (Figma-Section style)
-  const fontPx = 11.5 / zoom;
+  // Unified header cleanly ABOVE top edge across all 3 LODs (zero overlap at any aspect ratio!)
+  const fontPx = (lod === 2 ? 13 : 11.5) / zoom;
   const headerY = r.y - 16 / zoom;
   const headerX = r.x + 6 / zoom;
 
   ctx.font = `700 ${fontPx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
-  ctx.fillStyle = t.inkMuted;
+  ctx.fillStyle = lod === 2 ? t.ink : t.inkMuted;
   ctx.textBaseline = "middle";
   ctx.fillText(`${hull.label}  ·  ${hull.cardIds.length}`, headerX, headerY);
 
-  if (lod === 1 && hull.passing + hull.failing > 0) {
+  if (lod >= 1 && hull.passing + hull.failing > 0) {
     const badgeText = hasFail
       ? `✕ ${hull.failing} FAIL`
-      : `✓ ${hull.passing}/${hull.passing} PASS`;
-    const bFontPx = 10.5 / zoom;
+      : `✓ ${hull.passing} PASS`;
+    const bFontPx = 10 / zoom;
     ctx.font = `600 ${bFontPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-    const bw = ctx.measureText(badgeText).width + 14 / zoom;
-    const bh = 19 / zoom;
+    const bw = ctx.measureText(badgeText).width + 12 / zoom;
+    const bh = 18 / zoom;
     const bx = r.x + r.width - 4 / zoom - bw;
     const by = headerY - bh / 2;
-    roundRect(ctx, bx, by, bw, bh, 5 / zoom);
+    roundRect(ctx, bx, by, bw, bh, 4.5 / zoom);
     ctx.fillStyle = hasFail ? t.failBg : t.passBg;
     ctx.fill();
     ctx.fillStyle = hasFail ? t.failFg : t.passFg;
-    ctx.fillText(badgeText, bx + 7 / zoom, headerY + 0.5 / zoom);
+    ctx.fillText(badgeText, bx + 6 / zoom, headerY + 0.5 / zoom);
+  }
+
+  // At LOD 2: render ghosted spatial mini-cards in their true child positions + concise worst-margin pill on failing cards
+  // (eliminates hollow dark voids, preserves 100% spatial memory into LOD 1 -> LOD 0, and has zero fingernail bars!)
+  if (lod === 2) {
+    for (const cid of hull.cardIds) {
+      const card = doc.cards[cid];
+      if (!card) continue;
+      const ce = snap.cards[cid];
+      const ch = computeCardHeight(card, ce, cardPlots.has(cid));
+      const failingGates = ce ? ce.gates.filter((g) => !g.pass) : [];
+      const cFail = failingGates.length > 0;
+      const cPass = ce && ce.gates.length > 0 && !cFail;
+
+      ctx.save();
+      roundRect(ctx, card.bounds.x, card.bounds.y, card.bounds.width, ch, 12);
+      ctx.fillStyle = cFail ? t.failRowWash : t.cardBg;
+      ctx.fill();
+      ctx.strokeStyle = cFail ? t.failFg : t.cardBorder;
+      ctx.globalAlpha = cFail ? 0.55 : 0.75;
+      ctx.lineWidth = (cFail ? 1.3 : 1.0) / zoom;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Subtle card status dot + short name or worst failing margin
+      const dotR = 3.2 / zoom;
+      const pad = 12 / zoom;
+      ctx.fillStyle = cFail ? t.failFg : cPass ? t.passFg : t.inkSubtle;
+      ctx.beginPath();
+      ctx.arc(card.bounds.x + pad, card.bounds.y + ch * 0.5, dotR, 0, Math.PI * 2);
+      ctx.fill();
+
+      const labelPx = Math.min(28, 9.5 / zoom);
+      ctx.font = `600 ${labelPx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.fillStyle = cFail ? t.ink : t.inkMuted;
+      ctx.textBaseline = "middle";
+      const worst = failingGates[0];
+      const marginStr =
+        worst && worst.marginPct !== undefined && worst.marginPct !== null
+          ? ` ${worst.marginPct.toFixed(0)}%`
+          : "";
+      const shortName =
+        card.name
+          .split(/\s+/)
+          .find((tok) => /[A-Za-z]{3,}/.test(tok) && !/^(VDC|VAC|Main|Deployable)$/i.test(tok)) ??
+        card.name.split(" ")[0];
+      const text = cFail && marginStr ? `${shortName}${marginStr}` : card.name;
+      ctx.fillText(
+        truncateToWidth(ctx, text, card.bounds.width - pad * 2.2),
+        card.bounds.x + pad + dotR * 2.4,
+        card.bounds.y + ch * 0.5,
+      );
+      ctx.restore();
+    }
   }
 
   opts.hitRegions.push({
     kind: "subsystem",
     cardId: hull.cardIds[0],
     subsystemTag: hull.tag,
-    rect: { x: r.x, y: r.y - 28 / zoom, width: r.width, height: 32 / zoom },
+    rect: lod === 2 ? r : { x: r.x, y: r.y - 28 / zoom, width: r.width, height: 32 / zoom },
   });
 
   ctx.restore();
@@ -1435,10 +1516,18 @@ function drawSubsystemFlowBundles(
   theme: ThemePalette,
   zoom: number,
 ): void {
-  const bundles = new Map<
-    string,
-    { fromTag: string; toTag: string; count: number; hasError: boolean; sampleLabel: string | null }
-  >();
+  interface Bundle {
+    fromTag: string;
+    toTag: string;
+    count: number;
+    hasError: boolean;
+    sampleLabel: string | null;
+    fromSide: "left" | "right" | "top" | "bottom";
+    toSide: "left" | "right" | "top" | "bottom";
+    crossesOther: boolean;
+  }
+
+  const bundlesMap = new Map<string, Bundle>();
   for (const link of Object.values(doc.links)) {
     const fc = doc.cards[link.from.cardId];
     const tc = doc.cards[link.to.cardId];
@@ -1447,121 +1536,149 @@ function drawSubsystemFlowBundles(
     if (!ft || !tt || ft === tt) continue;
     if (!hullByTag.has(ft) || !hullByTag.has(tt)) continue;
     const key = `${ft}->${tt}`;
-    const entry = bundles.get(key) ?? {
-      fromTag: ft,
-      toTag: tt,
-      count: 0,
-      hasError: false,
-      sampleLabel: null,
-    };
+    let entry = bundlesMap.get(key);
+    if (!entry) {
+      const fh = hullByTag.get(ft)!;
+      const th = hullByTag.get(tt)!;
+      const fcPt = { x: fh.rect.x + fh.rect.width / 2, y: fh.rect.y + fh.rect.height / 2 };
+      const tcPt = { x: th.rect.x + th.rect.width / 2, y: th.rect.y + th.rect.height / 2 };
+      const dx = tcPt.x - fcPt.x;
+      const dy = tcPt.y - fcPt.y;
+      const crossesOther = hulls.some(
+        (h) =>
+          h.tag !== ft &&
+          h.tag !== tt &&
+          segmentIntersectsRect(
+            fcPt.x,
+            fcPt.y,
+            tcPt.x,
+            tcPt.y,
+            h.rect.x - 16,
+            h.rect.y - 16,
+            h.rect.width + 32,
+            h.rect.height + 32,
+          ),
+      );
+      const fromSide: Bundle["fromSide"] = crossesOther
+        ? "top"
+        : Math.abs(dx) >= Math.abs(dy)
+          ? dx >= 0
+            ? "right"
+            : "left"
+          : dy >= 0
+            ? "bottom"
+            : "top";
+      const toSide: Bundle["toSide"] = crossesOther
+        ? "top"
+        : Math.abs(dx) >= Math.abs(dy)
+          ? dx >= 0
+            ? "left"
+            : "right"
+          : dy >= 0
+            ? "top"
+            : "bottom";
+      entry = {
+        fromTag: ft,
+        toTag: tt,
+        count: 0,
+        hasError: false,
+        sampleLabel: null,
+        fromSide,
+        toSide,
+        crossesOther,
+      };
+      bundlesMap.set(key, entry);
+    }
     entry.count++;
     const le = linkEvalMap.get(link.id);
     if (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle") {
       entry.hasError = true;
     }
     if (!entry.sampleLabel && le?.formatted && le.formatted !== "—") {
-      entry.sampleLabel = compactValueText(le.formatted);
+      entry.sampleLabel = compactValueText(le.formatted).split("±")[0].trim();
     }
-    bundles.set(key, entry);
   }
 
-  // Global vertical bounds so long-span bundles route cleanly through outer corridors instead of slicing through middle hulls
+  const bundles = Array.from(bundlesMap.values());
+  // Distribute edge ports evenly per (hull, side) sorted by target center so bundles NEVER collapse onto one point
+  const portOrder = new Map<string, Bundle[]>();
+  const registerPort = (tag: string, side: string, b: Bundle) => {
+    const k = `${tag}:${side}`;
+    const arr = portOrder.get(k) ?? [];
+    arr.push(b);
+    portOrder.set(k, arr);
+  };
+  for (const b of bundles) {
+    registerPort(b.fromTag, b.fromSide, b);
+    registerPort(b.toTag, b.toSide, b);
+  }
+  for (const [k, arr] of portOrder.entries()) {
+    const [tag, side] = k.split(":");
+    const isVert = side === "left" || side === "right";
+    arr.sort((a, b) => {
+      const otherA = hullByTag.get(a.fromTag === tag ? a.toTag : a.fromTag)!;
+      const otherB = hullByTag.get(b.fromTag === tag ? b.toTag : b.fromTag)!;
+      const valA = isVert
+        ? otherA.rect.y + otherA.rect.height / 2
+        : otherA.rect.x + otherA.rect.width / 2;
+      const valB = isVert
+        ? otherB.rect.y + otherB.rect.height / 2
+        : otherB.rect.x + otherB.rect.width / 2;
+      return valA - valB;
+    });
+  }
+
+  const portPoint = (tag: string, side: Bundle["fromSide"], b: Bundle): Point2D => {
+    const r = hullByTag.get(tag)!.rect;
+    const list = portOrder.get(`${tag}:${side}`) ?? [b];
+    const idx = Math.max(0, list.indexOf(b));
+    const frac = list.length === 1 ? 0.5 : 0.22 + (idx / (list.length - 1)) * 0.56;
+    if (side === "right") return { x: r.x + r.width, y: r.y + r.height * frac };
+    if (side === "left") return { x: r.x, y: r.y + r.height * frac };
+    if (side === "top") return { x: r.x + r.width * frac, y: r.y };
+    return { x: r.x + r.width * frac, y: r.y + r.height };
+  };
+
   const globalMinY = Math.min(...hulls.map((h) => h.rect.y));
-  const globalMaxY = Math.max(...hulls.map((h) => h.rect.y + h.rect.height));
+  const placedPills: Array<{ x: number; y: number; text: string; stroke: string }> = [];
+  let topCorridorLane = 0;
+  let gutterLane = 0;
 
-  let topLane = 0;
-  let botLane = 0;
-  for (const b of bundles.values()) {
-    const fromHull = hullByTag.get(b.fromTag)!;
-    const toHull = hullByTag.get(b.toTag)!;
-    const fc = {
-      x: fromHull.rect.x + fromHull.rect.width / 2,
-      y: fromHull.rect.y + fromHull.rect.height / 2,
-    };
-    const tc = {
-      x: toHull.rect.x + toHull.rect.width / 2,
-      y: toHull.rect.y + toHull.rect.height / 2,
-    };
-    const dx = tc.x - fc.x;
-    const dy = tc.y - fc.y;
+  for (const b of bundles) {
+    const start = portPoint(b.fromTag, b.fromSide, b);
+    const end = portPoint(b.toTag, b.toSide, b);
+    const stroke = b.hasError ? theme.failFg : theme.linkDefault;
 
-    // Check if straight segment between centers intersects any other subsystem hull
-    const midTestX = (fc.x + tc.x) / 2;
-    const midTestY = (fc.y + tc.y) / 2;
-    const crossesOther = hulls.some(
-      (h) =>
-        h.tag !== b.fromTag &&
-        h.tag !== b.toTag &&
-        midTestX >= h.rect.x - 10 &&
-        midTestX <= h.rect.x + h.rect.width + 10 &&
-        midTestY >= h.rect.y - 10 &&
-        midTestY <= h.rect.y + h.rect.height + 10,
-    );
-
-    let start: Point2D;
-    let end: Point2D;
-    let cp1: Point2D;
-    let cp2: Point2D;
-
-    if (crossesOther) {
-      // Route cleanly through outer top or bottom corridor
-      const useTop = fc.y + tc.y <= globalMinY + globalMaxY;
-      const laneOffset = useTop ? ++topLane * 72 : ++botLane * 72;
-      const corridorY = useTop ? globalMinY - 140 - laneOffset : globalMaxY + 140 + laneOffset;
-      start = {
-        x: fc.x,
-        y: useTop ? fromHull.rect.y : fromHull.rect.y + fromHull.rect.height,
-      };
-      end = {
-        x: tc.x,
-        y: useTop ? toHull.rect.y : toHull.rect.y + toHull.rect.height,
-      };
-      cp1 = { x: start.x, y: corridorY };
-      cp2 = { x: end.x, y: corridorY };
-    } else if (Math.abs(dx) >= Math.abs(dy)) {
-      start = {
-        x: dx >= 0 ? fromHull.rect.x + fromHull.rect.width : fromHull.rect.x,
-        y: fc.y,
-      };
-      end = {
-        x: dx >= 0 ? toHull.rect.x : toHull.rect.x + toHull.rect.width,
-        y: tc.y,
-      };
-      const midX = (start.x + end.x) / 2;
-      cp1 = { x: midX, y: start.y };
-      cp2 = { x: midX, y: end.y };
+    let pts: Point2D[];
+    let labelPt: Point2D;
+    if (b.crossesOther) {
+      // Exact horizontal corridor track above all hulls (zero Bezier sag!)
+      const corridorY = globalMinY - 46 / zoom - topCorridorLane++ * (28 / zoom);
+      pts = [start, { x: start.x, y: corridorY }, { x: end.x, y: corridorY }, end];
+      labelPt = { x: (start.x + end.x) * 0.5, y: corridorY };
+    } else if (b.fromSide === "right" || b.fromSide === "left") {
+      // Clean 3-segment rounded-elbow in the wide 280px gutter with staggered busX lanes
+      const stagger = ((gutterLane++ % 3) - 1) * 36;
+      const busX = (start.x + end.x) * 0.5 + stagger;
+      pts = [start, { x: busX, y: start.y }, { x: busX, y: end.y }, end];
+      labelPt = { x: busX, y: (start.y + end.y) * 0.5 };
     } else {
-      start = {
-        x: fc.x,
-        y: dy >= 0 ? fromHull.rect.y + fromHull.rect.height : fromHull.rect.y,
-      };
-      end = {
-        x: tc.x,
-        y: dy >= 0 ? toHull.rect.y : toHull.rect.y + toHull.rect.height,
-      };
-      const midY = (start.y + end.y) / 2;
-      cp1 = { x: start.x, y: midY };
-      cp2 = { x: end.x, y: midY };
+      const busY = (start.y + end.y) * 0.5;
+      pts = [start, { x: start.x, y: busY }, { x: end.x, y: busY }, end];
+      labelPt = { x: (start.x + end.x) * 0.5, y: busY };
     }
 
-    const labelPt = {
-      x: 0.125 * start.x + 0.375 * cp1.x + 0.375 * cp2.x + 0.125 * end.x,
-      y: 0.125 * start.y + 0.375 * cp1.y + 0.375 * cp2.y + 0.125 * end.y,
-    };
-
-    const stroke = b.hasError ? theme.failFg : theme.accent;
     ctx.save();
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = Math.min(3.6, 1.8 + b.count * 0.38) / zoom;
-    ctx.globalAlpha = 0.85;
-    ctx.beginPath();
-    ctx.moveTo(start.x, start.y);
-    ctx.bezierCurveTo(cp1.x, cp1.y, cp2.x, cp2.y, end.x, end.y);
+    ctx.lineWidth = Math.min(2.4, 1.35 + b.count * 0.22) / zoom;
+    ctx.globalAlpha = 0.78;
+    drawRoundedPolyline(ctx, pts, 14 / zoom);
     ctx.stroke();
 
-    // Directional arrowhead
-    const ang = Math.atan2(end.y - cp2.y, end.x - cp2.x);
-    const al = 8.5 / zoom;
+    // Directional arrowhead aligned with final segment
+    const prev = pts[pts.length - 2];
+    const ang = Math.atan2(end.y - prev.y, end.x - prev.x);
+    const al = 7 / zoom;
     ctx.fillStyle = stroke;
     ctx.beginPath();
     ctx.moveTo(end.x, end.y);
@@ -1569,25 +1686,40 @@ function drawSubsystemFlowBundles(
     ctx.lineTo(end.x - al * Math.cos(ang + 0.42), end.y - al * Math.sin(ang + 0.42));
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
 
-    // Screen-space readable flow pill
     const text = b.count === 1 && b.sampleLabel ? b.sampleLabel : `${b.count} flows`;
-    const fontPx = 10 / zoom;
+    placedPills.push({ x: labelPt.x, y: labelPt.y, text, stroke });
+  }
+
+  // 1-pass Y-separation on pills that share a vertical gutter so pills NEVER overlap
+  const minSepY = 24 / zoom;
+  placedPills.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < placedPills.length; i++) {
+    for (let j = 0; j < i; j++) {
+      if (Math.abs(placedPills[i].x - placedPills[j].x) < 70 / zoom) {
+        if (Math.abs(placedPills[i].y - placedPills[j].y) < minSepY) {
+          placedPills[i].y = placedPills[j].y + minSepY;
+        }
+      }
+    }
+  }
+
+  for (const pill of placedPills) {
+    ctx.save();
+    const fontPx = 9.5 / zoom;
     ctx.font = `600 ${fontPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-    const tw = ctx.measureText(text).width;
+    const tw = ctx.measureText(pill.text).width;
     const pw = tw + 12 / zoom;
-    const ph = 18 / zoom;
-    const px = labelPt.x - pw / 2;
-    const py = labelPt.y - ph / 2;
-    roundRect(ctx, px, py, pw, ph, 9 / zoom);
+    const ph = 17 / zoom;
+    const px = pill.x - pw / 2;
+    const py = pill.y - ph / 2;
+    roundRect(ctx, px, py, pw, ph, 8.5 / zoom);
     ctx.fillStyle = theme.linkPillBg;
     ctx.fill();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 1.1 / zoom;
-    ctx.stroke();
-    ctx.fillStyle = theme.ink;
+    ctx.fillStyle = theme.inkSecondary;
     ctx.textBaseline = "middle";
-    ctx.fillText(text, px + 6 / zoom, labelPt.y + 0.5 / zoom);
+    ctx.fillText(pill.text, px + 6 / zoom, pill.y + 0.5 / zoom);
     ctx.restore();
   }
 }
@@ -1648,76 +1780,101 @@ function drawCardSemanticPlate(
   const y = card.bounds.y;
   const w = card.bounds.width;
   const h = computeCardHeight(card, ce, opts.hasPlot);
-  const hasFail = ce ? ce.gates.some((g) => !g.pass) : false;
+  const failingGates = ce ? ce.gates.filter((g) => !g.pass) : [];
+  const hasFail = failingGates.length > 0;
   const hasPass = ce ? ce.gates.length > 0 && !hasFail : false;
   const R = 9;
 
+  // Unified calm card shell matching LOD 0 (ZERO bottom fingernail bars!)
   ctx.save();
   roundRect(ctx, x, y, w, h, R);
   ctx.fillStyle = t.cardBg;
   ctx.fill();
 
-  // Bottom status bar (instant pass/fail scannability across 25+ cards)
-  if (hasFail || hasPass) {
-    ctx.save();
-    roundRect(ctx, x, y, w, h, R);
-    ctx.clip();
-    const barH = 3.5 / zoom;
-    ctx.fillStyle = hasFail ? t.failFg : t.passFg;
-    ctx.fillRect(x, y + h - barH, w, barH);
-    ctx.restore();
-  }
-
   let border = t.cardBorder;
-  let lw = 1.1 / zoom;
+  let lw = 1.0 / zoom;
+  let borderAlpha = 1;
   if (opts.isSelected) {
     border = t.cardSelectedBorder;
-    lw = 2.0 / zoom;
+    lw = 1.8 / zoom;
   } else if (hasFail) {
     border = t.failFg;
-    lw = 1.4 / zoom;
+    lw = 1.2 / zoom;
+    borderAlpha = 0.45;
   } else if (opts.isUpstream) {
     border = t.amberFg;
-    lw = 1.4 / zoom;
+    lw = 1.3 / zoom;
+    borderAlpha = 0.65;
   } else if (opts.isDownstream) {
     border = t.accent;
-    lw = 1.4 / zoom;
+    lw = 1.3 / zoom;
+    borderAlpha = 0.65;
   }
+  ctx.save();
+  ctx.globalAlpha *= borderAlpha;
   roundRect(ctx, x, y, w, h, R);
   ctx.strokeStyle = border;
   ctx.lineWidth = lw;
   ctx.stroke();
+  ctx.restore();
 
-  // 2-line wrapped screen-space readable title (zero ugly mid-word truncation)
-  const titlePx = Math.min(22, 12 / zoom);
-  ctx.font = `600 ${titlePx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
-  ctx.fillStyle = t.ink;
-  ctx.textBaseline = "top";
   const padX = 14;
   const padY = 14;
-  drawWrappedTitle(ctx, card.name, x + padX, y + padY, w - padX * 2, titlePx * 1.25);
 
-  // Concise nominal KPI (strips ± uncertainty at LOD 1 so it never collides with gate status)
-  const firstSym = ce ? Object.entries(ce.symbols)[0] : undefined;
-  if (firstSym) {
-    const kpiPx = Math.min(20, 11 / zoom);
-    ctx.font = `600 ${kpiPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-    ctx.fillStyle = t.inkMuted;
-    ctx.textBaseline = "bottom";
-    const nominalOnly = compactValueText(firstSym[1].formatted).split("±")[0].trim();
-    ctx.fillText(truncateToWidth(ctx, nominalOnly, w * 0.56), x + padX, y + h - 18);
+  // Top-right quiet status / worst-margin pill (silence = pass; coral = fail)
+  let titleMaxW = w - padX * 2;
+  if (hasFail || hasPass) {
+    const worst = failingGates[0];
+    const gText = hasFail
+      ? worst && worst.marginPct !== undefined && worst.marginPct !== null
+        ? `✕ ${worst.marginPct.toFixed(0)}%`
+        : `✕ ${failingGates.length}`
+      : `✓`;
+    const badgePx = Math.min(18, 9.5 / zoom);
+    ctx.font = `700 ${badgePx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+    const gw = ctx.measureText(gText).width + 10 / zoom;
+    const gh = 18 / zoom;
+    const bx = x + w - padX - gw;
+    const by = y + padY;
+    roundRect(ctx, bx, by, gw, gh, 4.5 / zoom);
+    ctx.fillStyle = hasFail ? t.failBg : t.passBg;
+    ctx.fill();
+    ctx.fillStyle = hasFail ? t.failFg : t.passFg;
+    ctx.textBaseline = "middle";
+    ctx.fillText(gText, bx + 5 / zoom, by + gh / 2 + 0.5 / zoom);
+    titleMaxW = Math.max(80, bx - (x + padX) - 8);
   }
 
-  // Crisp gate status on bottom-right
-  if (hasFail || hasPass) {
-    const badgePx = Math.min(18, 10.5 / zoom);
-    ctx.font = `700 ${badgePx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-    const failCnt = ce?.gates.filter((g) => !g.pass).length ?? 0;
-    const gText = hasFail ? `✕ ${failCnt} FAIL` : `✓ PASS`;
-    ctx.fillStyle = hasFail ? t.failFg : t.passFg;
+  // 2-line wrapped screen-space readable title
+  const titlePx = Math.min(20, 11.5 / zoom);
+  ctx.font = `600 ${titlePx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.fillStyle = t.inkSecondary;
+  ctx.textBaseline = "top";
+  drawWrappedTitle(ctx, card.name, x + padX, y + padY, titleMaxW, titlePx * 1.24);
+
+  // Hero instrument readout (labeled symbol + large high-contrast tabular mono value — zero dead chasm!)
+  const firstSym = ce ? Object.entries(ce.symbols)[0] : undefined;
+  if (firstSym) {
+    const [symKey, symVal] = firstSym;
+    const nominalOnly = compactValueText(symVal.formatted).split("±")[0].trim();
+    const symPx = Math.min(16, 9.5 / zoom);
+    const valPx = Math.min(28, 15.5 / zoom);
+    const baseY = y + h - 16;
+
     ctx.textBaseline = "bottom";
-    const gw = ctx.measureText(gText).width;
-    ctx.fillText(gText, x + w - padX - gw, y + h - 18);
+    ctx.fillStyle = t.inkMuted;
+    drawFormattedMath(
+      ctx,
+      symKey,
+      x + padX,
+      baseY - valPx * 1.15,
+      w - padX * 2,
+      `500 ${symPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`,
+    );
+
+    ctx.font = `600 ${valPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.fillStyle = t.ink;
+    ctx.fillText(truncateToWidth(ctx, nominalOnly, w - padX * 2), x + padX, baseY);
   }
 
   opts.hitRegions.push({

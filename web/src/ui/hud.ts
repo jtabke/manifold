@@ -64,7 +64,9 @@ export function initHud(state: AppState): HudController {
   const toolDock = document.getElementById("tool-dock")!;
   const btnCmd = document.getElementById("btn-cmd") as HTMLButtonElement;
   const btnFit = document.getElementById("btn-fit") as HTMLButtonElement;
+  const btnOrganize = document.getElementById("btn-organize") as HTMLButtonElement;
   const btnMap = document.getElementById("btn-map") as HTMLButtonElement;
+  const gatesPopover = document.getElementById("gates-popover")!;
   const btnHelp = document.getElementById("btn-help") as HTMLButtonElement;
   const themeMenuList = document.getElementById("theme-menu-list")!;
   const helpPopover = document.getElementById("help-popover")!;
@@ -705,9 +707,10 @@ export function initHud(state: AppState): HudController {
     btnZoom.textContent = "100%";
     state.scheduleDraw();
   };
-    btnFit.onclick = () => {
+  btnFit.onclick = () => {
     state.fitCameraToCards(state.selectedCardIds.size > 0 ? Array.from(state.selectedCardIds) : undefined);
   };
+  btnOrganize.onclick = () => state.organizeLayout();
   btnMap.onclick = () => {
     state.showMinimap = !state.showMinimap;
     btnMap.classList.toggle("active", state.showMinimap);
@@ -715,18 +718,54 @@ export function initHud(state: AppState): HudController {
   };
   selOrganize.onclick = () => state.organizeLayout();
   statusGates.onclick = () => {
-    const failing = Object.values(state.snap.cards).filter((c) => c.gates.some((g) => !g.pass));
-    if (failing.length === 0) {
+    const failingCards = Object.values(state.snap.cards).filter((c) => c.gates.some((g) => !g.pass));
+    if (failingCards.length === 0) {
       state.fitCameraToCards();
+      state.showToast("All gates passing");
       return;
     }
-    const target = failing[state.failingGateCursor % failing.length];
-    state.failingGateCursor++;
-    state.selectedCardIds.clear();
-    state.selectedCardIds.add(target.cardId);
-    state.impact = state.engine.impactGraph(target.cardId);
-    state.fitCameraToCards([target.cardId]);
-    state.scheduleDraw();
+    gatesPopover.innerHTML = "";
+    const title = document.createElement("div");
+    title.className = "ctx-header";
+    const totalFails = failingCards.reduce((n, c) => n + c.gates.filter((g) => !g.pass).length, 0);
+    title.textContent = `Failing Constraints (${totalFails})`;
+    gatesPopover.appendChild(title);
+
+    const grouped = new Map<string, typeof failingCards>();
+    for (const ce of failingCards) {
+      const sub = (state.doc.cards[ce.cardId]?.tags[0] ?? "system").toUpperCase();
+      const list = grouped.get(sub) ?? [];
+      list.push(ce);
+      grouped.set(sub, list);
+    }
+    for (const [sub, list] of grouped.entries()) {
+      const hdr = document.createElement("div");
+      hdr.className = "theme-section-label";
+      hdr.textContent = `${sub} · ${list.length}`;
+      gatesPopover.appendChild(hdr);
+      for (const ce of list) {
+        const card = state.doc.cards[ce.cardId];
+        if (!card) continue;
+        for (const g of ce.gates.filter((g) => !g.pass)) {
+          const btn = document.createElement("button");
+          btn.className = "menu-item";
+          const margin =
+            g.marginPct !== undefined && g.marginPct !== null ? `${g.marginPct.toFixed(0)}%` : "FAIL";
+          btn.innerHTML = `<span class="ctx-label">${escapeHtml(card.name)}</span><span class="menu-shortcut" style="color:var(--fail);font-weight:600">${escapeHtml(margin)}</span>`;
+          btn.onclick = () => {
+            state.closeAllPopovers();
+            state.selectedCardIds.clear();
+            state.selectedCardIds.add(card.id);
+            state.impact = state.engine.impactGraph(card.id);
+            state.fitCameraToCards([card.id]);
+            renderHud();
+            state.scheduleDraw();
+          };
+          gatesPopover.appendChild(btn);
+        }
+      }
+    }
+    state.togglePopover(gatesPopover);
   };
 
   btnOutliner.onclick = () => {
