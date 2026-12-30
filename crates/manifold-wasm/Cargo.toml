@@ -1,0 +1,18 @@
+[package]
+name = "manifold-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+manifold-eval.workspace = true
+manifold-graph.workspace = true
+manifold-protocol.workspace = true
+manifold-spatial.workspace = true
+manifold-units.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true

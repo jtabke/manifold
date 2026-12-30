@@ -1,0 +1,12 @@
+{
+  "plugins": {
+    "structural.cantilever_beam": {
+      "program": "python3",
+      "args": ["plugins/python-sdk/examples/cantilever_beam.py"]
+    },
+    "thermal.lunar_radiator": {
+      "program": "python3",
+      "args": ["plugins/python-sdk/examples/lunar_radiator.py"]
+    }
+  }
+}

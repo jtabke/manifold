@@ -1,0 +1,23 @@
+[package]
+name = "manifold-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "manifold"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+clap = { version = "4.5", features = ["derive"] }
+futures-util = "0.3"
+manifold-eval.workspace = true
+manifold-graph.workspace = true
+manifold-protocol.workspace = true
+manifold-units.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1.44", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors"] }

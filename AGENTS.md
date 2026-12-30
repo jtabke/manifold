@@ -1,16 +1,24 @@
-# Manifold repository guidance
+# Manifold Repository Guidance
 
-## Agent-facing feature parity
+## Architecture Invariants
 
-- A new canvas feature is not complete until an agent can discover and use its meaningful operations. For each new user-visible capability, specify how agents inspect its state and perform its supported edits. Visual gestures need not be simulated: expose their underlying intent or data.
-- Update the relevant agent capabilities, schemas, and documentation in the same change. Reuse the application's validated domain commands, stable object IDs, transaction, conflict and Undo rules. Test the operation through the agent interface as well as the UI, including discovery, resulting state, and rejection of invalid requests.
-- Capability is not permission. Keep approval, permission grants, credentials, and other trust controls human-owned. Do not add a generic shell, code, or UI automation escape hatch to achieve parity. If a surface intentionally cannot expose an operation, document the reason and the supported alternative instead of silently omitting it.
+- **Three irreducible primitives (`Card` + `Link` + `Case`)** in `crates/manifold-protocol`: do not introduce siloed block/feature types when the capability composes from `Card` (3-plane `Base | Ink | Live`, tabs, multiplicity), `Link` (`Flow | Provenance`, `Card | Symbol | Region` anchors), and `Case` (`Overlay | Sequence`, `Draft | Proposed | Adopted | Archived`).
+- **Zero domain hardcoding:** Never hardcode example-specific symbols, tags, or units (`"mass"`, `"power"`, `"thermal"`, `"habitat"`, `W/kg`-only parsers) in `crates/` or `web/src/` outside demo fixtures and tests. Derive objectives, rollups, tags, and unit scaling dynamically from primitives and `SymbolMeta`.
+- **Rust core owns all domain truth:** units (`manifold-units`), math & correlated `Ensemble` uncertainty (`manifold-math`), graph & `.manifold` ZIP archive (`manifold-graph`), DAG/SCC evaluator & `explore` (`manifold-eval`), spatial R-tree (`manifold-spatial`), and WASM/native bridges (`manifold-wasm`, `manifold-cli`).
+- **Thin TypeScript UI (`web/`, hard `<= 8,000 LOC` budget):** immediate-mode Canvas2D renderer + transient inline input. Zero math, solver, or graph-invariant logic in TypeScript. All protocol types are generated via `ts-rs` into `web/src/engine/generated/` (`cargo test -p manifold-protocol`).
+- **UI craft standards:** Use crisp monochrome inline SVGs (`stroke="currentColor"`) instead of cryptic/emoji Unicode glyphs, uniform bar control heights (`26px`), and zero left-edge "fingernail" accent stripes.
 
-## Verification before pushing
+## Agent-Facing Feature Parity
 
-- Run `make check` before committing any code or workflow change.
-- After any canvas UI, CSS, layout, z-index, theme, or interaction edit, run `make check-ui-smoke` (~20s parallel smoke suite covering core UI canaries) before committing or pushing.
-- For broad canvas changes (routing, selection, toolbars, CSS stacking, or shared hooks), run `make check-browser-fast` (full 4-shard parallel browser suite locally on ephemeral ports) before pushing.
-- Keep canvas stacking layers ordered via the centralized `--z-*` tokens in `apps/canvas/src/regions/styles/canvasTheme.css` instead of adding ad-hoc `z-index` literals.
+- A new canvas feature is not complete until an agent can discover and use its meaningful operations via `manifold` CLI and `manifold mcp` (`< 6 KB` 5-tool schema). Reuse the validated `CommandBatch` domain commands, stable IDs, optimistic revision checks, and Undo rules.
+- **Zero MCP schema drift:** Whenever a `Command` variant, `explore` action, or plugin capability changes, update `capabilities_for_topic` in `crates/manifold-cli/src/mcp.rs` in the same commit.
+- **Capability is not permission.** Human-owned trust controls apply everywhere:
+  - `manifoldd` enforces per-session Bearer auth and localhost-only CORS; agents stage `Proposal`s via `prepare_edit` for human `Apply / Dismiss` in the browser.
+  - Compute plugins (`manifold-cli` / MCP `run_plugin`) execute ONLY from a human-configured `--plugins <registry.json>` allowlist — never add a generic shell, code, or UI automation escape hatch.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflows and implementation boundaries.
+## Verification Before Pushing
+
+- **Run `make ci` before pushing** — wipes `target/wasm-pkg-node`, `web/src/engine/wasm`, and `web/dist`, then runs the exact `.github/workflows/ci.yml` sequence (`check-rust`, `check-wasm`, `check-web`, `check-browser-fast`) so stale local artifacts never mask clean-runner CI failures.
+- For fast local iteration before the final `make ci`: use `make check` (`cargo test`, `clippy -D warnings`, `wasm32`, WASM smoke, `tsc` + Vite build) and `make check-ui-smoke` (`web/tests/e2e.mjs`).
+- After any `crates/manifold-protocol` edit, regenerate TypeScript bindings (`cargo test -p manifold-protocol`).
+- After non-trivial `web/` visual or layout edits, capture and inspect a HiDPI Chromium screenshot and verify `web/src/` stays within the `<= 8,000 LOC` budget.

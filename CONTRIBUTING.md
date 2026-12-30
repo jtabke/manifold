@@ -1,99 +1,47 @@
 # Contributing
 
-Start with the [vision](docs/vision.md), [interaction design](docs/interaction-design.md)
-and [product plan](docs/product-plan.md). Prioritize useful engineering work:
-blank-canvas authoring, equation/data connections, computational artifacts and hierarchy
-when the problem requires it.
-
-For architecture or ownership changes, follow the [software design](docs/design/README.md)
-and [canvas extension patterns](docs/design/canvas-extension-patterns.md). Record consequential
-choices in an ADR. The [repository map](docs/repository.md) identifies module boundaries.
+Manifold is built around three irreducible primitives (`Card` + `Link` + `Case`), a Rust core engine compiling to both WASM and native CLI/daemon/MCP, and a thin Canvas2D TypeScript UI. Review [AGENTS.md](AGENTS.md) for the repository's architecture invariants and agent-parity rules before making structural changes.
 
 ## Setup
 
-Requires Python 3.11+, Node 24+ and npm.
+Prerequisites: **Rust (stable)** with `clippy`, `rustfmt`, and `wasm32-unknown-unknown`, **wasm-pack**, **Node 24+**, and **Python 3**.
 
 ```sh
-npm ci
-npm run dev
+npm --prefix web ci
+make build
+make dev
 ```
 
-Open the printed development URL at <http://127.0.0.1:58311/>. Frontend edits update live;
-Python edits restart the backend. Ctrl-C stops both. `make dev` is an equivalent entry point.
-Use `npm run doctor` for setup diagnostics. See the [development guide](docs/development/README.md)
-for troubleshooting, built-app preview and focused checks, or the [canvas guide](docs/guides/canvas.md)
-for product usage.
-
-The root `package-lock.json` owns all four npm workspaces. Use `npm install` at the root
-when updating dependencies and include the lockfile. `npm ci` installs shared tools
-and all workspaces.
-
-## Checks
+To run the live authenticated daemon (`manifoldd`) with local Python compute plugins:
 
 ```sh
-make check
-make check-browser
-make check-foundation-package-browser
-make verify
+./target/debug/manifold serve workspace.manifold --port 7742 --plugins plugins/registry.json
 ```
 
-Browser checks use Playwright-managed Chromium by default:
+## Verification
+
+Run the clean-room CI mirror before pushing:
 
 ```sh
-npm run setup:browser
+make ci
 ```
 
-To use an existing Chromium executable instead, set
-`MANIFOLD_BROWSER_EXECUTABLE=/absolute/path/to/chromium`. This selection applies to
-both application and foundation browser checks, including `make verify`; no launcher
-preload or Chrome installation is required.
+For fast local iteration:
 
-`make verify` runs product checks and both browser suites sequentially for local runs.
-CI splits the same coverage across parallel `checks`, `browser-platform` and sharded
-`browser-canvas` jobs (aggregated by `verify`), while the pinned `numerical` job runs Python
-tests and optimizer integration/browser workflows.
-Set `PYTHON` to choose another Python executable. Documentation checks include nonignored
-working-tree drafts; they do not stage changes.
+```sh
+make check              # cargo test, clippy -D warnings, wasm32, WASM web+node smoke, tsc + vite build
+make check-ui-smoke     # Chromium + WASM canvas E2E (web/tests/e2e.mjs)
+make check-browser-fast # Full Chromium E2E including live MCP -> manifoldd -> browser sync (web/tests/e2e-daemon.mjs)
+```
 
-## Implementation boundaries
+Browser checks use Playwright-managed Chromium (`npx --prefix web playwright install chromium`) or `/usr/bin/chromium` when present; set `MANIFOLD_BROWSER_EXECUTABLE=/path/to/chromium` to override.
 
-- Keep agent-facing capability in step with canvas features. See the
-  [agent-facing parity guidance](AGENTS.md#agent-facing-feature-parity).
-- Foundation runtime code has no application, experiment, React or Node dependencies.
-  Canvas consumers use declared `@manifold/foundation` exports.
-- Renderers read immutable state and submit intents through application ports. They do
-  not install executors, own durable storage or create a second accepted state/history.
-- Preserve strict validation, limits, atomic operations, Undo/Redo, recovery and portable
-  file behavior. Opening a file is not permission to execute its contents.
-- Preserve source identity and mathematical meaning when changing layout or navigation.
-  Incomplete expressions are valid work; missing information must not invent results.
-- Test numerical changes against independently calculated results. Distinguish automated
-  interaction mechanics from demonstrated usability or physical validity.
-- For execution, use the session computation port and shared task scheduler. Install
-  trusted, bounded executors only at the composition root; keep stale-result and
-  cancellation safeguards intact.
+## Implementation Boundaries
 
-## What belongs in the public repository
+- **Rust core owns all domain truth:** units (`manifold-units`), math & correlated `Ensemble` uncertainty (`manifold-math`), graph & `.manifold` ZIP archive (`manifold-graph`), DAG/SCC evaluator & `explore` (`manifold-eval`), spatial R-tree (`manifold-spatial`), and WASM/native bridges (`manifold-wasm`, `manifold-cli`).
+- **Thin TypeScript UI (`web/`, `<= 8,000 LOC` budget):** immediate-mode Canvas2D renderer + transient inline input. Keep math, solver, and graph-invariant logic out of TypeScript. After editing `crates/manifold-protocol`, regenerate bindings with `cargo test -p manifold-protocol`.
+- **Zero domain hardcoding:** Never bake example-specific symbols, tags, or units (`"mass"`, `"power"`, `"thermal"`, `"habitat"`) into `crates/` or `web/src/` outside demo fixtures and tests.
+- **Agent-facing parity & zero MCP schema drift:** Keep `manifold` CLI and `manifold mcp` (`< 6 KB` 5-tool schema) in sync with canvas capabilities, and update `capabilities_for_topic` in `crates/manifold-cli/src/mcp.rs` whenever commands or `explore` actions change.
+- **Trust boundaries:** Preserve per-session Bearer auth, localhost-only CORS, staged `Proposal` review in daemon mode, and `--plugins <registry.json>` allowlisting for compute plugins.
 
-Include application/package source, executable tests and fixtures, build/CI tooling,
-maintained architecture/user documentation, and curated README assets in `docs/images`.
-
-Keep generated evaluation reports, historical acceptance notes, research experiments,
-raw test screenshots, local workspace data, credentials, caches and dependencies local.
-The ignore rules define these boundaries; `make check-repo` also rejects force-added
-ignored files. Existing local research is not deleted.
-
-Optional workload/profile tools may generate ignored local reports. Reports are not
-required inputs to ordinary builds or correctness checks, and CI does not publish them
-as artifacts. Engineering provenance inside a user's workspace is product data, not a
-repository evaluation report; its contracts and tests must remain intact.
-
-## Documentation changes
-
-Use the [documentation index](docs/README.md) to find each topic's owner. Guides explain user
-and agent tasks; reference defines API/CLI contracts; development documentation owns workflows;
-design views and ADRs own architecture and rationale. Update the owning page instead of
-copying contracts or migration histories into package READMEs. Keep links and CLI help paths
-current and run `make check-docs-worktree` after changes.
-
-Contributions are licensed under Apache-2.0.
+Contributions are licensed under [Apache-2.0](LICENSE).
