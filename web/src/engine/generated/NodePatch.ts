@@ -3,4 +3,4 @@ import type { Lens } from "./Lens";
 import type { NodeKind } from "./NodeKind";
 import type { Rect } from "./Rect";
 
-export type NodePatch = { name?: string | null, bounds?: Rect | null, lens?: Lens | null, kind?: NodeKind | null, };
+export type NodePatch = { name?: string | null, parentId?: string | null | null, bounds?: Rect | null, lens?: Lens | null, kind?: NodeKind | null, };

@@ -20,10 +20,19 @@ const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB per entry
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB total decompressed archive cap
 const MAX_ARCHIVE_ENTRIES: usize = 4096;
 
+const ARCHIVE_FORMAT_VERSION: u32 = 2;
+
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ArchiveManifest {
     format: String,
     version: u32,
+    #[serde(default = "default_min_reader")]
+    min_reader_version: u32,
+}
+
+fn default_min_reader() -> u32 {
+    2
 }
 
 pub fn write_archive(
@@ -36,7 +45,8 @@ pub fn write_archive(
 
     let manifest = ArchiveManifest {
         format: "manifold-v2".to_string(),
-        version: 2,
+        version: ARCHIVE_FORMAT_VERSION,
+        min_reader_version: 2,
     };
     let manifest_json =
         serde_json::to_vec_pretty(&manifest).map_err(|e| GraphError::Archive(e.to_string()))?;
@@ -131,10 +141,10 @@ pub fn read_archive(bytes: &[u8]) -> Result<(Document, BTreeMap<AssetHash, Vec<u
         if name == "manifest.json" {
             let m: ArchiveManifest =
                 serde_json::from_slice(&buf).map_err(|e| GraphError::Archive(e.to_string()))?;
-            if m.format != "manifold-v2" || m.version != 2 {
+            if m.format != "manifold-v2" || m.min_reader_version > ARCHIVE_FORMAT_VERSION {
                 return Err(GraphError::Archive(format!(
-                    "Unsupported archive format {} v{}.",
-                    m.format, m.version
+                    "Unsupported archive format {} v{} (requires reader >= v{}).",
+                    m.format, m.version, m.min_reader_version
                 )));
             }
             manifest = Some(m);

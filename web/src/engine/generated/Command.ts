@@ -2,13 +2,20 @@
 import type { Edge } from "./Edge";
 import type { MarkupStroke } from "./MarkupStroke";
 import type { Node } from "./Node";
+import type { NodeMove } from "./NodeMove";
 import type { NodePatch } from "./NodePatch";
+import type { Port } from "./Port";
+import type { Variant } from "./Variant";
 
 export type Command = { "op": "addNode", node: Node, 
 /**
  * Optional `$alias` for referencing this node in subsequent commands of the same batch.
  */
-alias?: string | null, } | { "op": "updateNode", nodeId: string, patch: NodePatch, } | { "op": "deleteNodes", nodeIds: Array<string>, } | { "op": "addEdge", edge: Edge, alias?: string | null, } | { "op": "deleteEdges", edgeIds: Array<string>, } | { "op": "setCorner", cornerId: string, } | { "op": "upsertCorner", cornerId: string, name: string, parentId?: string | null, } | { "op": "upsertCornerOverride", cornerId: string, name?: string | null, parentId?: string | null, symbol: string, 
+alias?: string | null, } | { "op": "moveNodes", moves: Array<NodeMove>, } | { "op": "updateNode", nodeId: string, patch: NodePatch, } | { "op": "deleteNodes", nodeIds: Array<string>, } | { "op": "setActiveVariant", nodeId: string, variantId: string, } | { "op": "upsertPort", nodeId: string, port: Port, } | { "op": "removePort", nodeId: string, portId: string, } | { "op": "upsertVariant", nodeId: string, variant: Variant, activate: boolean, } | { "op": "patchVariantLines", nodeId: string, variantId: string, lines: Array<string>, } | { "op": "removeVariant", nodeId: string, variantId: string, } | { "op": "addEdge", edge: Edge, alias?: string | null, } | { "op": "deleteEdges", edgeIds: Array<string>, } | { "op": "setCorner", cornerId: string, } | { "op": "upsertCorner", cornerId: string, name: string, parentId?: string | null, } | { "op": "upsertCornerOverride", cornerId: string, name?: string | null, parentId?: string | null, 
+/**
+ * Global symbol (`"T_amb"`) or block-scoped (`"<node_id>.T_amb"`).
+ */
+symbol: string, 
 /**
  * Empty string removes the override for `symbol` on this corner.
  */

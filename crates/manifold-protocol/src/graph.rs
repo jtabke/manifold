@@ -16,7 +16,7 @@ pub type CornerId = String;
 pub type DesignId = String;
 pub type AssetHash = String;
 
-/// Unified Manifold v2 document: one graph for media, sketches, blocks, data, and views.
+/// Unified Manifold v2 document: one graph for media, sketches, blocks, subsystems, data, and views.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
@@ -29,6 +29,10 @@ pub struct Document {
     pub active_corner: CornerId,
     pub designs: BTreeMap<DesignId, Design>,
     pub assets: BTreeMap<AssetHash, AssetMeta>,
+    /// Forward-compatible extension bag for UI preferences, viewports, or future metadata.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(type = "Record<string, unknown>")]
+    pub metadata: BTreeMap<String, serde_json::Value>,
 }
 
 /// World-space bounding rectangle.
@@ -67,11 +71,14 @@ pub struct MarkupStroke {
     pub points: Vec<MarkupPoint>,
 }
 
-/// First-class canvas node.
+/// First-class canvas node (supports hierarchical containment via `parent_id`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Node {
     pub id: NodeId,
+    /// Optional parent `Subsystem` node ID for hierarchical models (`None` = root canvas).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<NodeId>,
     pub name: String,
     #[serde(default)]
     #[ts(type = "number")]
@@ -81,6 +88,9 @@ pub struct Node {
     pub lens: Lens,
     #[serde(default)]
     pub markup: Vec<MarkupStroke>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(type = "Record<string, unknown>")]
+    pub metadata: BTreeMap<String, serde_json::Value>,
     pub kind: NodeKind,
 }
 
@@ -100,6 +110,13 @@ pub enum NodeKind {
         ports: Vec<Port>,
         variants: Vec<Variant>,
         active_variant: VariantId,
+        /// When true, this block may participate in coupled feedback loops (solved via damped fixed-point).
+        #[serde(default)]
+        iterative: bool,
+    },
+    /// Hierarchical container encapsulating child nodes (`child.parent_id == Some(this.id)`).
+    Subsystem {
+        ports: Vec<Port>,
     },
     Data {
         asset: AssetHash,
@@ -156,14 +173,27 @@ pub enum PortDirection {
     Out,
 }
 
+/// Explicit aggregation rule for system-level Design Matrix rollups.
+/// Prevents intensive quantities (e.g. voltage, efficiency, temperature) from being summed blindly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RollupKind {
+    Sum,
+    Max,
+    Min,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Port {
     pub id: PortId,
     pub name: String,
     pub direction: PortDirection,
-    /// Declared SI or engineering unit string (e.g. `"W"`, `"kg"`, `"K"`, `"1"`).
+    /// Declared SI or engineering unit string (e.g. `"W"`, `"kg"`, `"°C"`, `"K"`, `"1"`).
     pub unit: String,
+    /// Optional explicit system-level rollup aggregation (`Sum`, `Max`, `Min`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollup: Option<RollupKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -234,6 +264,7 @@ pub enum Edge {
 }
 
 /// Operating corner (Nominal or environmental/load corner with inherited symbol overrides).
+/// Override keys may be global (`"T_amb"`) or block-scoped (`"<node_id>.T_amb"`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Corner {
@@ -241,7 +272,6 @@ pub struct Corner {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<CornerId>,
-    /// Symbol -> engineering expression/value override (e.g. `"T_amb": "58 °C"`).
     #[serde(default)]
     pub overrides: BTreeMap<String, String>,
 }

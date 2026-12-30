@@ -5,6 +5,10 @@ import type { NodeKind } from "./NodeKind";
 import type { Rect } from "./Rect";
 
 /**
- * First-class canvas node.
+ * First-class canvas node (supports hierarchical containment via `parent_id`).
  */
-export type Node = { id: string, name: string, revision: number, bounds: Rect, lens: Lens, markup: Array<MarkupStroke>, kind: NodeKind, };
+export type Node = { id: string, 
+/**
+ * Optional parent `Subsystem` node ID for hierarchical models (`None` = root canvas).
+ */
+parentId?: string | null, name: string, revision: number, bounds: Rect, lens: Lens, markup: Array<MarkupStroke>, metadata?: Record<string, unknown>, kind: NodeKind, };

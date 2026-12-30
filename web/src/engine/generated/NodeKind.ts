@@ -5,4 +5,8 @@ import type { SketchMark } from "./SketchMark";
 import type { Variant } from "./Variant";
 import type { ViewKind } from "./ViewKind";
 
-export type NodeKind = { "type": "media", asset: string, mime: string, naturalW: number, naturalH: number, } | { "type": "sketch", marks: Array<SketchMark>, } | { "type": "block", ports: Array<Port>, variants: Array<Variant>, activeVariant: string, } | { "type": "data", asset: string, columns: Array<DataColumn>, } | { "type": "view", viewKind: ViewKind, };
+export type NodeKind = { "type": "media", asset: string, mime: string, naturalW: number, naturalH: number, } | { "type": "sketch", marks: Array<SketchMark>, } | { "type": "block", ports: Array<Port>, variants: Array<Variant>, activeVariant: string, 
+/**
+ * When true, this block may participate in coupled feedback loops (solved via damped fixed-point).
+ */
+iterative: boolean, } | { "type": "subsystem", ports: Array<Port>, } | { "type": "data", asset: string, columns: Array<DataColumn>, } | { "type": "view", viewKind: ViewKind, };

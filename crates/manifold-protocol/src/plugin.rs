@@ -6,6 +6,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::eval::Value;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginPortSpec {
@@ -27,15 +29,8 @@ pub struct ComputePluginManifest {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct PluginQuantity {
-    pub value: f64,
-    pub unit: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
 pub struct PluginEvalRequest {
-    pub inputs: BTreeMap<String, PluginQuantity>,
+    pub inputs: BTreeMap<String, Value>,
     pub corner: String,
     pub timeout_ms: u32,
 }
@@ -51,7 +46,7 @@ pub struct PluginArtifact {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginEvalResponse {
-    pub outputs: BTreeMap<String, PluginQuantity>,
+    pub outputs: BTreeMap<String, Value>,
     #[serde(default)]
     pub artifacts: Vec<PluginArtifact>,
     #[serde(default)]

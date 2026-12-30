@@ -26,7 +26,7 @@ const addRes = JSON.parse(
               type: "block",
               ports: [
                 { id: "q_out", name: "Q_heat", direction: "out", unit: "W" },
-                { id: "m_out", name: "mass", direction: "out", unit: "kg" },
+                { id: "m_out", name: "mass", direction: "out", unit: "kg", rollup: "sum" },
               ],
               variants: [
                 {
@@ -66,7 +66,7 @@ const addRes = JSON.parse(
               ports: [
                 { id: "q_in", name: "Q_heat", direction: "in", unit: "W" },
                 { id: "tj_out", name: "T_j", direction: "out", unit: "°C" },
-                { id: "m_out", name: "mass", direction: "out", unit: "kg" },
+                { id: "m_out", name: "mass", direction: "out", unit: "kg", rollup: "sum" },
               ],
               variants: [
                 {
@@ -113,10 +113,10 @@ const powerId = addRes.aliases.power;
 const sinkId = addRes.aliases.sink;
 assert.ok(powerId && sinkId);
 
-// 2. Evaluate baseline (warmed up, < 5 ms)
-const snap1 = JSON.parse(engine.evaluateJson(null));
+// 2. Fast active evaluation (warmed up, < 5 ms)
+const snap1 = JSON.parse(engine.evaluateActiveJson(null));
 const t0 = performance.now();
-for (let i = 0; i < 10; i++) engine.evaluateJson(null);
+for (let i = 0; i < 10; i++) engine.evaluateActiveJson(null);
 const evalMs = (performance.now() - t0) / 10;
 assert.equal(snap1.wires[0].status, "ok");
 assert.equal(snap1.wires[0].formatted, "65 W");
@@ -124,19 +124,38 @@ assert.equal(snap1.totalGates, 1);
 assert.equal(snap1.passingGates, 0);
 assert.ok(evalMs < 5.0, `Expected < 5 ms evaluation, got ${evalMs.toFixed(2)} ms`);
 
-// 3. Stage proposal swapping to SiC MOSFET B -> verify GateDelta (false -> true)
-const doc1 = JSON.parse(engine.documentJson());
-const sicKind = structuredClone(doc1.nodes[powerId].kind);
-sicKind.activeVariant = "mosfet-b";
+// 2b. 60fps transient preview (zero revision mutation!) + Explore queries (sweep, sensitivity, goal-seek)
+const revBeforePreview = engine.revision();
+const preview = JSON.parse(
+  engine.previewEvaluateJson(
+    JSON.stringify([{ nodeId: sinkId, symbol: "R_th", value: 0.8, unit: "K/W" }]),
+    null,
+  ),
+);
+assert.equal(engine.revision(), revBeforePreview);
+assert.equal(preview.passingGates, 1);
 
+const seek = JSON.parse(engine.solveForJson(sinkId, 3, sinkId, "R_th", 0.2, 2.0, null));
+assert.equal(seek.converged, true);
+assert.ok(Math.abs(seek.inputValue - 67 / 65) < 1e-4);
+
+const sw = JSON.parse(engine.sweepJson(powerId, "Q_heat", 20, 80, 7, null));
+assert.equal(sw.xValues.length, 7);
+assert.equal(sw.passingGates[0], 1);
+assert.equal(sw.passingGates[6], 0);
+
+const sens = JSON.parse(engine.sensitivityJson(sinkId, "T_j", null));
+assert.ok(sens.length > 0);
+
+// 3. Stage proposal via surgical setActiveVariant -> verify semantic diff & GateDelta
 const swapBatch = JSON.stringify({
   expectedRevision: engine.revision(),
   summary: "Swap to SiC MOSFET B",
   commands: [
     {
-      op: "updateNode",
+      op: "setActiveVariant",
       nodeId: powerId,
-      patch: { kind: sicKind },
+      variantId: "mosfet-b",
     },
     {
       op: "saveDesign",
@@ -151,6 +170,8 @@ assert.equal(proposal.canApply, true);
 assert.equal(proposal.gateDeltas.length, 1);
 assert.equal(proposal.gateDeltas[0].beforePass, false);
 assert.equal(proposal.gateDeltas[0].afterPass, true);
+assert.ok(proposal.diff.semanticChanges.some((c) => c.kind === "variantSwitched"));
+assert.ok(proposal.diff.semanticChanges.some((c) => c.kind === "quantityChanged" && c.symbol === "T_j"));
 
 engine.dispatchBatchJson(swapBatch);
 const snap2 = JSON.parse(engine.evaluateJson(null));

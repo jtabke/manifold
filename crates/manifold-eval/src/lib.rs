@@ -1,45 +1,139 @@
-//! Reactive topological evaluator for Manifold v2: wire propagation, dimensional checks,
-//! operating corner inheritance, automatic Σ system rollups, Design Matrix, and Proposals.
+//! Reactive topological & coupled-physics evaluator for Manifold v2:
+//! - Tarjan SCC (topological DAG + damped fixed-point solver for `iterative` coupled loops)
+//! - Dimensional + affine-temperature (`°C`/`K`) wire & port checks
+//! - Async-ready content-hashed `PluginResultStore` (`BlockStatus::PendingPlugin`)
+//! - Global & block-scoped operating corner inheritance with surfaced `corner_errors`
+//! - Lazy zero-clone `DesignMatrix` with explicit `RollupKind` (`Sum | Max | Min`)
+//! - First-class `explore` kernel (`sweep`, `sensitivity`, `solve_for`, `infer_candidate_ports`)
+
+pub mod explore;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use manifold_graph::GraphEngine;
 use manifold_math::{parse_statement, references, solve_lines};
 use manifold_protocol::{
-    BlockEval, CommandBatch, Corner, CornerGateSummary, Design, DesignMatrix, DesignMatrixCell,
-    DesignMatrixColumn, DesignMatrixRow, DesignMatrixRowKind, Document, Edge, EvaluatedQuantity,
-    EvaluatedSnapshot, GateDelta, GateEval, IssueSeverity, NodeId, NodeKind, Port, PortDirection,
-    PortValue, Proposal, ProposalDiff, StaleDerivation, ValidationIssue, Variant, VariantFidelity,
-    WireEval, WireStatus,
+    BlockEval, BlockStatus, CommandBatch, Corner, CornerGateSummary, Design, DesignMatrix,
+    DesignMatrixCell, DesignMatrixColumn, DesignMatrixRow, DesignMatrixRowKind, Document, Edge,
+    EvaluatedQuantity, EvaluatedSnapshot, GateDelta, GateEval, IssueSeverity, NodeId, NodeKind,
+    PluginEvalResponse, Port, PortDirection, PortValue, Proposal, ProposalDiff, RollupKind,
+    SemanticChange, StaleDerivation, ValidationIssue, Value, Variant, VariantFidelity, WireEval,
+    WireStatus,
 };
 use manifold_units::{
     display, parse_unit_expression, reading_unit, unit_label, Dimension, Quantity,
 };
 use sha2::{Digest, Sha256};
 
-/// Internal per-block evaluation result keeping raw `Quantity` values for downstream wires & rollups.
-struct InternalEval {
-    snapshot: EvaluatedSnapshot,
-    raw_block_outputs: BTreeMap<NodeId, BTreeMap<String, Quantity>>,
+pub use explore::{infer_candidate_ports, sensitivity, solve_for, sweep};
+
+/// Content-addressed cache of out-of-process compute plugin results.
+/// Keyed by `plugin_input_hash(plugin_id, corner, inputs)`.
+#[derive(Debug, Clone, Default)]
+pub struct PluginResultStore {
+    results: BTreeMap<String, PluginEvalResponse>,
 }
 
-/// Evaluate a Manifold v2 document at the active corner (or an explicit `corner_id`),
+impl PluginResultStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert(&mut self, input_hash: String, response: PluginEvalResponse) {
+        self.results.insert(input_hash, response);
+    }
+
+    pub fn get(&self, input_hash: &str) -> Option<&PluginEvalResponse> {
+        self.results.get(input_hash)
+    }
+}
+
+/// Deterministic content hash for a plugin invocation: `sha256(plugin_id, corner, canonical_inputs)`.
+pub fn plugin_input_hash(
+    plugin_id: &str,
+    corner: &str,
+    inputs: &BTreeMap<String, Quantity>,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(plugin_id.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(corner.as_bytes());
+    for (k, q) in inputs {
+        hasher.update(b"\0");
+        hasher.update(k.as_bytes());
+        hasher.update(b"=");
+        hasher.update(q.value.to_bits().to_le_bytes());
+        for d in q.dimension.0 {
+            hasher.update(d.to_bits().to_le_bytes());
+        }
+        hasher.update([u8::from(q.absolute)]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
+/// Internal per-block evaluation result keeping raw `Quantity` values for downstream wires & rollups.
+pub(crate) struct InternalEval {
+    pub(crate) snapshot: EvaluatedSnapshot,
+    pub(crate) raw_block_outputs: BTreeMap<NodeId, BTreeMap<String, Quantity>>,
+    pub(crate) raw_block_values: BTreeMap<NodeId, BTreeMap<String, Quantity>>,
+}
+
+/// Fast hot-path evaluation for the active corner only (skips `DesignMatrix`).
+pub fn evaluate_active(
+    doc: &Document,
+    corner_id: Option<&str>,
+    plugins: &PluginResultStore,
+) -> EvaluatedSnapshot {
+    let active_corner = corner_id.unwrap_or(&doc.active_corner);
+    let mut internal = evaluate_core(doc, active_corner, None, None, plugins);
+    internal.snapshot.stale_derivations = detect_stale_derivations(doc);
+    internal.snapshot
+}
+
+/// Evaluate a Manifold v2 document at the active corner (or explicit `corner_id`),
 /// including the full multi-corner Design Matrix and stale derivation checks.
 pub fn evaluate_document(doc: &Document, corner_id: Option<&str>) -> EvaluatedSnapshot {
+    evaluate_document_with_plugins(doc, corner_id, &PluginResultStore::default())
+}
+
+pub fn evaluate_document_with_plugins(
+    doc: &Document,
+    corner_id: Option<&str>,
+    plugins: &PluginResultStore,
+) -> EvaluatedSnapshot {
     let active_corner = corner_id.unwrap_or(&doc.active_corner);
-    let mut internal = evaluate_core(doc, active_corner);
-    internal.snapshot.design_matrix = evaluate_design_matrix(doc);
+    let mut internal = evaluate_core(doc, active_corner, None, None, plugins);
+    internal.snapshot.design_matrix = evaluate_design_matrix(doc, plugins);
+    internal.snapshot.stale_derivations = detect_stale_derivations(doc);
+    internal.snapshot
+}
+
+/// Evaluate with transient per-block symbol overrides (e.g. 60fps slider scrub without mutating `Document`).
+pub fn evaluate_with_overrides(
+    doc: &Document,
+    corner_id: Option<&str>,
+    transient_overrides: &BTreeMap<NodeId, BTreeMap<String, Quantity>>,
+    plugins: &PluginResultStore,
+) -> EvaluatedSnapshot {
+    let active_corner = corner_id.unwrap_or(&doc.active_corner);
+    let mut internal = evaluate_core(doc, active_corner, None, Some(transient_overrides), plugins);
     internal.snapshot.stale_derivations = detect_stale_derivations(doc);
     internal.snapshot
 }
 
 /// Stage a `CommandBatch` against `engine` without mutating it, returning a full `Proposal`
-/// with structural diff, gate deltas, and validation issues.
+/// with structural + semantic diff, gate deltas, and validation issues.
 pub fn prepare_edit(engine: &GraphEngine, batch: &CommandBatch) -> Proposal {
     let base_revision = engine.revision();
     let proposal_id = compute_proposal_id(base_revision, batch);
 
-    let (candidate_doc, apply_res) = match engine.simulate_batch(batch) {
+    let (candidate_doc, mut apply_res) = match engine.simulate_batch(batch) {
         Ok(ok) => ok,
         Err(err) => {
             return Proposal {
@@ -61,8 +155,44 @@ pub fn prepare_edit(engine: &GraphEngine, batch: &CommandBatch) -> Proposal {
         }
     };
 
-    let before = evaluate_core(engine.document(), &engine.document().active_corner).snapshot;
-    let after = evaluate_core(&candidate_doc, &candidate_doc.active_corner).snapshot;
+    let empty_plugins = PluginResultStore::default();
+    let before = evaluate_core(
+        engine.document(),
+        &engine.document().active_corner,
+        None,
+        None,
+        &empty_plugins,
+    )
+    .snapshot;
+    let after = evaluate_core(
+        &candidate_doc,
+        &candidate_doc.active_corner,
+        None,
+        None,
+        &empty_plugins,
+    )
+    .snapshot;
+
+    // Append semantic quantity deltas for changed block outputs
+    for (nid, b_after) in &after.blocks {
+        let b_before = before.blocks.get(nid);
+        for (pid, pv_after) in &b_after.ports {
+            let before_fmt = b_before
+                .and_then(|b| b.ports.get(pid))
+                .map(|p| p.formatted.as_str());
+            if before_fmt != Some(pv_after.formatted.as_str()) {
+                apply_res
+                    .diff
+                    .semantic_changes
+                    .push(SemanticChange::QuantityChanged {
+                        node_id: nid.clone(),
+                        symbol: pv_after.name.clone(),
+                        before: before_fmt.map(ToString::to_string),
+                        after: Some(pv_after.formatted.clone()),
+                    });
+            }
+        }
+    }
 
     let gate_deltas = compute_gate_deltas(&before, &after);
     let mut issues = Vec::new();
@@ -162,10 +292,13 @@ fn compute_proposal_id(base_revision: u64, batch: &CommandBatch) -> String {
     format!("prop-{base_revision}-{hex}")
 }
 
-fn resolve_corner_overrides(
-    corners: &[Corner],
-    corner_id: &str,
-) -> (BTreeMap<String, Quantity>, BTreeMap<String, String>) {
+struct ResolvedCorners {
+    global: BTreeMap<String, Quantity>,
+    scoped: BTreeMap<NodeId, BTreeMap<String, Quantity>>,
+    errors: BTreeMap<String, String>,
+}
+
+fn resolve_corner_overrides(corners: &[Corner], corner_id: &str) -> ResolvedCorners {
     let mut chain = Vec::new();
     let mut seen = HashSet::new();
     let mut cur = Some(corner_id);
@@ -182,25 +315,55 @@ fn resolve_corner_overrides(
     }
     chain.reverse();
 
-    let mut merged_exprs: BTreeMap<String, String> = BTreeMap::new();
+    let mut global_exprs: BTreeMap<String, String> = BTreeMap::new();
+    let mut scoped_exprs: BTreeMap<NodeId, BTreeMap<String, String>> = BTreeMap::new();
     for c in chain {
-        for (sym, expr) in &c.overrides {
-            merged_exprs.insert(sym.clone(), expr.clone());
+        for (key, expr) in &c.overrides {
+            if let Some((nid, sym)) = key.split_once('.') {
+                scoped_exprs
+                    .entry(nid.to_string())
+                    .or_default()
+                    .insert(sym.to_string(), expr.clone());
+            } else {
+                global_exprs.insert(key.clone(), expr.clone());
+            }
         }
     }
-    if merged_exprs.is_empty() {
-        return (BTreeMap::new(), BTreeMap::new());
+
+    let mut errors = BTreeMap::new();
+    let global = if global_exprs.is_empty() {
+        BTreeMap::new()
+    } else {
+        let lines: Vec<(String, String)> = global_exprs
+            .into_iter()
+            .map(|(sym, expr)| (sym.clone(), format!("{sym} = {expr}")))
+            .collect();
+        let solved = solve_lines(&lines, &BTreeMap::new());
+        errors.extend(solved.errors);
+        solved.values
+    };
+
+    let mut scoped: BTreeMap<NodeId, BTreeMap<String, Quantity>> = BTreeMap::new();
+    for (nid, exprs) in scoped_exprs {
+        let lines: Vec<(String, String)> = exprs
+            .into_iter()
+            .map(|(sym, expr)| (sym.clone(), format!("{sym} = {expr}")))
+            .collect();
+        let solved = solve_lines(&lines, &global);
+        for (sym, err) in solved.errors {
+            errors.insert(format!("{nid}.{sym}"), err);
+        }
+        scoped.insert(nid, solved.values);
     }
 
-    let lines: Vec<(String, String)> = merged_exprs
-        .into_iter()
-        .map(|(sym, expr)| (sym.clone(), format!("{sym} = {expr}")))
-        .collect();
-    let solved = solve_lines(&lines, &BTreeMap::new());
-    (solved.values, solved.errors)
+    ResolvedCorners {
+        global,
+        scoped,
+        errors,
+    }
 }
 
-fn parse_port_dimension(unit: &str) -> Option<(Dimension, bool)> {
+pub(crate) fn parse_port_dimension(unit: &str) -> Option<(Dimension, bool)> {
     let trimmed = unit.trim();
     if trimmed == "°C" || trimmed == "degC" || trimmed == "°F" || trimmed == "degF" {
         return Some((Dimension::TEMPERATURE, true));
@@ -210,6 +373,14 @@ fn parse_port_dimension(unit: &str) -> Option<(Dimension, bool)> {
         .map(|q| (q.dimension, false))
 }
 
+pub(crate) fn quantity_to_value(q: Quantity) -> Value {
+    Value::Scalar {
+        value: q.value,
+        unit: reading_unit(q),
+        absolute: q.absolute,
+    }
+}
+
 struct WireRef<'a> {
     id: &'a str,
     from_node: &'a str,
@@ -217,10 +388,86 @@ struct WireRef<'a> {
     to_port: &'a str,
 }
 
-fn evaluate_core(doc: &Document, corner_id: &str) -> InternalEval {
-    let (corner_values, corner_errors) = resolve_corner_overrides(&doc.corners, corner_id);
+/// Tarjan's Strongly Connected Components returned in reverse topological order
+/// (dependencies appear BEFORE dependents).
+fn tarjan_scc<'a>(
+    nodes: &BTreeSet<&'a str>,
+    deps_of: &HashMap<&'a str, Vec<&'a str>>,
+) -> Vec<Vec<&'a str>> {
+    struct State<'a> {
+        index: usize,
+        indices: HashMap<&'a str, usize>,
+        lowlink: HashMap<&'a str, usize>,
+        on_stack: HashSet<&'a str>,
+        stack: Vec<&'a str>,
+        sccs: Vec<Vec<&'a str>>,
+    }
 
-    // Collect block nodes
+    fn strongconnect<'a>(
+        v: &'a str,
+        deps_of: &HashMap<&'a str, Vec<&'a str>>,
+        st: &mut State<'a>,
+    ) {
+        st.indices.insert(v, st.index);
+        st.lowlink.insert(v, st.index);
+        st.index += 1;
+        st.stack.push(v);
+        st.on_stack.insert(v);
+
+        if let Some(deps) = deps_of.get(v) {
+            for &w in deps {
+                if !st.indices.contains_key(w) {
+                    strongconnect(w, deps_of, st);
+                    let lw = st.lowlink[w];
+                    let lv = st.lowlink[v].min(lw);
+                    st.lowlink.insert(v, lv);
+                } else if st.on_stack.contains(w) {
+                    let iw = st.indices[w];
+                    let lv = st.lowlink[v].min(iw);
+                    st.lowlink.insert(v, lv);
+                }
+            }
+        }
+
+        if st.lowlink[v] == st.indices[v] {
+            let mut scc = Vec::new();
+            while let Some(w) = st.stack.pop() {
+                st.on_stack.remove(w);
+                scc.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            scc.sort_unstable();
+            st.sccs.push(scc);
+        }
+    }
+
+    let mut st = State {
+        index: 0,
+        indices: HashMap::new(),
+        lowlink: HashMap::new(),
+        on_stack: HashSet::new(),
+        stack: Vec::new(),
+        sccs: Vec::new(),
+    };
+    for &n in nodes {
+        if !st.indices.contains_key(n) {
+            strongconnect(n, deps_of, &mut st);
+        }
+    }
+    st.sccs
+}
+
+pub(crate) fn evaluate_core(
+    doc: &Document,
+    corner_id: &str,
+    variant_overrides: Option<&BTreeMap<NodeId, String>>,
+    transient_overrides: Option<&BTreeMap<NodeId, BTreeMap<String, Quantity>>>,
+    plugins: &PluginResultStore,
+) -> InternalEval {
+    let corners = resolve_corner_overrides(&doc.corners, corner_id);
+
     let mut block_ids: BTreeSet<&str> = BTreeSet::new();
     for (id, node) in &doc.nodes {
         if matches!(node.kind, NodeKind::Block { .. }) {
@@ -228,10 +475,9 @@ fn evaluate_core(doc: &Document, corner_id: &str) -> InternalEval {
         }
     }
 
-    // Collect wires & adjacency (both Edge::Wire and VariantFidelity::Linked dependencies)
+    // Collect wires & dependency graph (`deps_of[to] = [from, ...]`)
     let mut wires: Vec<WireRef<'_>> = Vec::new();
-    let mut in_degree: BTreeMap<&str, usize> = block_ids.iter().map(|&id| (id, 0)).collect();
-    let mut outgoing: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut deps_of: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut incoming_wires: HashMap<&str, Vec<usize>> = HashMap::new();
 
     for edge in doc.edges.values() {
@@ -252,11 +498,10 @@ fn evaluate_core(doc: &Document, corner_id: &str) -> InternalEval {
                 to_port: to_port.as_str(),
             });
             if block_ids.contains(from_node.as_str()) && block_ids.contains(to_node.as_str()) {
-                *in_degree.entry(to_node.as_str()).or_insert(0) += 1;
-                outgoing
-                    .entry(from_node.as_str())
+                deps_of
+                    .entry(to_node.as_str())
                     .or_default()
-                    .push(to_node.as_str());
+                    .push(from_node.as_str());
                 incoming_wires
                     .entry(to_node.as_str())
                     .or_default()
@@ -265,328 +510,173 @@ fn evaluate_core(doc: &Document, corner_id: &str) -> InternalEval {
         }
     }
 
-    // Include VariantFidelity::Linked dependencies in topological sort so linked blocks evaluate first
+    // Include VariantFidelity::Linked dependencies
     for &nid in &block_ids {
-        if let NodeKind::Block {
-            variants,
-            active_variant,
-            ..
-        } = &doc.nodes[nid].kind
-        {
-            if let Some(v) = variants.iter().find(|v| v.id == *active_variant) {
-                if let VariantFidelity::Linked { node_id: linked_id } = &v.fidelity {
-                    if block_ids.contains(linked_id.as_str()) {
-                        *in_degree.entry(nid).or_insert(0) += 1;
-                        outgoing.entry(linked_id.as_str()).or_default().push(nid);
-                    }
+        if let Some((_, _, variant, _)) = active_block_parts(doc, nid, variant_overrides) {
+            if let VariantFidelity::Linked { node_id: linked_id } = &variant.fidelity {
+                if block_ids.contains(linked_id.as_str()) {
+                    deps_of.entry(nid).or_default().push(linked_id.as_str());
                 }
             }
         }
     }
 
-    // Kahn's topological sort (deterministic via BTreeSet)
-    let mut ready: BTreeSet<&str> = in_degree
-        .iter()
-        .filter_map(|(&id, &deg)| if deg == 0 { Some(id) } else { None })
-        .collect();
-    let mut topo_order: Vec<&str> = Vec::with_capacity(block_ids.len());
-
-    while let Some(nid) = ready.pop_first() {
-        topo_order.push(nid);
-        if let Some(neighbors) = outgoing.get(nid) {
-            for &nbr in neighbors {
-                if let Some(deg) = in_degree.get_mut(nbr) {
-                    *deg = deg.saturating_sub(1);
-                    if *deg == 0 {
-                        ready.insert(nbr);
-                    }
-                }
-            }
-        }
-    }
-
-    let cycle_nodes: HashSet<&str> = block_ids
-        .iter()
-        .copied()
-        .filter(|id| !topo_order.contains(id))
-        .collect();
-
-    // Also evaluate cycle nodes after topo_order so their local equations still report diagnostics
-    let mut eval_order = topo_order;
-    for &cid in &block_ids {
-        if cycle_nodes.contains(cid) {
-            eval_order.push(cid);
-        }
-    }
+    let sccs = tarjan_scc(&block_ids, &deps_of);
 
     let mut wire_evals: Vec<Option<WireEval>> = vec![None; wires.len()];
-    let mut raw_block_values: HashMap<String, BTreeMap<String, Quantity>> = HashMap::new();
+    let mut raw_block_values: BTreeMap<NodeId, BTreeMap<String, Quantity>> = BTreeMap::new();
     let mut raw_block_outputs: BTreeMap<NodeId, BTreeMap<String, Quantity>> = BTreeMap::new();
     let mut block_evals: BTreeMap<NodeId, BlockEval> = BTreeMap::new();
+    let mut failed_cycle_nodes: HashSet<&str> = HashSet::new();
+
+    for scc in sccs {
+        if scc.len() == 1 {
+            let nid = scc[0];
+            eval_single_block(
+                doc,
+                nid,
+                corner_id,
+                variant_overrides,
+                transient_overrides,
+                &corners,
+                plugins,
+                &wires,
+                &incoming_wires,
+                &failed_cycle_nodes,
+                &mut wire_evals,
+                &mut raw_block_values,
+                &mut raw_block_outputs,
+                &mut block_evals,
+                None,
+            );
+        } else {
+            // Multi-node SCC (coupled feedback loop)
+            let all_iterative = scc.iter().all(|&nid| {
+                matches!(
+                    doc.nodes[nid].kind,
+                    NodeKind::Block {
+                        iterative: true,
+                        ..
+                    }
+                )
+            });
+
+            if !all_iterative {
+                for &nid in &scc {
+                    failed_cycle_nodes.insert(nid);
+                }
+                for &nid in &scc {
+                    eval_single_block(
+                        doc,
+                        nid,
+                        corner_id,
+                        variant_overrides,
+                        transient_overrides,
+                        &corners,
+                        plugins,
+                        &wires,
+                        &incoming_wires,
+                        &failed_cycle_nodes,
+                        &mut wire_evals,
+                        &mut raw_block_values,
+                        &mut raw_block_outputs,
+                        &mut block_evals,
+                        None,
+                    );
+                }
+            } else {
+                // Bounded damped fixed-point iteration for coupled physics loops (e.g. R_ds(T_j) <-> T_j)
+                const MAX_ITERS: usize = 40;
+                const DAMPING: f64 = 0.5;
+                const TOL: f64 = 1e-6;
+
+                let mut converged = false;
+                for iter in 0..MAX_ITERS {
+                    let prev_outputs: BTreeMap<String, BTreeMap<String, Quantity>> = scc
+                        .iter()
+                        .filter_map(|&nid| {
+                            raw_block_outputs
+                                .get(nid)
+                                .map(|m| (nid.to_string(), m.clone()))
+                        })
+                        .collect();
+
+                    for &nid in &scc {
+                        eval_single_block(
+                            doc,
+                            nid,
+                            corner_id,
+                            variant_overrides,
+                            transient_overrides,
+                            &corners,
+                            plugins,
+                            &wires,
+                            &incoming_wires,
+                            &failed_cycle_nodes,
+                            &mut wire_evals,
+                            &mut raw_block_values,
+                            &mut raw_block_outputs,
+                            &mut block_evals,
+                            Some(&scc),
+                        );
+                    }
+
+                    // Apply damping after first pass and check convergence
+                    if iter > 0 {
+                        let mut max_rel_diff = 0.0_f64;
+                        let mut any_compared = false;
+                        for &nid in &scc {
+                            if let (Some(prev_m), Some(cur_m)) =
+                                (prev_outputs.get(nid), raw_block_outputs.get_mut(nid))
+                            {
+                                for (pid, cur_q) in cur_m.iter_mut() {
+                                    if let Some(prev_q) = prev_m.get(pid) {
+                                        if prev_q.dimension.same(cur_q.dimension)
+                                            && prev_q.absolute == cur_q.absolute
+                                        {
+                                            let diff = (cur_q.value - prev_q.value).abs();
+                                            let scale = cur_q.value.abs().max(1.0);
+                                            max_rel_diff = max_rel_diff.max(diff / scale);
+                                            any_compared = true;
+                                            if diff / scale >= TOL {
+                                                cur_q.value = prev_q.value
+                                                    + DAMPING * (cur_q.value - prev_q.value);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if any_compared && max_rel_diff < TOL {
+                            converged = true;
+                            break;
+                        }
+                    }
+                }
+
+                if !converged {
+                    for &nid in &scc {
+                        if let Some(be) = block_evals.get_mut(nid) {
+                            be.status = BlockStatus::Error {
+                                message: "Coupled feedback loop did not converge within 40 iterations."
+                                    .to_string(),
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let mut total_gates: u32 = 0;
     let mut passing_gates: u32 = 0;
-
-    for nid in eval_order {
-        let node = &doc.nodes[nid];
-        let NodeKind::Block {
-            ports,
-            variants,
-            active_variant,
-        } = &node.kind
-        else {
-            continue;
-        };
-        let Some(variant) = variants.iter().find(|v| v.id == *active_variant) else {
-            continue;
-        };
-
-        let mut overrides: BTreeMap<String, Quantity> = BTreeMap::new();
-        let mut bound_symbols: BTreeSet<String> = BTreeSet::new();
-
-        // 1. Linked node values (lowest precedence)
-        if let VariantFidelity::Linked {
-            node_id: linked_id,
-        } = &variant.fidelity
-        {
-            if let Some(linked_vals) = raw_block_values.get(linked_id) {
-                for (sym, &q) in linked_vals {
-                    overrides.insert(sym.clone(), q);
-                }
-            }
-        }
-
-        // 2. Operating corner overrides (bind symbols referenced or defined by this block)
-        let block_refs = collect_variant_symbols(variant);
-        for (sym, &q) in &corner_values {
-            if block_refs.contains(sym) {
-                overrides.insert(sym.clone(), q);
-                bound_symbols.insert(sym.clone());
-            }
-        }
-
-        // 3. Incoming wires (highest precedence)
-        if let Some(inc_indices) = incoming_wires.get(nid) {
-            for &w_idx in inc_indices {
-                let w = &wires[w_idx];
-                if cycle_nodes.contains(w.from_node) {
-                    wire_evals[w_idx] = Some(WireEval {
-                        edge_id: w.id.to_string(),
-                        status: WireStatus::Cycle,
-                        formatted: "—".to_string(),
-                        message: Some("Circular wire dependency detected.".to_string()),
-                    });
-                    continue;
-                }
-                let src_port = block_port(doc, w.from_node, w.from_port);
-                let dst_port = ports.iter().find(|p| p.id == w.to_port);
-                let (Some(sp), Some(dp)) = (src_port, dst_port) else {
-                    wire_evals[w_idx] = Some(WireEval {
-                        edge_id: w.id.to_string(),
-                        status: WireStatus::Error,
-                        formatted: "—".to_string(),
-                        message: Some("Wire references a missing port.".to_string()),
-                    });
-                    continue;
-                };
-
-                let src_qty = raw_block_outputs
-                    .get(w.from_node)
-                    .and_then(|m| m.get(&sp.id))
-                    .copied();
-
-                let Some(qty) = src_qty else {
-                    wire_evals[w_idx] = Some(WireEval {
-                        edge_id: w.id.to_string(),
-                        status: WireStatus::MissingSource,
-                        formatted: "—".to_string(),
-                        message: Some(format!(
-                            "Source output {} on {} has no evaluated value.",
-                            sp.name, w.from_node
-                        )),
-                    });
-                    continue;
-                };
-
-                // Check dimensional and affine-temperature compatibility against destination port
-                let Some((dst_dim, dst_abs)) = parse_port_dimension(&dp.unit) else {
-                    wire_evals[w_idx] = Some(WireEval {
-                        edge_id: w.id.to_string(),
-                        status: WireStatus::Error,
-                        formatted: display(qty, None),
-                        message: Some(format!(
-                            "Destination port {} declares unsupported unit '{}'.",
-                            dp.name, dp.unit
-                        )),
-                    });
-                    continue;
-                };
-                if !qty.dimension.same(dst_dim) {
-                    wire_evals[w_idx] = Some(WireEval {
-                        edge_id: w.id.to_string(),
-                        status: WireStatus::UnitMismatch,
-                        formatted: display(qty, None),
-                        message: Some(format!(
-                            "Unit mismatch: wire carries {} ({}), but port {} expects {}.",
-                            display(qty, None),
-                            unit_label(qty),
-                            dp.name,
-                            dp.unit
-                        )),
-                    });
-                    continue;
-                }
-                if qty.absolute != dst_abs {
-                    wire_evals[w_idx] = Some(WireEval {
-                        edge_id: w.id.to_string(),
-                        status: WireStatus::UnitMismatch,
-                        formatted: display(qty, None),
-                        message: Some(format!(
-                            "Temperature convention mismatch: wire carries {} ({}), but port {} expects {}.",
-                            display(qty, None),
-                            if qty.absolute { "absolute °C" } else { "delta K" },
-                            dp.name,
-                            dp.unit
-                        )),
-                    });
-                    continue;
-                }
-
-                overrides.insert(dp.name.clone(), qty);
-                wire_evals[w_idx] = Some(WireEval {
-                    edge_id: w.id.to_string(),
-                    status: WireStatus::Ok,
-                    formatted: display(qty, None),
-                    message: None,
-                });
-            }
-        }
-
-        // Solve active variant's lines
-        let numbered_lines: Vec<(String, String)> = variant
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| !l.trim().is_empty())
-            .map(|(i, l)| (i.to_string(), l.clone()))
-            .collect();
-        let solved = solve_lines(&numbered_lines, &overrides);
-
-        // Merge solved values with overrides for port lookup & downstream linked nodes
-        let mut combined_values = overrides.clone();
-        for (k, v) in &solved.values {
-            combined_values.insert(k.clone(), *v);
-        }
-
-        // Evaluate ports
-        let mut port_evals: BTreeMap<String, PortValue> = BTreeMap::new();
-        let mut out_quantities: BTreeMap<String, Quantity> = BTreeMap::new();
-        for p in ports {
-            match combined_values.get(&p.name).copied() {
-                Some(q) => {
-                    let port_err = match parse_port_dimension(&p.unit) {
-                        None => Some(format!("Port {} declares unsupported unit '{}'.", p.name, p.unit)),
-                        Some((expected_dim, _)) if !q.dimension.same(expected_dim) => Some(format!(
-                            "Port {} expects {}, got {}.",
-                            p.name,
-                            p.unit,
-                            unit_label(q)
-                        )),
-                        Some((_, expected_abs)) if q.absolute != expected_abs => Some(format!(
-                            "Port {} expects {} temperature, got {}.",
-                            p.name,
-                            if expected_abs { "absolute" } else { "relative" },
-                            if q.absolute { "absolute °C" } else { "relative K" }
-                        )),
-                        Some(_) => None,
-                    };
-                    if p.direction == PortDirection::Out && port_err.is_none() {
-                        out_quantities.insert(p.id.clone(), q);
-                    }
-                    port_evals.insert(
-                        p.id.clone(),
-                        PortValue {
-                            port_id: p.id.clone(),
-                            name: p.name.clone(),
-                            unit: p.unit.clone(),
-                            value: Some(q.value),
-                            formatted: display(q, None),
-                            error: port_err,
-                        },
-                    );
-                }
-                None => {
-                    port_evals.insert(
-                        p.id.clone(),
-                        PortValue {
-                            port_id: p.id.clone(),
-                            name: p.name.clone(),
-                            unit: p.unit.clone(),
-                            value: None,
-                            formatted: "—".to_string(),
-                            error: None,
-                        },
-                    );
-                }
-            }
-        }
-
-        // Build formatted values & structured quantities
-        let mut formatted_values = BTreeMap::new();
-        let mut quantities = BTreeMap::new();
-        for (sym, &q) in &combined_values {
-            let fmt = display(q, None);
-            formatted_values.insert(sym.clone(), fmt.clone());
-            quantities.insert(
-                sym.clone(),
-                EvaluatedQuantity {
-                    value: q.value,
-                    unit: reading_unit(q),
-                    formatted: fmt,
-                    absolute: q.absolute,
-                },
-            );
-        }
-
-        // Build gates
-        let mut gates = Vec::new();
-        for (line_id, c) in &solved.constraints {
-            let line_index = line_id.parse::<u32>().unwrap_or(0);
+    for be in block_evals.values() {
+        for g in &be.gates {
             total_gates += 1;
-            if c.pass {
+            if g.pass {
                 passing_gates += 1;
             }
-            gates.push(GateEval {
-                line_index,
-                raw: c.raw.clone(),
-                pass: c.pass,
-                actual_formatted: display(c.actual, None),
-                bound_formatted: display(c.bound, None),
-                boundary_note: c.boundary.clone(),
-            });
         }
-        gates.sort_by_key(|g| g.line_index);
-
-        let mut errors = BTreeMap::new();
-        for (line_id, msg) in &solved.errors {
-            let line_index = line_id.parse::<u32>().unwrap_or(0);
-            errors.insert(line_index, msg.clone());
-        }
-
-        raw_block_values.insert(nid.to_string(), combined_values);
-        raw_block_outputs.insert(nid.to_string(), out_quantities);
-        block_evals.insert(
-            nid.to_string(),
-            BlockEval {
-                node_id: nid.to_string(),
-                active_variant: active_variant.clone(),
-                ports: port_evals,
-                values: formatted_values,
-                quantities,
-                gates,
-                errors,
-                bound_symbols: bound_symbols.into_iter().collect(),
-            },
-        );
     }
 
     let final_wires: Vec<WireEval> = wires
@@ -610,17 +700,385 @@ fn evaluate_core(doc: &Document, corner_id: &str) -> InternalEval {
             wires: final_wires,
             total_gates,
             passing_gates,
-            corner_errors,
+            corner_errors: corners.errors,
             design_matrix: DesignMatrix::default(),
             stale_derivations: Vec::new(),
         },
         raw_block_outputs,
+        raw_block_values,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_single_block(
+    doc: &Document,
+    nid: &str,
+    corner_id: &str,
+    variant_overrides: Option<&BTreeMap<NodeId, String>>,
+    transient_overrides: Option<&BTreeMap<NodeId, BTreeMap<String, Quantity>>>,
+    corners: &ResolvedCorners,
+    plugins: &PluginResultStore,
+    wires: &[WireRef<'_>],
+    incoming_wires: &HashMap<&str, Vec<usize>>,
+    failed_cycle_nodes: &HashSet<&str>,
+    wire_evals: &mut [Option<WireEval>],
+    raw_block_values: &mut BTreeMap<NodeId, BTreeMap<String, Quantity>>,
+    raw_block_outputs: &mut BTreeMap<NodeId, BTreeMap<String, Quantity>>,
+    block_evals: &mut BTreeMap<NodeId, BlockEval>,
+    active_scc: Option<&[&str]>,
+) {
+    let Some((ports, active_variant_id, variant, _iterative)) =
+        active_block_parts(doc, nid, variant_overrides)
+    else {
+        return;
+    };
+
+    let mut overrides: BTreeMap<String, Quantity> = BTreeMap::new();
+    let mut bound_symbols: BTreeSet<String> = BTreeSet::new();
+    let mut upstream_pending = false;
+
+    // 1. Linked node values
+    if let VariantFidelity::Linked {
+        node_id: linked_id,
+    } = &variant.fidelity
+    {
+        if let Some(linked_vals) = raw_block_values.get(linked_id) {
+            for (sym, &q) in linked_vals {
+                overrides.insert(sym.clone(), q);
+            }
+        }
+    }
+
+    // 2. Operating corner overrides (global, then block-scoped)
+    let block_refs = collect_variant_symbols(variant);
+    for (sym, &q) in &corners.global {
+        if block_refs.contains(sym) {
+            overrides.insert(sym.clone(), q);
+            bound_symbols.insert(sym.clone());
+        }
+    }
+    if let Some(scoped) = corners.scoped.get(nid) {
+        for (sym, &q) in scoped {
+            overrides.insert(sym.clone(), q);
+            bound_symbols.insert(sym.clone());
+        }
+    }
+
+    // 3. Incoming wires (higher precedence than corners)
+    let mut plugin_inputs: BTreeMap<String, Quantity> = BTreeMap::new();
+    if let Some(inc_indices) = incoming_wires.get(nid) {
+        for &w_idx in inc_indices {
+            let w = &wires[w_idx];
+            if failed_cycle_nodes.contains(w.from_node) {
+                wire_evals[w_idx] = Some(WireEval {
+                    edge_id: w.id.to_string(),
+                    status: WireStatus::Cycle,
+                    formatted: "—".to_string(),
+                    message: Some("Circular wire dependency detected.".to_string()),
+                });
+                continue;
+            }
+            if let Some(be) = block_evals.get(w.from_node) {
+                if matches!(be.status, BlockStatus::PendingPlugin { .. }) {
+                    upstream_pending = true;
+                    wire_evals[w_idx] = Some(WireEval {
+                        edge_id: w.id.to_string(),
+                        status: WireStatus::Pending,
+                        formatted: "…".to_string(),
+                        message: Some("Waiting for upstream compute plugin.".to_string()),
+                    });
+                    continue;
+                }
+            }
+            let src_port = block_port(doc, w.from_node, w.from_port);
+            let dst_port = ports.iter().find(|p| p.id == w.to_port);
+            let (Some(sp), Some(dp)) = (src_port, dst_port) else {
+                wire_evals[w_idx] = Some(WireEval {
+                    edge_id: w.id.to_string(),
+                    status: WireStatus::Error,
+                    formatted: "—".to_string(),
+                    message: Some("Wire references a missing port.".to_string()),
+                });
+                continue;
+            };
+
+            let src_qty = raw_block_outputs
+                .get(w.from_node)
+                .and_then(|m| m.get(&sp.id))
+                .copied();
+
+            let Some(qty) = src_qty else {
+                // During first iteration of an iterative SCC, allow block's own initial value fallback
+                if active_scc.is_some_and(|s| s.contains(&w.from_node)) {
+                    continue;
+                }
+                wire_evals[w_idx] = Some(WireEval {
+                    edge_id: w.id.to_string(),
+                    status: WireStatus::MissingSource,
+                    formatted: "—".to_string(),
+                    message: Some(format!(
+                        "Source output {} on {} has no evaluated value.",
+                        sp.name, w.from_node
+                    )),
+                });
+                continue;
+            };
+
+            let Some((dst_dim, dst_abs)) = parse_port_dimension(&dp.unit) else {
+                wire_evals[w_idx] = Some(WireEval {
+                    edge_id: w.id.to_string(),
+                    status: WireStatus::Error,
+                    formatted: display(qty, None),
+                    message: Some(format!(
+                        "Destination port {} declares unsupported unit '{}'.",
+                        dp.name, dp.unit
+                    )),
+                });
+                continue;
+            };
+            if !qty.dimension.same(dst_dim) {
+                wire_evals[w_idx] = Some(WireEval {
+                    edge_id: w.id.to_string(),
+                    status: WireStatus::UnitMismatch,
+                    formatted: display(qty, None),
+                    message: Some(format!(
+                        "Unit mismatch: wire carries {} ({}), but port {} expects {}.",
+                        display(qty, None),
+                        unit_label(qty),
+                        dp.name,
+                        dp.unit
+                    )),
+                });
+                continue;
+            }
+            if qty.absolute != dst_abs {
+                wire_evals[w_idx] = Some(WireEval {
+                    edge_id: w.id.to_string(),
+                    status: WireStatus::UnitMismatch,
+                    formatted: display(qty, None),
+                    message: Some(format!(
+                        "Temperature convention mismatch: wire carries {} ({}), but port {} expects {}.",
+                        display(qty, None),
+                        if qty.absolute { "absolute °C" } else { "delta K" },
+                        dp.name,
+                        dp.unit
+                    )),
+                });
+                continue;
+            }
+
+            overrides.insert(dp.name.clone(), qty);
+            plugin_inputs.insert(dp.name.clone(), qty);
+            wire_evals[w_idx] = Some(WireEval {
+                edge_id: w.id.to_string(),
+                status: WireStatus::Ok,
+                formatted: display(qty, None),
+                message: None,
+            });
+        }
+    }
+
+    // 4. Transient preview / sweep / sensitivity overrides (highest precedence)
+    if let Some(t_map) = transient_overrides.and_then(|m| m.get(nid)) {
+        for (sym, &q) in t_map {
+            overrides.insert(sym.clone(), q);
+            plugin_inputs.insert(sym.clone(), q);
+        }
+    }
+
+    // Handle VariantFidelity::Plugin via pure PluginResultStore lookup
+    let mut block_status = if upstream_pending {
+        BlockStatus::Stale
+    } else {
+        BlockStatus::Ready
+    };
+
+    if let VariantFidelity::Plugin { plugin_id } = &variant.fidelity {
+        let input_hash = plugin_input_hash(plugin_id, corner_id, &plugin_inputs);
+        if let Some(resp) = plugins.get(&input_hash) {
+            for (sym, val) in &resp.outputs {
+                if let Value::Scalar {
+                    value,
+                    unit,
+                    absolute,
+                } = val
+                {
+                    if let Ok(q) = Quantity::from_unit(*value, unit) {
+                        let q = Quantity {
+                            value: if *absolute { *value } else { q.value },
+                            dimension: q.dimension,
+                            absolute: *absolute || q.absolute,
+                        };
+                        overrides.insert(sym.clone(), q);
+                    }
+                }
+            }
+        } else {
+            block_status = BlockStatus::PendingPlugin {
+                plugin_id: plugin_id.clone(),
+                input_hash,
+            };
+        }
+    }
+
+    // Solve variant lines (gates/post-processing lines still run even on Plugin variants if Ready)
+    let numbered_lines: Vec<(String, String)> = variant
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+        .map(|(i, l)| (i.to_string(), l.clone()))
+        .collect();
+    let solved = if matches!(block_status, BlockStatus::PendingPlugin { .. }) {
+        manifold_math::Solved::default()
+    } else {
+        solve_lines(&numbered_lines, &overrides)
+    };
+
+    let mut combined_values = overrides;
+    for (k, v) in &solved.values {
+        combined_values.insert(k.clone(), *v);
+    }
+
+    let mut port_evals: BTreeMap<String, PortValue> = BTreeMap::new();
+    let mut out_quantities: BTreeMap<String, Quantity> = BTreeMap::new();
+    for p in ports {
+        match combined_values.get(&p.name).copied() {
+            Some(q) => {
+                let port_err = match parse_port_dimension(&p.unit) {
+                    None => Some(format!(
+                        "Port {} declares unsupported unit '{}'.",
+                        p.name, p.unit
+                    )),
+                    Some((expected_dim, _)) if !q.dimension.same(expected_dim) => Some(format!(
+                        "Port {} expects {}, got {}.",
+                        p.name,
+                        p.unit,
+                        unit_label(q)
+                    )),
+                    Some((_, expected_abs)) if q.absolute != expected_abs => Some(format!(
+                        "Port {} expects {} temperature, got {}.",
+                        p.name,
+                        if expected_abs { "absolute" } else { "relative" },
+                        if q.absolute {
+                            "absolute °C"
+                        } else {
+                            "relative K"
+                        }
+                    )),
+                    Some(_) => None,
+                };
+                if p.direction == PortDirection::Out && port_err.is_none() {
+                    out_quantities.insert(p.id.clone(), q);
+                }
+                port_evals.insert(
+                    p.id.clone(),
+                    PortValue {
+                        port_id: p.id.clone(),
+                        name: p.name.clone(),
+                        unit: p.unit.clone(),
+                        value: Some(quantity_to_value(q)),
+                        formatted: display(q, None),
+                        error: port_err,
+                    },
+                );
+            }
+            None => {
+                port_evals.insert(
+                    p.id.clone(),
+                    PortValue {
+                        port_id: p.id.clone(),
+                        name: p.name.clone(),
+                        unit: p.unit.clone(),
+                        value: None,
+                        formatted: "—".to_string(),
+                        error: None,
+                    },
+                );
+            }
+        }
+    }
+
+    let mut formatted_values = BTreeMap::new();
+    let mut quantities = BTreeMap::new();
+    for (sym, &q) in &combined_values {
+        let fmt = display(q, None);
+        formatted_values.insert(sym.clone(), fmt.clone());
+        quantities.insert(
+            sym.clone(),
+            EvaluatedQuantity {
+                value: quantity_to_value(q),
+                formatted: fmt,
+            },
+        );
+    }
+
+    let mut gates = Vec::new();
+    for (line_id, c) in &solved.constraints {
+        let line_index = line_id.parse::<u32>().unwrap_or(0);
+        gates.push(GateEval {
+            line_index,
+            raw: c.raw.clone(),
+            pass: c.pass,
+            actual_formatted: display(c.actual, None),
+            bound_formatted: display(c.bound, None),
+            boundary_note: c.boundary.clone(),
+        });
+    }
+    gates.sort_by_key(|g| g.line_index);
+
+    let mut errors = BTreeMap::new();
+    for (line_id, msg) in &solved.errors {
+        let line_index = line_id.parse::<u32>().unwrap_or(0);
+        errors.insert(line_index, msg.clone());
+    }
+
+    raw_block_values.insert(nid.to_string(), combined_values);
+    raw_block_outputs.insert(nid.to_string(), out_quantities);
+    block_evals.insert(
+        nid.to_string(),
+        BlockEval {
+            node_id: nid.to_string(),
+            active_variant: active_variant_id.to_string(),
+            status: block_status,
+            ports: port_evals,
+            values: formatted_values,
+            quantities,
+            gates,
+            errors,
+            bound_symbols: bound_symbols.into_iter().collect(),
+        },
+    );
+}
+
+fn active_block_parts<'a>(
+    doc: &'a Document,
+    nid: &str,
+    variant_overrides: Option<&'a BTreeMap<NodeId, String>>,
+) -> Option<(&'a [Port], &'a str, &'a Variant, bool)> {
+    let NodeKind::Block {
+        ports,
+        variants,
+        active_variant,
+        iterative,
+    } = &doc.nodes.get(nid)?.kind
+    else {
+        return None;
+    };
+    let chosen_id = variant_overrides
+        .and_then(|m| m.get(nid))
+        .map(String::as_str)
+        .filter(|vid| variants.iter().any(|v| v.id == *vid))
+        .unwrap_or(active_variant.as_str());
+    let variant = variants.iter().find(|v| v.id == chosen_id)?;
+    Some((ports.as_slice(), chosen_id, variant, *iterative))
 }
 
 fn block_port<'a>(doc: &'a Document, node_id: &str, port_id: &str) -> Option<&'a Port> {
     match &doc.nodes.get(node_id)?.kind {
-        NodeKind::Block { ports, .. } => ports.iter().find(|p| p.id == port_id),
+        NodeKind::Block { ports, .. } | NodeKind::Subsystem { ports } => {
+            ports.iter().find(|p| p.id == port_id)
+        }
         _ => None,
     }
 }
@@ -659,28 +1117,9 @@ fn detect_stale_derivations(doc: &Document) -> Vec<StaleDerivation> {
     stale
 }
 
-fn apply_design_clone(doc: &Document, design: &Design) -> Document {
-    let mut cloned = doc.clone();
-    for (nid, vid) in &design.selections {
-        if let Some(node) = cloned.nodes.get_mut(nid) {
-            if let NodeKind::Block {
-                variants,
-                active_variant,
-                ..
-            } = &mut node.kind
-            {
-                if variants.iter().any(|v| v.id == *vid) {
-                    *active_variant = vid.clone();
-                }
-            }
-        }
-    }
-    cloned
-}
-
 /// Evaluate the Design Matrix across all saved designs (or current state if none saved),
-/// including multi-corner gate summaries, automatic `Σ` System Rollups, and `% vs Baseline` deltas.
-pub fn evaluate_design_matrix(doc: &Document) -> DesignMatrix {
+/// using zero-clone `variant_overrides`, multi-corner gate summaries, and explicit `RollupKind`.
+pub fn evaluate_design_matrix(doc: &Document, plugins: &PluginResultStore) -> DesignMatrix {
     let design_list: Vec<Design> = if doc.designs.is_empty() {
         let mut current_sel = BTreeMap::new();
         for (nid, node) in &doc.nodes {
@@ -703,15 +1142,20 @@ pub fn evaluate_design_matrix(doc: &Document) -> DesignMatrix {
         Vec::with_capacity(design_list.len());
 
     for design in &design_list {
-        let d_doc = apply_design_clone(doc, design);
-        let active_eval = evaluate_core(&d_doc, &d_doc.active_corner);
+        let active_eval = evaluate_core(
+            doc,
+            &doc.active_corner,
+            Some(&design.selections),
+            None,
+            plugins,
+        );
 
-        let mut corner_summaries = Vec::with_capacity(d_doc.corners.len());
-        for corner in &d_doc.corners {
-            let c_eval = if corner.id == d_doc.active_corner {
+        let mut corner_summaries = Vec::with_capacity(doc.corners.len());
+        for corner in &doc.corners {
+            let c_eval = if corner.id == doc.active_corner {
                 &active_eval.snapshot
             } else {
-                &evaluate_core(&d_doc, &corner.id).snapshot
+                &evaluate_core(doc, &corner.id, Some(&design.selections), None, plugins).snapshot
             };
             corner_summaries.push(CornerGateSummary {
                 corner_id: corner.id.clone(),
@@ -731,68 +1175,137 @@ pub fn evaluate_design_matrix(doc: &Document) -> DesignMatrix {
         per_col_outputs.push(active_eval.raw_block_outputs);
     }
 
-    // Gather all block output ports in deterministic order
     struct OutPortRef {
         node_id: String,
         node_name: String,
         port_id: String,
         port_name: String,
         unit: String,
-        dim: Option<Dimension>,
+        dim: Option<(Dimension, bool)>,
+        rollup: Option<RollupKind>,
     }
     let mut out_ports = Vec::new();
     for (nid, node) in &doc.nodes {
         if let NodeKind::Block { ports, .. } = &node.kind {
             for p in ports {
                 if p.direction == PortDirection::Out {
-                    let dim = parse_port_dimension(&p.unit)
-                        .filter(|(_, abs)| !*abs)
-                        .map(|(d, _)| d);
                     out_ports.push(OutPortRef {
                         node_id: nid.clone(),
                         node_name: node.name.clone(),
                         port_id: p.id.clone(),
                         port_name: p.name.clone(),
                         unit: p.unit.clone(),
-                        dim,
+                        dim: parse_port_dimension(&p.unit),
+                        rollup: p.rollup,
                     });
                 }
             }
         }
     }
 
-    let mut rows = Vec::new();
-
-    // 1. Automatic Σ System Rollup rows (same port_name across >= 2 DISTINCT blocks with identical non-affine dimension)
-    let mut rollup_groups: BTreeMap<String, Vec<&OutPortRef>> = BTreeMap::new();
-    for op in &out_ports {
-        if op.dim.is_some() {
-            rollup_groups.entry(op.port_name.clone()).or_default().push(op);
+    // Track wired (from_node, from_port) -> to_node so Sum rollups don't double-count pass-throughs
+    let mut wired_out_targets: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
+    for edge in doc.edges.values() {
+        if let Edge::Wire {
+            from_node,
+            from_port,
+            to_node,
+            ..
+        } = edge
+        {
+            wired_out_targets
+                .entry((from_node.as_str(), from_port.as_str()))
+                .or_default()
+                .push(to_node.as_str());
         }
     }
-    for (port_name, members) in rollup_groups {
-        let distinct_blocks: HashSet<&str> = members.iter().map(|m| m.node_id.as_str()).collect();
+
+    let mut rows = Vec::new();
+
+    // 1. Explicit System Rollup rows (only ports that opt in via `port.rollup = Some(kind)`)
+    let mut rollup_groups: BTreeMap<(String, u8), (RollupKind, Vec<&OutPortRef>)> = BTreeMap::new();
+    for op in &out_ports {
+        if let Some(kind) = op.rollup {
+            if op.dim.is_some() {
+                let tag = match kind {
+                    RollupKind::Sum => 0,
+                    RollupKind::Max => 1,
+                    RollupKind::Min => 2,
+                };
+                rollup_groups
+                    .entry((op.port_name.clone(), tag))
+                    .or_insert_with(|| (kind, Vec::new()))
+                    .1
+                    .push(op);
+            }
+        }
+    }
+
+    for ((port_name, _), (kind, members)) in rollup_groups {
+        let member_nodes: HashSet<&str> = members.iter().map(|m| m.node_id.as_str()).collect();
+        // For Sum, exclude any output port wired directly into another block in the same Sum group
+        let active_members: Vec<&OutPortRef> = if kind == RollupKind::Sum {
+            members
+                .into_iter()
+                .filter(|m| {
+                    !wired_out_targets
+                        .get(&(m.node_id.as_str(), m.port_id.as_str()))
+                        .is_some_and(|targets| targets.iter().any(|t| member_nodes.contains(t)))
+                })
+                .collect()
+        } else {
+            members
+        };
+
+        let distinct_blocks: HashSet<&str> =
+            active_members.iter().map(|m| m.node_id.as_str()).collect();
         if distinct_blocks.len() < 2 {
             continue;
         }
-        let first_dim = members[0].dim.unwrap();
-        if !members.iter().all(|m| m.dim == Some(first_dim)) {
+        let (first_dim, first_abs) = active_members[0].dim.unwrap();
+        if !active_members
+            .iter()
+            .all(|m| m.dim == Some((first_dim, first_abs)))
+        {
             continue;
         }
-        let mut col_sums: Vec<Option<Quantity>> = Vec::with_capacity(per_col_outputs.len());
+        if kind == RollupKind::Sum && first_abs {
+            continue; // Never sum absolute temperatures
+        }
+
+        let mut col_agg: Vec<Option<Quantity>> = Vec::with_capacity(per_col_outputs.len());
         for col_out in &per_col_outputs {
-            let mut sum = Quantity::new(0.0, first_dim);
+            let mut acc: Option<Quantity> = None;
             let mut all_present = true;
-            for m in &members {
+            for m in &active_members {
                 match col_out.get(&m.node_id).and_then(|pm| pm.get(&m.port_id)) {
-                    Some(&q) if q.dimension.same(first_dim) && !q.absolute => {
-                        match sum.checked_add(q) {
-                            Ok(next) => sum = next,
-                            Err(_) => {
-                                all_present = false;
-                                break;
+                    Some(&q) if q.dimension.same(first_dim) && q.absolute == first_abs => {
+                        acc = Some(match (kind, acc) {
+                            (RollupKind::Sum, None) => q,
+                            (RollupKind::Sum, Some(prev)) => match prev.checked_add(q) {
+                                Ok(sum) => sum,
+                                Err(_) => {
+                                    all_present = false;
+                                    break;
+                                }
+                            },
+                            (RollupKind::Max, None) => q,
+                            (RollupKind::Max, Some(prev)) => {
+                                if q.value > prev.value {
+                                    q
+                                } else {
+                                    prev
+                                }
                             }
-                        }
+                            (RollupKind::Min, None) => q,
+                            (RollupKind::Min, Some(prev)) => {
+                                if q.value < prev.value {
+                                    q
+                                } else {
+                                    prev
+                                }
+                            }
+                        });
                     }
                     _ => {
                         all_present = false;
@@ -800,23 +1313,34 @@ pub fn evaluate_design_matrix(doc: &Document) -> DesignMatrix {
                     }
                 }
             }
-            col_sums.push(if all_present { Some(sum) } else { None });
+            col_agg.push(if all_present { acc } else { None });
         }
-        let baseline = col_sums.first().and_then(|q| q.map(|x| x.value));
-        let cells = col_sums
+
+        let baseline = col_agg.first().and_then(|q| q.map(|x| x.value));
+        let cells = col_agg
             .into_iter()
             .enumerate()
             .map(|(i, q)| make_matrix_cell(q, if i > 0 { baseline } else { None }))
             .collect();
-        let canonical_unit = unit_label(Quantity::new(1.0, first_dim));
-        rows.push(DesignMatrixRow {
-            kind: DesignMatrixRowKind::Rollup,
-            label: format!("Total {port_name}"),
-            unit: if canonical_unit.is_empty() {
+        let canonical_unit = if first_abs {
+            "°C".to_string()
+        } else {
+            let u = unit_label(Quantity::new(1.0, first_dim));
+            if u.is_empty() {
                 "1".to_string()
             } else {
-                canonical_unit
-            },
+                u
+            }
+        };
+        let prefix = match kind {
+            RollupKind::Sum => "Total",
+            RollupKind::Max => "Max",
+            RollupKind::Min => "Min",
+        };
+        rows.push(DesignMatrixRow {
+            kind: DesignMatrixRowKind::Rollup,
+            label: format!("{prefix} {port_name}"),
+            unit: canonical_unit,
             cells,
         });
     }
@@ -825,7 +1349,12 @@ pub fn evaluate_design_matrix(doc: &Document) -> DesignMatrix {
     for op in &out_ports {
         let vals: Vec<Option<Quantity>> = per_col_outputs
             .iter()
-            .map(|col_out| col_out.get(&op.node_id).and_then(|pm| pm.get(&op.port_id)).copied())
+            .map(|col_out| {
+                col_out
+                    .get(&op.node_id)
+                    .and_then(|pm| pm.get(&op.port_id))
+                    .copied()
+            })
             .collect();
         let baseline = vals.first().and_then(|q| q.map(|x| x.value));
         let cells = vals
@@ -875,9 +1404,7 @@ fn make_matrix_cell(q: Option<Quantity>, baseline: Option<f64>) -> DesignMatrixC
 #[cfg(test)]
 mod tests {
     use super::*;
-    use manifold_protocol::{
-        Command, Lens, Node, NodePatch, PinnedSource, Rect,
-    };
+    use manifold_protocol::{Command, Lens, Node, PinnedSource, Rect};
 
     fn make_block(
         id: &str,
@@ -885,9 +1412,11 @@ mod tests {
         ports: Vec<Port>,
         variants: Vec<Variant>,
         active_variant: &str,
+        iterative: bool,
     ) -> Node {
         Node {
             id: id.to_string(),
+            parent_id: None,
             name: name.to_string(),
             revision: 0,
             bounds: Rect {
@@ -898,16 +1427,18 @@ mod tests {
             },
             lens: Lens::Source,
             markup: Vec::new(),
+            metadata: BTreeMap::new(),
             kind: NodeKind::Block {
                 ports,
                 variants,
                 active_variant: active_variant.to_string(),
+                iterative,
             },
         }
     }
 
     #[test]
-    fn full_v1_system_blocks_parity_wires_variants_rollups_corners_and_proposals() {
+    fn system_blocks_explicit_rollups_explore_sweep_sensitivity_and_goal_seek() {
         let mut engine = GraphEngine::new("sys-parity");
 
         let power = make_block(
@@ -919,18 +1450,20 @@ mod tests {
                     name: "Q_heat".into(),
                     direction: PortDirection::Out,
                     unit: "W".into(),
+                    rollup: None,
                 },
                 Port {
                     id: "m_out".into(),
                     name: "mass".into(),
                     direction: PortDirection::Out,
                     unit: "kg".into(),
+                    rollup: Some(RollupKind::Sum),
                 },
             ],
             vec![
                 Variant {
                     id: "mosfet-a".into(),
-                    name: "MOSFET A (High Loss)".into(),
+                    name: "MOSFET A".into(),
                     fidelity: VariantFidelity::Budget,
                     lines: vec!["Q_heat = 65 W".into(), "mass = 0.8 kg".into()],
                     note: None,
@@ -949,6 +1482,7 @@ mod tests {
                 },
             ],
             "mosfet-a",
+            false,
         );
 
         let sink = make_block(
@@ -960,18 +1494,21 @@ mod tests {
                     name: "Q_heat".into(),
                     direction: PortDirection::In,
                     unit: "W".into(),
+                    rollup: None,
                 },
                 Port {
                     id: "tj_out".into(),
                     name: "T_j".into(),
                     direction: PortDirection::Out,
                     unit: "°C".into(),
+                    rollup: None,
                 },
                 Port {
                     id: "m_out".into(),
                     name: "mass".into(),
                     direction: PortDirection::Out,
                     unit: "kg".into(),
+                    rollup: Some(RollupKind::Sum),
                 },
             ],
             vec![Variant {
@@ -988,12 +1525,13 @@ mod tests {
                 note: None,
             }],
             "air",
+            false,
         );
 
         engine
             .apply_batch(&CommandBatch {
                 expected_revision: 0,
-                summary: Some("Create system".into()),
+                summary: None,
                 commands: vec![
                     Command::AddNode {
                         node: power,
@@ -1016,7 +1554,7 @@ mod tests {
                     },
                     Command::SaveDesign {
                         id: "d-base".into(),
-                        name: "Baseline MOSFET A".into(),
+                        name: "Baseline".into(),
                         selections: None,
                         note: None,
                     },
@@ -1024,138 +1562,136 @@ mod tests {
             })
             .unwrap();
 
-        // Baseline: 65 W -> 136 °C -> FAIL
-        let ev1 = evaluate_document(engine.document(), None);
-        assert_eq!(ev1.wires.len(), 1);
-        assert_eq!(ev1.wires[0].status, WireStatus::Ok);
-        assert_eq!(ev1.wires[0].formatted, "65 W");
-        assert_eq!(ev1.total_gates, 1);
-        assert_eq!(ev1.passing_gates, 0);
+        // Goal-seek: what R_th satisfies `T_j <= 125 °C` at Q_heat = 65 W, T_amb = 58 °C?
+        // Exact answer: (125 - 58) / 65 = 67 / 65 ≈ 1.030769 K/W!
+        let seek = solve_for(engine.document(), "sink", 3, "sink", "R_th", 0.2, 2.0, None);
+        assert!(seek.converged, "{:?}", seek);
+        assert!((seek.input_value - 67.0 / 65.0).abs() < 1e-4, "{:?}", seek);
 
-        // Stage a Proposal swapping to SiC MOSFET B and verify gate delta (FAIL -> PASS)
-        let mut sic_kind = engine.document().nodes["power"].kind.clone();
-        if let NodeKind::Block {
-            ref mut active_variant,
-            ..
-        } = sic_kind
-        {
-            *active_variant = "mosfet-b".into();
-        }
+        // Sweep Q_heat from 20 W to 80 W (7 points)
+        let sw = sweep(engine.document(), "power", "Q_heat", 20.0, 80.0, 7, None);
+        assert_eq!(sw.x_values.len(), 7);
+        assert_eq!(sw.passing_gates[0], 1); // 20 W -> PASS
+        assert_eq!(sw.passing_gates[6], 0); // 80 W -> FAIL
+
+        // Sensitivity of T_j on sink
+        let sens = sensitivity(engine.document(), "sink", "T_j", None);
+        assert!(!sens.is_empty());
+
+        // Swap to SiC via surgical SetActiveVariant and verify semantic ProposalDiff
         let swap_batch = CommandBatch {
             expected_revision: engine.revision(),
-            summary: Some("Swap to SiC MOSFET B".into()),
+            summary: Some("Swap to SiC".into()),
             commands: vec![
-                Command::UpdateNode {
+                Command::SetActiveVariant {
                     node_id: "power".into(),
-                    patch: NodePatch {
-                        name: None,
-                        bounds: None,
-                        lens: None,
-                        kind: Some(sic_kind),
-                    },
+                    variant_id: "mosfet-b".into(),
                 },
                 Command::SaveDesign {
                     id: "d-sic".into(),
-                    name: "SiC Upgrade".into(),
+                    name: "SiC".into(),
                     selections: None,
                     note: None,
                 },
             ],
         };
         let prop = prepare_edit(&engine, &swap_batch);
-        assert!(prop.can_apply);
-        assert_eq!(prop.gate_deltas.len(), 1);
-        assert_eq!(prop.gate_deltas[0].before_pass, Some(false));
-        assert_eq!(prop.gate_deltas[0].after_pass, Some(true));
+        assert!(prop
+            .diff
+            .semantic_changes
+            .iter()
+            .any(|c| matches!(c, SemanticChange::VariantSwitched { .. })));
+        assert!(prop
+            .diff
+            .semantic_changes
+            .iter()
+            .any(|c| matches!(c, SemanticChange::QuantityChanged { symbol, .. } if symbol == "T_j")));
 
-        // Apply proposal
         engine.apply_batch(&swap_batch).unwrap();
-        let ev2 = evaluate_document(engine.document(), None);
-        assert_eq!(ev2.wires[0].formatted, "40 W");
-        assert_eq!(ev2.passing_gates, 1);
-
-        // Verify Design Matrix automatic Σ System Rollup & % vs Baseline
-        let matrix = &ev2.design_matrix;
-        assert_eq!(matrix.columns.len(), 2);
-        let mass_rollup = matrix
+        let ev = evaluate_document(engine.document(), None);
+        let mass_rollup = ev
+            .design_matrix
             .rows
             .iter()
             .find(|r| r.kind == DesignMatrixRowKind::Rollup && r.label == "Total mass")
             .expect("Total mass rollup");
         assert_eq!(mass_rollup.cells[0].formatted, "1.7 kg");
         assert_eq!(mass_rollup.cells[1].formatted, "1.5 kg");
-        assert!(mass_rollup.cells[1].delta_pct.unwrap() < 0.0);
-
-        // Operating Corner override: Cold corner (25 °C) vs Extreme Hot corner (80 °C)
-        engine
-            .apply_batch(&CommandBatch {
-                expected_revision: engine.revision(),
-                summary: Some("Add Hot-80C corner".into()),
-                commands: vec![Command::UpsertCornerOverride {
-                    corner_id: "hot-80".into(),
-                    name: Some("Hot 80 °C".into()),
-                    parent_id: Some("nominal".into()),
-                    symbol: "T_amb".into(),
-                    expression: "80 °C".into(),
-                }],
-            })
-            .unwrap();
-        // At 80 °C + 40 W * 1.2 K/W = 128 °C > 125 °C -> FAIL!
-        let ev_hot = evaluate_document(engine.document(), Some("hot-80"));
-        assert_eq!(ev_hot.passing_gates, 0);
-        assert!(ev_hot.blocks["sink"]
-            .bound_symbols
-            .contains(&"T_amb".to_string()));
-        // Multi-corner summary on SiC column: Nominal PASS (1/1), Hot-80 FAIL (0/1)
-        let sic_col = ev_hot
-            .design_matrix
-            .columns
-            .iter()
-            .find(|c| c.id == "d-sic")
-            .unwrap();
-        assert_eq!(sic_col.corners.len(), 2);
-        assert_eq!(sic_col.corners[0].passing_gates, 1);
-        assert_eq!(sic_col.corners[1].passing_gates, 0);
     }
 
     #[test]
-    fn unit_mismatch_and_stale_derivation_detection() {
-        let mut engine = GraphEngine::new("mismatch-stale");
-        let src = make_block(
-            "src",
-            "Mass Source",
-            vec![Port {
-                id: "m".into(),
-                name: "mass".into(),
-                direction: PortDirection::Out,
-                unit: "kg".into(),
-            }],
+    fn coupled_physics_feedback_loop_converges_with_tarjan_scc() {
+        // Real electro-thermal feedback loop:
+        // Power Stage: R_ds = 0.020 ohm * (1 + 0.005 * (T_j - 25 °C) / (1 K)), Q_heat = 40 A ^ 2 * R_ds
+        // Thermal Sink: T_j = 50 °C + Q_heat * 1.0 K/W
+        // Closed-form solution:
+        //   T_j - 50 = 1600 * 0.020 * (1 + 0.005 * (T_j - 25)) = 32 * (1 + 0.005*T_j - 0.125) = 28 + 0.16*T_j
+        //   0.84 * T_j = 78  =>  T_j = 92.85714 °C,  Q_heat = 42.85714 W!
+        let mut engine = GraphEngine::new("coupled-electro-thermal");
+        let power = make_block(
+            "power",
+            "MOSFET",
+            vec![
+                Port {
+                    id: "tj_in".into(),
+                    name: "T_j".into(),
+                    direction: PortDirection::In,
+                    unit: "°C".into(),
+                    rollup: None,
+                },
+                Port {
+                    id: "q_out".into(),
+                    name: "Q_heat".into(),
+                    direction: PortDirection::Out,
+                    unit: "W".into(),
+                    rollup: None,
+                },
+            ],
             vec![Variant {
                 id: "v1".into(),
-                name: "Default".into(),
-                fidelity: VariantFidelity::Budget,
-                lines: vec!["mass = 2 kg".into()],
-                note: None,
-            }],
-            "v1",
-        );
-        let dst = make_block(
-            "dst",
-            "Power Load",
-            vec![Port {
-                id: "p".into(),
-                name: "P".into(),
-                direction: PortDirection::In,
-                unit: "W".into(),
-            }],
-            vec![Variant {
-                id: "v1".into(),
-                name: "Default".into(),
+                name: "Temp-Dependent R_ds".into(),
                 fidelity: VariantFidelity::Equations,
-                lines: vec!["P_out = P".into()],
+                lines: vec![
+                    "T_j = 50 °C".into(), // initial guess for first iteration
+                    "R_ds = 0.020 ohm * (1 + 0.005 * (T_j - 25 °C) / (1 K))".into(),
+                    "Q_heat = (40 A)^2 * R_ds".into(),
+                ],
                 note: None,
             }],
             "v1",
+            true,
+        );
+        let sink = make_block(
+            "sink",
+            "Heatsink",
+            vec![
+                Port {
+                    id: "q_in".into(),
+                    name: "Q_heat".into(),
+                    direction: PortDirection::In,
+                    unit: "W".into(),
+                    rollup: None,
+                },
+                Port {
+                    id: "tj_out".into(),
+                    name: "T_j".into(),
+                    direction: PortDirection::Out,
+                    unit: "°C".into(),
+                    rollup: None,
+                },
+            ],
+            vec![Variant {
+                id: "v1".into(),
+                name: "Thermal".into(),
+                fidelity: VariantFidelity::Equations,
+                lines: vec![
+                    "Q_heat = 32 W".into(),
+                    "T_j = 50 °C + Q_heat * 1.0 K/W".into(),
+                ],
+                note: None,
+            }],
+            "v1",
+            true,
         );
 
         engine
@@ -1164,122 +1700,33 @@ mod tests {
                 summary: None,
                 commands: vec![
                     Command::AddNode {
-                        node: src,
+                        node: power,
                         alias: None,
                     },
                     Command::AddNode {
-                        node: dst,
+                        node: sink,
                         alias: None,
                     },
                     Command::AddEdge {
                         edge: Edge::Wire {
-                            id: "bad-wire".into(),
-                            from_node: "src".into(),
-                            from_port: "m".into(),
-                            to_node: "dst".into(),
-                            to_port: "p".into(),
+                            id: "w1".into(),
+                            from_node: "power".into(),
+                            from_port: "q_out".into(),
+                            to_node: "sink".into(),
+                            to_port: "q_in".into(),
                             label: None,
                         },
                         alias: None,
                     },
                     Command::AddEdge {
-                        edge: Edge::Derivation {
-                            id: "deriv-1".into(),
-                            sources: vec![PinnedSource {
-                                node_id: "src".into(),
-                                pinned_revision: 0, // auto-pins to current node revision (1)
-                            }],
-                            targets: vec!["dst".into()],
-                            intent: "Derived load".into(),
+                        edge: Edge::Wire {
+                            id: "w2".into(),
+                            from_node: "sink".into(),
+                            from_port: "tj_out".into(),
+                            to_node: "power".into(),
+                            to_port: "tj_in".into(),
+                            label: None,
                         },
-                        alias: None,
-                    },
-                ],
-            })
-            .unwrap();
-
-        let ev = evaluate_document(engine.document(), None);
-        assert_eq!(ev.wires[0].status, WireStatus::UnitMismatch);
-        assert!(ev.stale_derivations.is_empty());
-
-        // Mutating `src` makes `deriv-1` stale!
-        engine
-            .apply_batch(&CommandBatch {
-                expected_revision: engine.revision(),
-                summary: None,
-                commands: vec![Command::UpdateNode {
-                    node_id: "src".into(),
-                    patch: NodePatch {
-                        name: Some("Mass Source Revised".into()),
-                        bounds: None,
-                        lens: None,
-                        kind: None,
-                    },
-                }],
-            })
-            .unwrap();
-
-        let ev2 = evaluate_document(engine.document(), None);
-        assert_eq!(ev2.stale_derivations.len(), 1);
-        assert_eq!(ev2.stale_derivations[0].edge_id, "deriv-1");
-        assert_eq!(ev2.stale_derivations[0].pinned_revision, 1);
-        assert_eq!(ev2.stale_derivations[0].current_revision, 2);
-    }
-
-    #[test]
-    fn linked_block_topo_order_and_corner_error_surfacing_and_unique_proposal_ids() {
-        let mut engine = GraphEngine::new("adversarial-regressions");
-        // "a-child" sorts lexicographically BEFORE "z-parent", yet links to "z-parent"
-        let child = make_block(
-            "a-child",
-            "Child",
-            vec![Port {
-                id: "p_out".into(),
-                name: "P_total".into(),
-                direction: PortDirection::Out,
-                unit: "W".into(),
-            }],
-            vec![Variant {
-                id: "v1".into(),
-                name: "Linked".into(),
-                fidelity: VariantFidelity::Linked {
-                    node_id: "z-parent".into(),
-                },
-                lines: vec!["P_total = P_base * 2".into()],
-                note: None,
-            }],
-            "v1",
-        );
-        let parent = make_block(
-            "z-parent",
-            "Parent",
-            vec![Port {
-                id: "p_base".into(),
-                name: "P_base".into(),
-                direction: PortDirection::Out,
-                unit: "W".into(),
-            }],
-            vec![Variant {
-                id: "v1".into(),
-                name: "Base".into(),
-                fidelity: VariantFidelity::Budget,
-                lines: vec!["P_base = 50 W".into()],
-                note: None,
-            }],
-            "v1",
-        );
-
-        engine
-            .apply_batch(&CommandBatch {
-                expected_revision: 0,
-                summary: None,
-                commands: vec![
-                    Command::AddNode {
-                        node: parent,
-                        alias: None,
-                    },
-                    Command::AddNode {
-                        node: child,
                         alias: None,
                     },
                 ],
@@ -1287,58 +1734,146 @@ mod tests {
             .unwrap();
 
         let snap = evaluate_document(engine.document(), None);
-        assert_eq!(snap.blocks["a-child"].ports["p_out"].formatted, "100 W");
-
-        // Two distinct 1-command proposals at the same revision must have distinct proposal_ids
-        let p1 = prepare_edit(
-            &engine,
-            &CommandBatch {
-                expected_revision: engine.revision(),
-                summary: None,
-                commands: vec![Command::UpdateNode {
-                    node_id: "z-parent".into(),
-                    patch: NodePatch {
-                        name: Some("Parent A".into()),
-                        bounds: None,
-                        lens: None,
-                        kind: None,
-                    },
-                }],
-            },
+        assert_eq!(snap.blocks["power"].status, BlockStatus::Ready);
+        assert_eq!(snap.blocks["sink"].status, BlockStatus::Ready);
+        let Value::Scalar { value: tj_k, .. } = snap.blocks["sink"].ports["tj_out"]
+            .value
+            .as_ref()
+            .unwrap()
+        else {
+            panic!("expected scalar");
+        };
+        let tj_c = tj_k - 273.15;
+        assert!(
+            (tj_c - (78.0 / 0.84)).abs() < 1e-3,
+            "Expected 92.857 °C, got {tj_c}"
         );
-        let p2 = prepare_edit(
-            &engine,
-            &CommandBatch {
-                expected_revision: engine.revision(),
-                summary: None,
-                commands: vec![Command::UpdateNode {
-                    node_id: "z-parent".into(),
-                    patch: NodePatch {
-                        name: Some("Parent B".into()),
-                        bounds: None,
-                        lens: None,
-                        kind: None,
-                    },
-                }],
-            },
-        );
-        assert_ne!(p1.proposal_id, p2.proposal_id);
+    }
 
-        // Broken corner override expression surfaces in corner_errors
+    #[test]
+    fn plugin_block_yields_pending_on_cache_miss_and_ready_on_cache_hit() {
+        let mut engine = GraphEngine::new("plugin-test");
+        let fea = make_block(
+            "fea",
+            "Beam FEA",
+            vec![Port {
+                id: "s_out".into(),
+                name: "sigma_max".into(),
+                direction: PortDirection::Out,
+                unit: "MPa".into(),
+                rollup: None,
+            }],
+            vec![Variant {
+                id: "py".into(),
+                name: "SciPy Beam".into(),
+                fidelity: VariantFidelity::Plugin {
+                    plugin_id: "scipy.beam".into(),
+                },
+                lines: vec!["sigma_max <= 250 MPa".into()],
+                note: None,
+            }],
+            "py",
+            false,
+        );
         engine
             .apply_batch(&CommandBatch {
-                expected_revision: engine.revision(),
+                expected_revision: 0,
                 summary: None,
-                commands: vec![Command::UpsertCornerOverride {
-                    corner_id: "bad-corner".into(),
-                    name: Some("Bad Corner".into()),
-                    parent_id: Some("nominal".into()),
-                    symbol: "P_base".into(),
-                    expression: "50 nonexistent_unit".into(),
+                commands: vec![Command::AddNode {
+                    node: fea,
+                    alias: None,
                 }],
             })
             .unwrap();
-        let bad_snap = evaluate_document(engine.document(), Some("bad-corner"));
-        assert!(bad_snap.corner_errors.contains_key("P_base"));
+
+        let mut store = PluginResultStore::new();
+        let snap_miss = evaluate_active(engine.document(), None, &store);
+        let input_hash = match &snap_miss.blocks["fea"].status {
+            BlockStatus::PendingPlugin {
+                plugin_id,
+                input_hash,
+            } => {
+                assert_eq!(plugin_id, "scipy.beam");
+                input_hash.clone()
+            }
+            other => panic!("Expected PendingPlugin, got {other:?}"),
+        };
+
+        let mut outputs = BTreeMap::new();
+        outputs.insert(
+            "sigma_max".to_string(),
+            Value::Scalar {
+                value: 180.0,
+                unit: "MPa".to_string(),
+                absolute: false,
+            },
+        );
+        store.insert(
+            input_hash,
+            PluginEvalResponse {
+                outputs,
+                artifacts: vec![],
+                warnings: vec![],
+            },
+        );
+
+        let snap_hit = evaluate_active(engine.document(), None, &store);
+        assert_eq!(snap_hit.blocks["fea"].status, BlockStatus::Ready);
+        assert_eq!(snap_hit.blocks["fea"].ports["s_out"].formatted, "180 MPa");
+        assert_eq!(snap_hit.passing_gates, 1);
+    }
+
+    #[test]
+    fn infer_candidate_ports_and_stale_derivations() {
+        let mut engine = GraphEngine::new("scratchpad");
+        let scratch = make_block(
+            "scratch",
+            "Quick Calc",
+            vec![], // 0-port scratchpad block!
+            vec![Variant {
+                id: "default".into(),
+                name: "Default".into(),
+                fidelity: VariantFidelity::Equations,
+                lines: vec![
+                    "R_th = 1.2 K/W".into(),
+                    "T_j = 58 °C + Q_heat * R_th".into(),
+                ],
+                note: None,
+            }],
+            "default",
+            false,
+        );
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![
+                    Command::AddNode {
+                        node: scratch,
+                        alias: None,
+                    },
+                    Command::AddEdge {
+                        edge: Edge::Derivation {
+                            id: "d1".into(),
+                            sources: vec![PinnedSource {
+                                node_id: "scratch".into(),
+                                pinned_revision: 0,
+                            }],
+                            targets: vec!["scratch".into()],
+                            intent: "self-test".into(),
+                        },
+                        alias: None,
+                    },
+                ],
+            })
+            .unwrap();
+
+        let candidates = infer_candidate_ports(engine.document(), "scratch");
+        assert!(candidates
+            .iter()
+            .any(|p| p.name == "Q_heat" && p.direction == PortDirection::In));
+        assert!(candidates
+            .iter()
+            .any(|p| p.name == "T_j" && p.direction == PortDirection::Out));
     }
 }

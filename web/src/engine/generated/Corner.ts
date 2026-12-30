@@ -2,9 +2,6 @@
 
 /**
  * Operating corner (Nominal or environmental/load corner with inherited symbol overrides).
+ * Override keys may be global (`"T_amb"`) or block-scoped (`"<node_id>.T_amb"`).
  */
-export type Corner = { id: string, name: string, parentId?: string | null, 
-/**
- * Symbol -> engineering expression/value override (e.g. `"T_amb": "58 °C"`).
- */
-overrides: { [key in string]: string }, };
+export type Corner = { id: string, name: string, parentId?: string | null, overrides: { [key in string]: string }, };

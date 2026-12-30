@@ -38,6 +38,9 @@ mod tests {
         SnapResult::export_all(&cfg).expect("export SnapResult");
         Proposal::export_all(&cfg).expect("export Proposal");
         EvaluatedSnapshot::export_all(&cfg).expect("export EvaluatedSnapshot");
+        SweepResult::export_all(&cfg).expect("export SweepResult");
+        SensitivityEntry::export_all(&cfg).expect("export SensitivityEntry");
+        GoalSeekResult::export_all(&cfg).expect("export GoalSeekResult");
         ComputePluginManifest::export_all(&cfg).expect("export ComputePluginManifest");
         PluginEvalRequest::export_all(&cfg).expect("export PluginEvalRequest");
         PluginEvalResponse::export_all(&cfg).expect("export PluginEvalResponse");

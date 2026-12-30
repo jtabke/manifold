@@ -216,6 +216,7 @@ mod tests {
             "a".into(),
             Node {
                 id: "a".into(),
+                parent_id: None,
                 name: "A".into(),
                 revision: 1,
                 bounds: Rect {
@@ -226,6 +227,7 @@ mod tests {
                 },
                 lens: Lens::Source,
                 markup: vec![],
+                metadata: BTreeMap::new(),
                 kind: NodeKind::Sketch { marks: vec![] },
             },
         );
@@ -233,6 +235,7 @@ mod tests {
             "b".into(),
             Node {
                 id: "b".into(),
+                parent_id: None,
                 name: "B".into(),
                 revision: 1,
                 bounds: Rect {
@@ -243,6 +246,7 @@ mod tests {
                 },
                 lens: Lens::Source,
                 markup: vec![],
+                metadata: BTreeMap::new(),
                 kind: NodeKind::Sketch { marks: vec![] },
             },
         );
@@ -288,6 +292,7 @@ mod tests {
         // Verify port_index_in_dir works on Block nodes
         let block = Node {
             id: "blk".into(),
+            parent_id: None,
             name: "Blk".into(),
             revision: 1,
             bounds: Rect {
@@ -298,6 +303,7 @@ mod tests {
             },
             lens: Lens::Source,
             markup: vec![],
+            metadata: BTreeMap::new(),
             kind: NodeKind::Block {
                 ports: vec![
                     Port {
@@ -305,18 +311,21 @@ mod tests {
                         name: "x".into(),
                         direction: PortDirection::In,
                         unit: "W".into(),
+                        rollup: None,
                     },
                     Port {
                         id: "out1".into(),
                         name: "y".into(),
                         direction: PortDirection::Out,
                         unit: "W".into(),
+                        rollup: None,
                     },
                     Port {
                         id: "out2".into(),
                         name: "z".into(),
                         direction: PortDirection::Out,
                         unit: "kg".into(),
+                        rollup: None,
                     },
                 ],
                 variants: vec![Variant {
@@ -327,6 +336,7 @@ mod tests {
                     note: None,
                 }],
                 active_variant: "v1".into(),
+                iterative: false,
             },
         };
         assert_eq!(port_index_in_dir(&block, "out2", PortDirection::Out), (1, 2));

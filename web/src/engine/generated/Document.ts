@@ -6,6 +6,10 @@ import type { Edge } from "./Edge";
 import type { Node } from "./Node";
 
 /**
- * Unified Manifold v2 document: one graph for media, sketches, blocks, data, and views.
+ * Unified Manifold v2 document: one graph for media, sketches, blocks, subsystems, data, and views.
  */
-export type Document = { id: string, revision: number, nodes: { [key in string]: Node }, edges: { [key in string]: Edge }, corners: Array<Corner>, activeCorner: string, designs: { [key in string]: Design }, assets: { [key in string]: AssetMeta }, };
+export type Document = { id: string, revision: number, nodes: { [key in string]: Node }, edges: { [key in string]: Edge }, corners: Array<Corner>, activeCorner: string, designs: { [key in string]: Design }, assets: { [key in string]: AssetMeta }, 
+/**
+ * Forward-compatible extension bag for UI preferences, viewports, or future metadata.
+ */
+metadata?: Record<string, unknown>, };

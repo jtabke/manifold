@@ -265,6 +265,8 @@ dependencies = [
  "manifold-graph",
  "manifold-protocol",
  "manifold-spatial",
+ "manifold-units",
+ "serde",
  "serde_json",
  "wasm-bindgen",
 ]
