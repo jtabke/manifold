@@ -3,6 +3,7 @@ import { DEFAULT_PLANES, seedLunarBase } from "../engine/lunarStarter.ts";
 import type { Rect } from "../engine/generated/index.ts";
 import { escapeHtml, LENSES, type AppState, type ToolMode } from "../state.ts";
 import type { ShadingLens } from "../viewport/renderer.ts";
+import { matchActions } from "./actions.ts";
 
 export interface HudController {
   renderHud: () => void;
@@ -448,15 +449,15 @@ export function initHud(state: AppState): HudController {
     state.scheduleDraw();
   }
 
-  // Palette input (jump or spawn)
+  // Palette input (fuzzy Jump to Card + Declarative Actions + Spawn)
   spawnInput.oninput = () => {
     const q = spawnInput.value.trim().toLowerCase();
     paletteResults.innerHTML = "";
     if (!q) return;
-    const matches = Object.values(state.doc.cards)
+    const cardMatches = Object.values(state.doc.cards)
       .filter((c) => c.name.toLowerCase().includes(q) || c.tags.some((t) => t.toLowerCase().includes(q)))
-      .slice(0, 5);
-    for (const c of matches) {
+      .slice(0, 4);
+    for (const c of cardMatches) {
       const item = document.createElement("div");
       item.className = "palette-item";
       item.innerHTML = `<span>Jump: ${escapeHtml(c.name)}</span><span class="status-muted">${escapeHtml(c.tags[0] ?? "")}</span>`;
@@ -467,6 +468,17 @@ export function initHud(state: AppState): HudController {
         state.impact = state.engine.impactGraph(c.id);
         state.fitCameraToCards([c.id]);
         state.scheduleDraw();
+      };
+      paletteResults.appendChild(item);
+    }
+    const actionMatches = matchActions(q, state).slice(0, 4);
+    for (const act of actionMatches) {
+      const item = document.createElement("div");
+      item.className = "palette-item";
+      item.innerHTML = `<span>${escapeHtml(act.label)}</span>${act.shortcut ? `<kbd>${escapeHtml(act.shortcut)}</kbd>` : ""}`;
+      item.onclick = () => {
+        spawnPalette.classList.add("hidden");
+        act.run(state, controller);
       };
       paletteResults.appendChild(item);
     }
@@ -778,7 +790,7 @@ export function initHud(state: AppState): HudController {
   selMultiMute.onclick = () => selMute.click();
   selMultiDel.onclick = () => selDel.click();
 
-  return {
+  const controller: HudController = {
     renderHud,
     renderOutliner,
     renderCompareTable,
@@ -787,4 +799,5 @@ export function initHud(state: AppState): HudController {
     openTransientInput,
     openPalette,
   };
+  return controller;
 }

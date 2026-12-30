@@ -1,15 +1,142 @@
 import { DEFAULT_PLANES } from "../engine/lunarStarter.ts";
 import { escapeHtml, pointInRect, type AppState } from "../state.ts";
+import { subsystemAccent } from "../viewport/theme.ts";
 import type { HudController } from "./hud.ts";
 
 export interface ContextMenuItem {
+  kind: "item";
   label: string;
   shortcut?: string;
   danger?: boolean;
+  checked?: boolean;
+  dotColor?: string;
+  submenu?: ContextMenuEntry[];
+  onClick?: () => void;
+}
+
+export interface ContextIconAction {
+  title: string;
+  svg: string;
+  danger?: boolean;
+  active?: boolean;
   onClick: () => void;
 }
 
-export type ContextMenuEntry = ContextMenuItem | "sep";
+export type ContextMenuEntry =
+  | ContextMenuItem
+  | { kind: "header"; text: string }
+  | { kind: "icons"; items: ContextIconAction[] }
+  | "sep";
+
+const ICON_PLOT = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 13.5H13.5M3.5 11L6.5 7.5L9.5 9L13 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ICON_MUTE = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 2.5L13.5 13.5M6.5 4.2A5.5 5.5 0 0 1 13.5 8c-.6 1.2-1.5 2.1-2.5 2.7M9.5 11.8A5.5 5.5 0 0 1 2.5 8c.6-1.2 1.5-2.1 2.5-2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+const ICON_DUP = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" stroke="currentColor" stroke-width="1.4"/></svg>`;
+const ICON_DEL = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 4.5H13M6 4.5V3h4v1.5M5 4.5L5.5 13h5L11 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+let activeKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+
+function detachMenuKeys(): void {
+  if (activeKeyHandler) {
+    window.removeEventListener("keydown", activeKeyHandler, true);
+    activeKeyHandler = null;
+  }
+}
+
+function buildMenuContainer(
+  container: HTMLElement,
+  entries: ContextMenuEntry[],
+  closeMenu: () => void,
+): HTMLButtonElement[] {
+  const focusables: HTMLButtonElement[] = [];
+
+  for (const entry of entries) {
+    if (entry === "sep") {
+      const sep = document.createElement("div");
+      sep.className = "menu-sep";
+      container.appendChild(sep);
+      continue;
+    }
+    if (entry.kind === "header") {
+      const hdr = document.createElement("div");
+      hdr.className = "ctx-header";
+      hdr.textContent = entry.text;
+      container.appendChild(hdr);
+      continue;
+    }
+    if (entry.kind === "icons") {
+      const strip = document.createElement("div");
+      strip.className = "ctx-icon-strip";
+      for (const act of entry.items) {
+        const b = document.createElement("button");
+        b.className = `ctx-icon-btn${act.danger ? " danger" : ""}${act.active ? " active" : ""}`;
+        b.title = act.title;
+        b.innerHTML = act.svg;
+        b.onclick = () => {
+          closeMenu();
+          act.onClick();
+        };
+        strip.appendChild(b);
+      }
+      container.appendChild(strip);
+      continue;
+    }
+
+    const rowWrap = document.createElement("div");
+    rowWrap.className = "ctx-row-wrap";
+
+    const btn = document.createElement("button");
+    btn.className = `menu-item${entry.danger ? " danger" : ""}`;
+    const leftPrefix = entry.dotColor
+      ? `<span class="case-dot" style="background:${entry.dotColor}"></span>`
+      : entry.checked
+        ? `<span class="ctx-check">✓</span>`
+        : "";
+    const rightSuffix = entry.submenu
+      ? `<span class="ctx-arrow">▸</span>`
+      : entry.shortcut
+        ? `<kbd>${escapeHtml(entry.shortcut)}</kbd>`
+        : "";
+    btn.innerHTML = `<span class="ctx-label">${leftPrefix}${escapeHtml(entry.label)}</span>${rightSuffix}`;
+
+    if (entry.submenu) {
+      const subEl = document.createElement("div");
+      subEl.className = "popover context-menu ctx-submenu hidden";
+      buildMenuContainer(subEl, entry.submenu, closeMenu);
+      rowWrap.appendChild(btn);
+      rowWrap.appendChild(subEl);
+
+      const openSub = () => {
+        container.querySelectorAll(".ctx-submenu").forEach((s) => {
+          if (s !== subEl) s.classList.add("hidden");
+        });
+        subEl.classList.remove("hidden");
+        const pr = rowWrap.getBoundingClientRect();
+        const sr = subEl.getBoundingClientRect();
+        const flipLeft = pr.right + sr.width + 10 > window.innerWidth;
+        subEl.style.left = flipLeft ? `${-sr.width - 4}px` : `${pr.width + 4}px`;
+        subEl.style.top = `${Math.min(0, window.innerHeight - pr.top - sr.height - 10)}px`;
+      };
+      rowWrap.onmouseenter = openSub;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        openSub();
+      };
+    } else {
+      btn.onmouseenter = () => {
+        container.querySelectorAll(".ctx-submenu").forEach((s) => s.classList.add("hidden"));
+      };
+      btn.onclick = () => {
+        closeMenu();
+        entry.onClick?.();
+      };
+      rowWrap.appendChild(btn);
+    }
+
+    focusables.push(btn);
+    container.appendChild(rowWrap);
+  }
+  return focusables;
+}
 
 export function showContextMenu(
   state: AppState,
@@ -18,34 +145,54 @@ export function showContextMenu(
   entries: ContextMenuEntry[],
 ): void {
   const menu = document.getElementById("context-menu")!;
+  detachMenuKeys();
   state.closeAllPopovers();
   menu.innerHTML = "";
 
-  for (const entry of entries) {
-    if (entry === "sep") {
-      const sep = document.createElement("div");
-      sep.className = "menu-sep";
-      menu.appendChild(sep);
-      continue;
-    }
-    const btn = document.createElement("button");
-    btn.className = `menu-item${entry.danger ? " danger" : ""}`;
-    btn.innerHTML = entry.shortcut
-      ? `<span>${escapeHtml(entry.label)}</span><kbd>${escapeHtml(entry.shortcut)}</kbd>`
-      : `<span>${escapeHtml(entry.label)}</span>`;
-    btn.onclick = () => {
-      menu.classList.add("hidden");
-      entry.onClick();
-    };
-    menu.appendChild(btn);
-  }
+  const closeMenu = () => {
+    menu.classList.add("hidden");
+    detachMenuKeys();
+  };
 
+  const focusables = buildMenuContainer(menu, entries, closeMenu);
   menu.classList.remove("hidden");
   const rect = menu.getBoundingClientRect();
   const left = Math.min(screenX, window.innerWidth - rect.width - 10);
   const top = Math.min(screenY, window.innerHeight - rect.height - 10);
   menu.style.left = `${Math.max(8, left)}px`;
   menu.style.top = `${Math.max(8, top)}px`;
+
+  // Full keyboard navigation (↑ / ↓ / → / ← / Enter / Esc)
+  let focusIdx = -1;
+  const setFocus = (idx: number) => {
+    focusables.forEach((b, i) => b.classList.toggle("focused", i === idx));
+    focusIdx = idx;
+  };
+  activeKeyHandler = (e: KeyboardEvent) => {
+    if (menu.classList.contains("hidden")) {
+      detachMenuKeys();
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeMenu();
+    } else if (e.key === "ArrowDown" && focusables.length > 0) {
+      e.preventDefault();
+      setFocus((focusIdx + 1) % focusables.length);
+    } else if (e.key === "ArrowUp" && focusables.length > 0) {
+      e.preventDefault();
+      setFocus((focusIdx - 1 + focusables.length) % focusables.length);
+    } else if (e.key === "ArrowRight" && focusIdx >= 0) {
+      e.preventDefault();
+      focusables[focusIdx].click();
+    } else if (e.key === "ArrowLeft") {
+      menu.querySelectorAll(".ctx-submenu").forEach((s) => s.classList.add("hidden"));
+    } else if (e.key === "Enter" && focusIdx >= 0) {
+      e.preventDefault();
+      focusables[focusIdx].click();
+    }
+  };
+  window.addEventListener("keydown", activeKeyHandler, true);
 }
 
 export function handleCanvasContextMenu(
@@ -56,7 +203,7 @@ export function handleCanvasContextMenu(
   e.preventDefault();
   const world = state.screenToWorld(e.clientX, e.clientY);
 
-  // 1. Check Link hit first
+  // 1. Link hit
   for (let i = state.hitRegions.length - 1; i >= 0; i--) {
     const r = state.hitRegions[i];
     if (r.kind === "link" && r.linkId && pointInRect(world.x, world.y, r.rect)) {
@@ -66,7 +213,9 @@ export function handleCanvasContextMenu(
       state.selectedCardIds.clear();
       state.scheduleDraw();
       showContextMenu(state, e.clientX, e.clientY, [
+        { kind: "header", text: "LINK" },
         {
+          kind: "item",
           label: link.muted ? "Unmute Link" : "Mute Link",
           shortcut: "M",
           onClick: () => {
@@ -79,6 +228,7 @@ export function handleCanvasContextMenu(
         },
         "sep",
         {
+          kind: "item",
           label: "Delete Link",
           shortcut: "Del",
           danger: true,
@@ -97,7 +247,7 @@ export function handleCanvasContextMenu(
     }
   }
 
-  // 2. Check Card / Equation row hit
+  // 2. Card / Multi-Card / Equation row hit
   const hits = state.engine.hitTest(world.x, world.y);
   if (hits.length > 0) {
     const cardId = hits[0];
@@ -112,6 +262,59 @@ export function handleCanvasContextMenu(
     }
 
     const entries: ContextMenuEntry[] = [];
+
+    // Compact 4-icon strip for universal Card verbs
+    entries.push({
+      kind: "icons",
+      items: [
+        {
+          title: state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot (P)" : "Toggle Sweep Plot (P)",
+          svg: ICON_PLOT,
+          active: state.plotEnabledCards.has(cardId),
+          onClick: () => {
+            if (state.plotEnabledCards.has(cardId)) state.plotEnabledCards.delete(cardId);
+            else state.plotEnabledCards.add(cardId);
+            state.recomputeCardPlots();
+            state.scheduleDraw();
+          },
+        },
+        {
+          title: card.muted ? "Unmute Card (M)" : "Mute Card (M)",
+          svg: ICON_MUTE,
+          active: card.muted,
+          onClick: () => {
+            state.dispatch({
+              expectedRevision: state.engine.revision(),
+              commands: [{ op: "setMuted", cardId, muted: !card.muted }],
+            });
+            state.refresh();
+          },
+        },
+        {
+          title: "Duplicate Card (⌘D)",
+          svg: ICON_DUP,
+          onClick: () => hud.duplicateSelectedCards(),
+        },
+        {
+          title: "Delete Card (Del)",
+          svg: ICON_DEL,
+          danger: true,
+          onClick: () => {
+            const ids = Array.from(state.selectedCardIds);
+            state.dispatch({
+              expectedRevision: state.engine.revision(),
+              summary: "Delete card(s)",
+              commands: [{ op: "deleteCards", cardIds: ids }],
+            });
+            state.selectedCardIds.clear();
+            state.impact = null;
+            state.refresh();
+          },
+        },
+      ],
+    });
+
+    // Scoped Equation Row actions if right-clicked on a line
     const lineHit = state.hitRegions.find(
       (r) =>
         r.cardId === cardId &&
@@ -125,7 +328,9 @@ export function handleCanvasContextMenu(
       const rawLine = tab?.lines[lineHit.lineIndex] ?? "";
       const sym = rawLine.match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|=)/)?.[1];
       if (tab) {
+        entries.push({ kind: "header", text: sym ? `EQUATION · ${sym}` : "EQUATION" });
         entries.push({
+          kind: "item",
           label: "Edit Equation…",
           shortcut: "2× Click",
           onClick: () => {
@@ -146,6 +351,7 @@ export function handleCanvasContextMenu(
           const meta = card.model.symbols[sym];
           const isSacred = meta?.lock === "sacred";
           entries.push({
+            kind: "item",
             label: isSacred ? `Unlock ${sym}` : `Lock ${sym} as Sacred`,
             shortcut: "🔒",
             onClick: () => {
@@ -157,10 +363,7 @@ export function handleCanvasContextMenu(
                     op: "setSymbolMeta",
                     cardId,
                     symbol: sym,
-                    meta: {
-                      ...(meta ?? { scaleBy: "none" }),
-                      lock: isSacred ? "tunable" : "sacred",
-                    },
+                    meta: { ...(meta ?? { scaleBy: "none" }), lock: isSacred ? "tunable" : "sacred" },
                   },
                 ],
               });
@@ -169,6 +372,7 @@ export function handleCanvasContextMenu(
           });
         }
         entries.push({
+          kind: "item",
           label: "Delete Equation",
           danger: true,
           onClick: () => {
@@ -182,14 +386,21 @@ export function handleCanvasContextMenu(
             state.refresh();
           },
         });
-        entries.push("sep");
       }
     }
+
+    // Scoped Card / Selection section (kept strictly <= 6 rows via submenus!)
+    const multiCount = state.selectedCardIds.size;
+    entries.push({
+      kind: "header",
+      text: multiCount > 1 ? `${multiCount} CARDS SELECTED` : `CARD · ${card.name}`,
+    });
 
     const activeTabId = card.model?.activeTab ?? card.model?.tabs[0]?.id;
     const activeTab = card.model?.tabs.find((t) => t.id === activeTabId);
     if (activeTab) {
       entries.push({
+        kind: "item",
         label: "Add Equation…",
         onClick: () => {
           const y = card.bounds.y + 62 + activeTab.lines.length * 25;
@@ -205,80 +416,96 @@ export function handleCanvasContextMenu(
         },
       });
     }
-    entries.push(
-      {
-        label: "Rename Card…",
-        onClick: () => {
-          hud.openTransientInput(
-            { x: card.bounds.x + 8, y: card.bounds.y + 4, width: card.bounds.width - 24, height: 24 },
-            card.name,
-            (val) => {
-              if (!val.trim()) return;
-              state.dispatch({
-                expectedRevision: state.engine.revision(),
-                summary: `Rename ${card.name}`,
-                commands: [{ op: "updateCard", cardId, patch: { name: val.trim() } }],
-              });
-              state.refresh();
-            },
-          );
+    entries.push({
+      kind: "item",
+      label: "Rename Card…",
+      onClick: () => {
+        hud.openTransientInput(
+          { x: card.bounds.x + 8, y: card.bounds.y + 4, width: card.bounds.width - 24, height: 24 },
+          card.name,
+          (val) => {
+            if (!val.trim()) return;
+            state.dispatch({
+              expectedRevision: state.engine.revision(),
+              summary: `Rename ${card.name}`,
+              commands: [{ op: "updateCard", cardId, patch: { name: val.trim() } }],
+            });
+            state.refresh();
+          },
+        );
+      },
+    });
+
+    // Submenu: Subsystem Tag
+    const allTags = new Set(["power", "thermal", "habitat"]);
+    for (const c of Object.values(state.doc.cards)) for (const t of c.tags) allTags.add(t);
+    const tagSubmenu: ContextMenuEntry[] = Array.from(allTags)
+      .sort()
+      .map((tag) => {
+        const has = card.tags.includes(tag);
+        return {
+          kind: "item",
+          label: tag,
+          dotColor: subsystemAccent([tag]),
+          checked: has,
+          shortcut: has ? "✓" : undefined,
+          onClick: () => {
+            const nextTags = has ? card.tags.filter((t) => t !== tag) : [...card.tags, tag];
+            state.dispatch({
+              expectedRevision: state.engine.revision(),
+              summary: `${has ? "Remove" : "Add"} tag ${tag}`,
+              commands: [{ op: "setTags", cardId, tags: nextTags }],
+            });
+            state.refresh();
+          },
+        };
+      });
+    entries.push({ kind: "item", label: "Subsystem Tag", submenu: tagSubmenu });
+
+    // Submenu: Explore
+    entries.push({
+      kind: "item",
+      label: "Explore",
+      submenu: [
+        {
+          kind: "item",
+          label: state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot" : "Show Sweep Plot",
+          shortcut: "P",
+          onClick: () => {
+            if (state.plotEnabledCards.has(cardId)) state.plotEnabledCards.delete(cardId);
+            else state.plotEnabledCards.add(cardId);
+            state.recomputeCardPlots();
+            state.scheduleDraw();
+          },
         },
-      },
-      {
-        label: state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot" : "Toggle Sweep Plot",
-        shortcut: "P",
-        onClick: () => {
-          if (state.plotEnabledCards.has(cardId)) state.plotEnabledCards.delete(cardId);
-          else state.plotEnabledCards.add(cardId);
-          state.recomputeCardPlots();
-          state.scheduleDraw();
+        {
+          kind: "item",
+          label: "Frame Card",
+          shortcut: "F",
+          onClick: () => state.fitCameraToCards([cardId]),
         },
-      },
-      {
-        label: card.muted ? "Unmute Card" : "Mute Card",
-        shortcut: "M",
-        onClick: () => {
-          state.dispatch({
-            expectedRevision: state.engine.revision(),
-            commands: [{ op: "setMuted", cardId, muted: !card.muted }],
-          });
-          state.refresh();
+        {
+          kind: "item",
+          label: "Compare Cases",
+          shortcut: "C",
+          onClick: () => {
+            const drawer = document.getElementById("compare-drawer")!;
+            drawer.classList.remove("hidden");
+            hud.renderCompareTable();
+          },
         },
-      },
-      {
-        label: "Duplicate Card",
-        shortcut: "⌘D",
-        onClick: () => hud.duplicateSelectedCards(),
-      },
-      {
-        label: "Frame Card",
-        shortcut: "F",
-        onClick: () => state.fitCameraToCards([cardId]),
-      },
-      "sep",
-      {
-        label: "Delete Card",
-        shortcut: "Del",
-        danger: true,
-        onClick: () => {
-          state.dispatch({
-            expectedRevision: state.engine.revision(),
-            summary: `Delete ${card.name}`,
-            commands: [{ op: "deleteCards", cardIds: [cardId] }],
-          });
-          state.selectedCardIds.delete(cardId);
-          state.impact = null;
-          state.refresh();
-        },
-      },
-    );
+      ],
+    });
+
     showContextMenu(state, e.clientX, e.clientY, entries);
     return;
   }
 
   // 3. Empty Canvas context menu
   showContextMenu(state, e.clientX, e.clientY, [
+    { kind: "header", text: "CANVAS" },
     {
+      kind: "item",
       label: "+ New Card here",
       shortcut: "2× Click",
       onClick: () => {
@@ -320,41 +547,47 @@ export function handleCanvasContextMenu(
       },
     },
     {
+      kind: "item",
       label: "Command & Jump Palette…",
       shortcut: "⌘K",
       onClick: () => hud.openPalette(),
     },
     "sep",
     {
-      label: "Fit All Cards",
-      shortcut: "F",
-      onClick: () => state.fitCameraToCards(),
-    },
-    {
-      label: "Reset Zoom (100%)",
-      onClick: () => {
-        state.camera.zoom = 1;
-        hud.renderHud();
-        state.scheduleDraw();
-      },
-    },
-    {
-      label: "Toggle Outliner",
-      shortcut: "Alt+O",
-      onClick: () => {
-        const rail = document.getElementById("outliner-rail")!;
-        rail.classList.toggle("hidden");
-        if (!rail.classList.contains("hidden")) hud.renderOutliner();
-      },
-    },
-    {
-      label: "Toggle Theme",
-      shortcut: "T",
-      onClick: () => {
-        state.theme = state.theme === "light" ? "dark" : "light";
-        document.documentElement.dataset.theme = state.theme;
-        state.scheduleDraw();
-      },
+      kind: "item",
+      label: "Viewport",
+      submenu: [
+        { kind: "item", label: "Fit All Cards", shortcut: "F", onClick: () => state.fitCameraToCards() },
+        {
+          kind: "item",
+          label: "Reset Zoom (100%)",
+          onClick: () => {
+            state.camera.zoom = 1;
+            hud.renderHud();
+            state.scheduleDraw();
+          },
+        },
+        {
+          kind: "item",
+          label: "Toggle Outliner",
+          shortcut: "Alt+O",
+          onClick: () => {
+            const rail = document.getElementById("outliner-rail")!;
+            rail.classList.toggle("hidden");
+            if (!rail.classList.contains("hidden")) hud.renderOutliner();
+          },
+        },
+        {
+          kind: "item",
+          label: "Toggle Theme",
+          shortcut: "T",
+          onClick: () => {
+            state.theme = state.theme === "light" ? "dark" : "light";
+            document.documentElement.dataset.theme = state.theme;
+            state.scheduleDraw();
+          },
+        },
+      ],
     },
   ]);
 }
