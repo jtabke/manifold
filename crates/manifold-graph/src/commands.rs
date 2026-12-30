@@ -1,10 +1,10 @@
-//! Transactional CommandBatch validation, surgical block operations, and semantic diffing.
+//! Transactional CommandBatch validation and execution for `Card + Link + Case`.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use manifold_protocol::{
-    Command, CommandBatch, Corner, Design, Document, Edge, NodeKind, PinnedSource, Port,
-    PortDirection, ProposalDiff, Rect, RevId, SemanticChange, VariantFidelity,
+    CaseStatus, Command, CommandBatch, Document, LinkAnchor, LinkKind, ModelLayer, ProposalDiff,
+    Rect, RevId, SemanticChange, TabFidelity,
 };
 use manifold_units::parse_unit_expression;
 
@@ -29,692 +29,483 @@ pub fn execute_batch(
 
     for cmd in &batch.commands {
         match cmd {
-            Command::AddNode { node, alias } => {
-                let mut n = node.clone();
-                if n.id.trim().is_empty() {
-                    n.id = gen_id("n", next_seq, |id| doc.nodes.contains_key(id));
+            Command::AddCard { card, alias } => {
+                let mut c = card.clone();
+                if c.id.trim().is_empty() {
+                    c.id = gen_id("c", next_seq, |id| doc.cards.contains_key(id));
                 }
-                if doc.nodes.contains_key(&n.id) {
-                    return Err(GraphError::DuplicateNode(n.id));
+                if doc.cards.contains_key(&c.id) {
+                    return Err(GraphError::DuplicateCard(c.id));
                 }
-                if let Some(pid) = &mut n.parent_id {
+                if let Some(pid) = &mut c.parent_id {
                     *pid = resolve_alias(pid, &aliases)?;
-                    validate_parent(&doc, &n.id, pid)?;
+                    validate_parent(&doc, &c.id, pid)?;
                 }
-                validate_rect(&n.id, n.bounds)?;
-                resolve_node_kind_aliases(&mut n.kind, &aliases)?;
-                validate_node_kind(&n.id, &n.kind)?;
-                n.revision = next_rev;
+                validate_rect(&c.id, c.bounds)?;
+                if let Some(model) = &mut c.model {
+                    resolve_model_aliases(model, &aliases)?;
+                    validate_model(&c.id, model)?;
+                }
+                c.revision = next_rev;
                 if let Some(a) = alias {
-                    aliases.insert(a.clone(), n.id.clone());
+                    aliases.insert(a.clone(), c.id.clone());
                 }
-                doc.nodes.insert(n.id.clone(), n);
+                doc.cards.insert(c.id.clone(), c);
                 geometry_changed = true;
             }
-            Command::MoveNodes { moves } => {
+            Command::MoveCards { moves } => {
                 for m in moves {
-                    let id = resolve_alias(&m.node_id, &aliases)?;
-                    let node = doc
-                        .nodes
+                    let id = resolve_alias(&m.card_id, &aliases)?;
+                    let card = doc
+                        .cards
                         .get_mut(&id)
-                        .ok_or_else(|| GraphError::NodeNotFound(id.clone()))?;
+                        .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
                     let next_rect = Rect {
                         x: m.x,
                         y: m.y,
-                        width: m.width.unwrap_or(node.bounds.width),
-                        height: m.height.unwrap_or(node.bounds.height),
+                        width: m.width.unwrap_or(card.bounds.width),
+                        height: m.height.unwrap_or(card.bounds.height),
                     };
                     validate_rect(&id, next_rect)?;
-                    node.bounds = next_rect;
-                    node.revision = next_rev;
+                    card.bounds = next_rect;
+                    card.revision = next_rev;
                     geometry_changed = true;
                 }
             }
-            Command::UpdateNode { node_id, patch } => {
-                let id = resolve_alias(node_id, &aliases)?;
-                let mut kind_changed_from_block = false;
-                let mut valid_out_ports: Option<HashSet<String>> = None;
-                let mut valid_in_ports: Option<HashSet<String>> = None;
-
+            Command::UpdateCard { card_id, patch } => {
+                let id = resolve_alias(card_id, &aliases)?;
                 if let Some(Some(raw_pid)) = &patch.parent_id {
                     let pid = resolve_alias(raw_pid, &aliases)?;
                     validate_parent(&doc, &id, &pid)?;
                 }
-                {
-                    let node = doc
-                        .nodes
-                        .get_mut(&id)
-                        .ok_or_else(|| GraphError::NodeNotFound(id.clone()))?;
-                    if let Some(name) = &patch.name {
-                        node.name = name.clone();
-                    }
-                    if let Some(parent_patch) = &patch.parent_id {
-                        node.parent_id = match parent_patch {
-                            Some(raw_pid) => Some(resolve_alias(raw_pid, &aliases)?),
-                            None => None,
-                        };
-                    }
-                    if let Some(bounds) = patch.bounds {
-                        validate_rect(&id, bounds)?;
-                        node.bounds = bounds;
-                        geometry_changed = true;
-                    }
-                    if let Some(lens) = patch.lens {
-                        node.lens = lens;
-                    }
-                    if let Some(kind) = &patch.kind {
-                        let mut new_kind = kind.clone();
-                        resolve_node_kind_aliases(&mut new_kind, &aliases)?;
-                        validate_node_kind(&id, &new_kind)?;
-                        if matches!(node.kind, NodeKind::Block { .. }) {
-                            match &new_kind {
-                                NodeKind::Block { ports, .. } => {
-                                    valid_out_ports = Some(
-                                        ports
-                                            .iter()
-                                            .filter(|p| p.direction == PortDirection::Out)
-                                            .map(|p| p.id.clone())
-                                            .collect(),
-                                    );
-                                    valid_in_ports = Some(
-                                        ports
-                                            .iter()
-                                            .filter(|p| p.direction == PortDirection::In)
-                                            .map(|p| p.id.clone())
-                                            .collect(),
-                                    );
-                                }
-                                _ => {
-                                    kind_changed_from_block = true;
-                                }
-                            }
-                        }
-                        node.kind = new_kind;
-                    }
-                    node.revision = next_rev;
-                }
-                if kind_changed_from_block {
-                    doc.edges.retain(|_, edge| match edge {
-                        Edge::Wire {
-                            from_node, to_node, ..
-                        } => *from_node != id && *to_node != id,
-                        Edge::Derivation { .. } => true,
-                    });
-                    for design in doc.designs.values_mut() {
-                        design.selections.remove(&id);
-                    }
-                } else if let (Some(out_set), Some(in_set)) = (valid_out_ports, valid_in_ports) {
-                    retain_valid_wires_for_node(&mut doc, &id, &out_set, &in_set);
-                }
-            }
-            Command::SetActiveVariant {
-                node_id,
-                variant_id,
-            } => {
-                let id = resolve_alias(node_id, &aliases)?;
-                let node = doc
-                    .nodes
+                let card = doc
+                    .cards
                     .get_mut(&id)
-                    .ok_or_else(|| GraphError::NodeNotFound(id.clone()))?;
-                match &mut node.kind {
-                    NodeKind::Block {
-                        variants,
-                        active_variant,
-                        ..
-                    } => {
-                        if !variants.iter().any(|v| v.id == *variant_id) {
-                            return Err(GraphError::InvalidBlock {
-                                node_id: id,
-                                reason: format!("Unknown variant {variant_id}."),
-                            });
-                        }
-                        *active_variant = variant_id.clone();
-                        node.revision = next_rev;
-                    }
-                    _ => {
-                        return Err(GraphError::InvalidBlock {
-                            node_id: id,
-                            reason: "Node is not a Block.".to_string(),
-                        });
-                    }
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                if let Some(name) = &patch.name {
+                    card.name = name.clone();
                 }
-            }
-            Command::UpsertPort { node_id, port } => {
-                let id = resolve_alias(node_id, &aliases)?;
-                if !is_valid_port_unit(&port.unit) {
-                    return Err(GraphError::InvalidBlock {
-                        node_id: id,
-                        reason: format!("Unsupported unit '{}' on port {}.", port.unit, port.id),
-                    });
-                }
-                let (out_set, in_set) = {
-                    let node = doc
-                        .nodes
-                        .get_mut(&id)
-                        .ok_or_else(|| GraphError::NodeNotFound(id.clone()))?;
-                    let ports: &mut Vec<Port> = match &mut node.kind {
-                        NodeKind::Block { ports, .. } | NodeKind::Subsystem { ports } => ports,
-                        _ => {
-                            return Err(GraphError::InvalidBlock {
-                                node_id: id,
-                                reason: "Node does not support ports.".to_string(),
-                            });
-                        }
+                if let Some(parent_patch) = &patch.parent_id {
+                    card.parent_id = match parent_patch {
+                        Some(raw_pid) => Some(resolve_alias(raw_pid, &aliases)?),
+                        None => None,
                     };
-                    if let Some(existing) = ports.iter_mut().find(|p| p.id == port.id) {
-                        *existing = port.clone();
-                    } else {
-                        ports.push(port.clone());
-                    }
-                    node.revision = next_rev;
-                    (
-                        ports
-                            .iter()
-                            .filter(|p| p.direction == PortDirection::Out)
-                            .map(|p| p.id.clone())
-                            .collect::<HashSet<_>>(),
-                        ports
-                            .iter()
-                            .filter(|p| p.direction == PortDirection::In)
-                            .map(|p| p.id.clone())
-                            .collect::<HashSet<_>>(),
-                    )
-                };
-                retain_valid_wires_for_node(&mut doc, &id, &out_set, &in_set);
-            }
-            Command::RemovePort { node_id, port_id } => {
-                let id = resolve_alias(node_id, &aliases)?;
-                let (out_set, in_set) = {
-                    let node = doc
-                        .nodes
-                        .get_mut(&id)
-                        .ok_or_else(|| GraphError::NodeNotFound(id.clone()))?;
-                    let ports: &mut Vec<Port> = match &mut node.kind {
-                        NodeKind::Block { ports, .. } | NodeKind::Subsystem { ports } => ports,
-                        _ => {
-                            return Err(GraphError::InvalidBlock {
-                                node_id: id,
-                                reason: "Node does not support ports.".to_string(),
-                            });
-                        }
-                    };
-                    let before = ports.len();
-                    ports.retain(|p| p.id != *port_id);
-                    if ports.len() == before {
-                        return Err(GraphError::InvalidBlock {
-                            node_id: id,
-                            reason: format!("Port {port_id} not found."),
-                        });
-                    }
-                    node.revision = next_rev;
-                    (
-                        ports
-                            .iter()
-                            .filter(|p| p.direction == PortDirection::Out)
-                            .map(|p| p.id.clone())
-                            .collect::<HashSet<_>>(),
-                        ports
-                            .iter()
-                            .filter(|p| p.direction == PortDirection::In)
-                            .map(|p| p.id.clone())
-                            .collect::<HashSet<_>>(),
-                    )
-                };
-                retain_valid_wires_for_node(&mut doc, &id, &out_set, &in_set);
-            }
-            Command::UpsertVariant {
-                node_id,
-                variant,
-                activate,
-            } => {
-                let id = resolve_alias(node_id, &aliases)?;
-                let mut v = variant.clone();
-                if let VariantFidelity::Linked { node_id: ref mut lid } = v.fidelity {
-                    *lid = resolve_alias(lid, &aliases)?;
-                    if *lid == id {
-                        return Err(GraphError::InvalidBlock {
-                            node_id: id,
-                            reason: format!("Variant {} cannot link to its own block.", v.id),
-                        });
-                    }
                 }
-                let node = doc
-                    .nodes
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::NodeNotFound(id.clone()))?;
-                match &mut node.kind {
-                    NodeKind::Block {
-                        variants,
-                        active_variant,
-                        ..
-                    } => {
-                        if let Some(existing) = variants.iter_mut().find(|x| x.id == v.id) {
-                            *existing = v.clone();
-                        } else {
-                            variants.push(v.clone());
-                        }
-                        if *activate {
-                            *active_variant = v.id;
-                        }
-                        node.revision = next_rev;
-                    }
-                    _ => {
-                        return Err(GraphError::InvalidBlock {
-                            node_id: id,
-                            reason: "Node is not a Block.".to_string(),
-                        });
-                    }
+                if let Some(bounds) = patch.bounds {
+                    validate_rect(&id, bounds)?;
+                    card.bounds = bounds;
+                    geometry_changed = true;
                 }
-            }
-            Command::PatchVariantLines {
-                node_id,
-                variant_id,
-                lines,
-            } => {
-                let id = resolve_alias(node_id, &aliases)?;
-                let node = doc
-                    .nodes
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::NodeNotFound(id.clone()))?;
-                match &mut node.kind {
-                    NodeKind::Block { variants, .. } => {
-                        let v = variants
-                            .iter_mut()
-                            .find(|x| x.id == *variant_id)
-                            .ok_or_else(|| GraphError::InvalidBlock {
-                                node_id: id.clone(),
-                                reason: format!("Unknown variant {variant_id}."),
-                            })?;
-                        v.lines = lines.clone();
-                        node.revision = next_rev;
-                    }
-                    _ => {
-                        return Err(GraphError::InvalidBlock {
-                            node_id: id,
-                            reason: "Node is not a Block.".to_string(),
-                        });
-                    }
+                if let Some(visual_patch) = &patch.visual {
+                    card.visual = visual_patch.clone();
                 }
-            }
-            Command::RemoveVariant {
-                node_id,
-                variant_id,
-            } => {
-                let id = resolve_alias(node_id, &aliases)?;
-                let node = doc
-                    .nodes
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::NodeNotFound(id.clone()))?;
-                match &mut node.kind {
-                    NodeKind::Block {
-                        variants,
-                        active_variant,
-                        ..
-                    } => {
-                        if variants.len() <= 1 {
-                            return Err(GraphError::InvalidBlock {
-                                node_id: id,
-                                reason: "Cannot remove the last variant of a block.".to_string(),
-                            });
-                        }
-                        let before = variants.len();
-                        variants.retain(|v| v.id != *variant_id);
-                        if variants.len() == before {
-                            return Err(GraphError::InvalidBlock {
-                                node_id: id,
-                                reason: format!("Unknown variant {variant_id}."),
-                            });
-                        }
-                        if active_variant == variant_id {
-                            *active_variant = variants[0].id.clone();
-                        }
-                        node.revision = next_rev;
+                if let Some(model_patch) = &patch.model {
+                    let mut next_model = model_patch.clone();
+                    if let Some(m) = &mut next_model {
+                        resolve_model_aliases(m, &aliases)?;
+                        validate_model(&id, m)?;
                     }
-                    _ => {
-                        return Err(GraphError::InvalidBlock {
-                            node_id: id,
-                            reason: "Node is not a Block.".to_string(),
-                        });
-                    }
+                    card.model = next_model;
                 }
+                if let Some(data_patch) = &patch.data {
+                    card.data = data_patch.clone();
+                }
+                card.revision = next_rev;
             }
-            Command::DeleteNodes { node_ids } => {
+            Command::DeleteCards { card_ids } => {
                 let mut to_remove = HashSet::new();
-                for raw_id in node_ids {
+                for raw_id in card_ids {
                     let id = resolve_alias(raw_id, &aliases)?;
-                    if !doc.nodes.contains_key(&id) {
-                        return Err(GraphError::NodeNotFound(id));
+                    if !doc.cards.contains_key(&id) {
+                        return Err(GraphError::CardNotFound(id));
                     }
                     to_remove.insert(id);
                 }
                 for id in &to_remove {
-                    doc.nodes.remove(id);
+                    doc.cards.remove(id);
                 }
-                // Unparent children of deleted subsystems
-                for node in doc.nodes.values_mut() {
-                    if let Some(pid) = &node.parent_id {
+                // Unparent children of deleted cards
+                for card in doc.cards.values_mut() {
+                    if let Some(pid) = &card.parent_id {
                         if to_remove.contains(pid) {
-                            node.parent_id = None;
-                            node.revision = next_rev;
+                            card.parent_id = None;
+                            card.revision = next_rev;
                         }
                     }
                 }
-                // Auto-clean incident wires and prune derivation edges
-                let mut dead_edges = Vec::new();
-                for (eid, edge) in &mut doc.edges {
-                    match edge {
-                        Edge::Wire {
-                            from_node, to_node, ..
-                        } => {
-                            if to_remove.contains(from_node) || to_remove.contains(to_node) {
-                                dead_edges.push(eid.clone());
-                            }
-                        }
-                        Edge::Derivation {
-                            sources, targets, ..
-                        } => {
-                            sources.retain(|s| !to_remove.contains(&s.node_id));
-                            targets.retain(|t| !to_remove.contains(t));
-                            if sources.is_empty() || targets.is_empty() {
-                                dead_edges.push(eid.clone());
-                            }
-                        }
-                    }
-                }
-                for eid in dead_edges {
-                    doc.edges.remove(&eid);
-                }
-                for design in doc.designs.values_mut() {
-                    design.selections.retain(|nid, _| !to_remove.contains(nid));
+                // Auto-clean incident links
+                doc.links.retain(|_, link| {
+                    !to_remove.contains(link.from.card_id())
+                        && !to_remove.contains(link.to.card_id())
+                });
+                // Prune case references
+                for case in &mut doc.cases {
+                    case.tab_selections.retain(|cid, _| !to_remove.contains(cid));
+                    case.muted_cards.retain(|cid| !to_remove.contains(cid));
+                    case.active_counts.retain(|cid, _| !to_remove.contains(cid));
                 }
                 geometry_changed = true;
             }
-            Command::AddEdge { edge, alias } => {
-                let mut e = edge.clone();
-                let eid = match &mut e {
-                    Edge::Wire {
-                        id,
-                        from_node,
-                        from_port,
-                        to_node,
-                        to_port,
-                        ..
-                    } => {
-                        if id.trim().is_empty() {
-                            *id = gen_id("e", next_seq, |cand| doc.edges.contains_key(cand));
-                        }
-                        *from_node = resolve_alias(from_node, &aliases)?;
-                        *to_node = resolve_alias(to_node, &aliases)?;
-                        validate_wire(&doc, id, from_node, from_port, to_node, to_port)?;
-                        id.clone()
-                    }
-                    Edge::Derivation {
-                        id,
-                        sources,
-                        targets,
-                        ..
-                    } => {
-                        if id.trim().is_empty() {
-                            *id = gen_id("e", next_seq, |cand| doc.edges.contains_key(cand));
-                        }
-                        let mut resolved_sources = Vec::with_capacity(sources.len());
-                        for src in sources.iter() {
-                            let sid = resolve_alias(&src.node_id, &aliases)?;
-                            let node = doc
-                                .nodes
-                                .get(&sid)
-                                .ok_or_else(|| GraphError::NodeNotFound(sid.clone()))?;
-                            let pinned = if src.pinned_revision == 0 {
-                                node.revision
-                            } else {
-                                src.pinned_revision
-                            };
-                            resolved_sources.push(PinnedSource {
-                                node_id: sid,
-                                pinned_revision: pinned,
-                            });
-                        }
-                        *sources = resolved_sources;
-                        for tgt in targets.iter_mut() {
-                            *tgt = resolve_alias(tgt, &aliases)?;
-                            if !doc.nodes.contains_key(tgt) {
-                                return Err(GraphError::NodeNotFound(tgt.clone()));
-                            }
-                        }
-                        if sources.is_empty() || targets.is_empty() {
-                            return Err(GraphError::InvalidDerivation(
-                                "Derivation edge requires at least one source and one target."
-                                    .to_string(),
-                            ));
-                        }
-                        id.clone()
-                    }
-                };
-                if doc.edges.contains_key(&eid) {
-                    return Err(GraphError::DuplicateEdge(eid));
-                }
-                if let Some(a) = alias {
-                    aliases.insert(a.clone(), eid.clone());
-                }
-                doc.edges.insert(eid, e);
-            }
-            Command::DeleteEdges { edge_ids } => {
-                for raw_id in edge_ids {
-                    let eid = resolve_alias(raw_id, &aliases)?;
-                    if doc.edges.remove(&eid).is_none() {
-                        return Err(GraphError::EdgeNotFound(eid));
-                    }
-                }
-            }
-            Command::SetCorner { corner_id } => {
-                if !doc.corners.iter().any(|c| c.id == *corner_id) {
-                    return Err(GraphError::CornerNotFound(corner_id.clone()));
-                }
-                doc.active_corner = corner_id.clone();
-            }
-            Command::UpsertCorner {
-                corner_id,
-                name,
-                parent_id,
-            } => {
-                if let Some(pid) = parent_id {
-                    if pid == corner_id {
-                        return Err(GraphError::InvalidCorner(
-                            "Corner cannot be its own parent.".to_string(),
-                        ));
-                    }
-                    if !doc.corners.iter().any(|c| c.id == *pid) {
-                        return Err(GraphError::CornerNotFound(pid.clone()));
-                    }
-                }
-                if let Some(existing) = doc.corners.iter_mut().find(|c| c.id == *corner_id) {
-                    existing.name = name.clone();
-                    existing.parent_id = parent_id.clone();
-                } else {
-                    doc.corners.push(Corner {
-                        id: corner_id.clone(),
-                        name: name.clone(),
-                        parent_id: parent_id.clone(),
-                        overrides: BTreeMap::new(),
+            Command::SetActiveTab { card_id, tab_id } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
+                    card_id: id.clone(),
+                    reason: "Card has no model layer.".to_string(),
+                })?;
+                if !model.tabs.iter().any(|t| t.id == *tab_id) {
+                    return Err(GraphError::InvalidModel {
+                        card_id: id,
+                        reason: format!("Unknown tab {tab_id}."),
                     });
                 }
-                validate_corner_acyclic(&doc.corners)?;
+                model.active_tab = tab_id.clone();
+                card.revision = next_rev;
             }
-            Command::UpsertCornerOverride {
-                corner_id,
-                name,
-                parent_id,
+            Command::UpsertTab {
+                card_id,
+                tab,
+                activate,
+            } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let mut t = tab.clone();
+                if let TabFidelity::Linked {
+                    card_id: ref mut lid,
+                } = t.fidelity
+                {
+                    *lid = resolve_alias(lid, &aliases)?;
+                    if *lid == id {
+                        return Err(GraphError::InvalidModel {
+                            card_id: id,
+                            reason: format!("Tab {} cannot link to its own card.", t.id),
+                        });
+                    }
+                }
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let model = card.model.get_or_insert_with(|| ModelLayer {
+                    tabs: Vec::new(),
+                    active_tab: t.id.clone(),
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                });
+                if let Some(existing) = model.tabs.iter_mut().find(|x| x.id == t.id) {
+                    *existing = t.clone();
+                } else {
+                    model.tabs.push(t.clone());
+                }
+                if *activate || model.tabs.len() == 1 {
+                    model.active_tab = t.id;
+                }
+                card.revision = next_rev;
+            }
+            Command::PatchTabLines {
+                card_id,
+                tab_id,
+                lines,
+            } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
+                    card_id: id.clone(),
+                    reason: "Card has no model layer.".to_string(),
+                })?;
+                let tab = model
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == *tab_id)
+                    .ok_or_else(|| GraphError::InvalidModel {
+                        card_id: id.clone(),
+                        reason: format!("Unknown tab {tab_id}."),
+                    })?;
+                tab.lines = lines.clone();
+                card.revision = next_rev;
+            }
+            Command::RemoveTab { card_id, tab_id } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
+                    card_id: id.clone(),
+                    reason: "Card has no model layer.".to_string(),
+                })?;
+                if model.tabs.len() <= 1 {
+                    return Err(GraphError::InvalidModel {
+                        card_id: id,
+                        reason: "Cannot remove the last tab of a model.".to_string(),
+                    });
+                }
+                let before = model.tabs.len();
+                model.tabs.retain(|t| t.id != *tab_id);
+                if model.tabs.len() == before {
+                    return Err(GraphError::InvalidModel {
+                        card_id: id,
+                        reason: format!("Unknown tab {tab_id}."),
+                    });
+                }
+                if model.active_tab == *tab_id {
+                    model.active_tab = model.tabs[0].id.clone();
+                }
+                card.revision = next_rev;
+            }
+            Command::SetSymbolMeta {
+                card_id,
                 symbol,
-                expression,
+                meta,
             } => {
-                if let Some(pid) = parent_id {
-                    if pid == corner_id {
-                        return Err(GraphError::InvalidCorner(
-                            "Corner cannot be its own parent.".to_string(),
-                        ));
-                    }
-                    if !doc.corners.iter().any(|c| c.id == *pid) {
-                        return Err(GraphError::CornerNotFound(pid.clone()));
+                let id = resolve_alias(card_id, &aliases)?;
+                if let Some(u) = &meta.unit {
+                    if !is_valid_unit(u) {
+                        return Err(GraphError::InvalidModel {
+                            card_id: id,
+                            reason: format!("Unsupported unit '{u}' on symbol {symbol}."),
+                        });
                     }
                 }
-                let corner = if let Some(c) = doc.corners.iter_mut().find(|c| c.id == *corner_id) {
-                    if let Some(n) = name {
-                        c.name = n.clone();
-                    }
-                    if parent_id.is_some() {
-                        c.parent_id = parent_id.clone();
-                    }
-                    c
-                } else {
-                    doc.corners.push(Corner {
-                        id: corner_id.clone(),
-                        name: name.clone().unwrap_or_else(|| corner_id.clone()),
-                        parent_id: parent_id.clone(),
-                        overrides: BTreeMap::new(),
-                    });
-                    doc.corners.last_mut().unwrap()
-                };
-                if expression.trim().is_empty() {
-                    corner.overrides.remove(symbol);
-                } else {
-                    if expression.contains(['=', '<', '>', '≤', '≥']) {
-                        return Err(GraphError::InvalidCorner(format!(
-                            "Corner override for {symbol} must be a value expression without relation operators."
-                        )));
-                    }
-                    corner.overrides.insert(symbol.clone(), expression.clone());
-                }
-                validate_corner_acyclic(&doc.corners)?;
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
+                    card_id: id.clone(),
+                    reason: "Card has no model layer.".to_string(),
+                })?;
+                model.symbols.insert(symbol.clone(), meta.clone());
+                card.revision = next_rev;
             }
-            Command::DeleteCorner { corner_id } => {
-                if doc.corners.len() <= 1 {
-                    return Err(GraphError::InvalidCorner(
-                        "Cannot delete the last remaining corner.".to_string(),
+            Command::SetMuted { card_id, muted } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                card.muted = *muted;
+                card.revision = next_rev;
+            }
+            Command::SetTags { card_id, tags } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                card.tags = tags.clone();
+                card.revision = next_rev;
+            }
+            Command::SetPlanes { card_id, planes } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                card.planes = *planes;
+                card.revision = next_rev;
+            }
+            Command::SetCount {
+                card_id,
+                count,
+                active_count,
+            } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                if !count.is_finite() || *count < 0.0 {
+                    return Err(GraphError::InvalidModel {
+                        card_id: id,
+                        reason: "Card count must be finite and non-negative.".to_string(),
+                    });
+                }
+                if let Some(ac) = active_count {
+                    if !ac.is_finite() || *ac < 0.0 {
+                        return Err(GraphError::InvalidModel {
+                            card_id: id,
+                            reason: "Card activeCount must be finite and non-negative.".to_string(),
+                        });
+                    }
+                }
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                card.count = *count;
+                card.active_count = *active_count;
+                card.revision = next_rev;
+            }
+            Command::AddLink { link, alias } => {
+                let mut l = link.clone();
+                if l.id.trim().is_empty() {
+                    l.id = gen_id("l", next_seq, |cand| doc.links.contains_key(cand));
+                }
+                if doc.links.contains_key(&l.id) {
+                    return Err(GraphError::DuplicateLink(l.id));
+                }
+                resolve_anchor_alias(&mut l.from, &aliases)?;
+                resolve_anchor_alias(&mut l.to, &aliases)?;
+                if !doc.cards.contains_key(l.from.card_id()) {
+                    return Err(GraphError::CardNotFound(l.from.card_id().to_string()));
+                }
+                if !doc.cards.contains_key(l.to.card_id()) {
+                    return Err(GraphError::CardNotFound(l.to.card_id().to_string()));
+                }
+                if matches!(l.kind, LinkKind::Flow { .. })
+                    && l.from.card_id() == l.to.card_id()
+                {
+                    return Err(GraphError::InvalidLink(
+                        "Self-loop flow link on the same card is not allowed.".to_string(),
                     ));
                 }
-                if doc
-                    .corners
-                    .iter()
-                    .any(|c| c.parent_id.as_deref() == Some(corner_id.as_str()))
+                if let LinkKind::Provenance {
+                    ref mut pinned_revision,
+                    ..
+                } = l.kind
                 {
-                    return Err(GraphError::InvalidCorner(format!(
-                        "Corner {corner_id} is referenced as a parent by another corner."
-                    )));
+                    if *pinned_revision == 0 {
+                        *pinned_revision = doc.cards[l.from.card_id()].revision;
+                    }
                 }
-                let before = doc.corners.len();
-                doc.corners.retain(|c| c.id != *corner_id);
-                if doc.corners.len() == before {
-                    return Err(GraphError::CornerNotFound(corner_id.clone()));
+                if let Some(a) = alias {
+                    aliases.insert(a.clone(), l.id.clone());
                 }
-                if doc.active_corner == *corner_id {
-                    doc.active_corner = doc.corners[0].id.clone();
+                doc.links.insert(l.id.clone(), l);
+            }
+            Command::SetLinkMuted { link_id, muted } => {
+                let id = resolve_alias(link_id, &aliases)?;
+                let link = doc
+                    .links
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::LinkNotFound(id.clone()))?;
+                link.muted = *muted;
+            }
+            Command::DeleteLinks { link_ids } => {
+                for raw_id in link_ids {
+                    let id = resolve_alias(raw_id, &aliases)?;
+                    if doc.links.remove(&id).is_none() {
+                        return Err(GraphError::LinkNotFound(id));
+                    }
                 }
             }
-            Command::SaveDesign {
-                id,
-                name,
-                selections,
-                note,
-            } => {
-                let did = if id.trim().is_empty() {
-                    gen_id("d", next_seq, |cand| doc.designs.contains_key(cand))
+            Command::UpsertCase { case } => {
+                let mut c = case.clone();
+                for (sym, expr) in &c.overrides {
+                    if expr.contains(['=', '<', '>', '≤', '≥']) {
+                        return Err(GraphError::InvalidCase(format!(
+                            "Case override for {sym} must be a value expression without relation operators."
+                        )));
+                    }
+                }
+                // Resolve aliases in tab_selections, muted_cards, active_counts
+                let mut resolved_tabs = BTreeMap::new();
+                for (cid, tid) in c.tab_selections {
+                    resolved_tabs.insert(resolve_alias(&cid, &aliases)?, tid);
+                }
+                c.tab_selections = resolved_tabs;
+                let mut resolved_muted = Vec::with_capacity(c.muted_cards.len());
+                for cid in c.muted_cards {
+                    resolved_muted.push(resolve_alias(&cid, &aliases)?);
+                }
+                c.muted_cards = resolved_muted;
+                let mut resolved_counts = BTreeMap::new();
+                for (cid, cnt) in c.active_counts {
+                    resolved_counts.insert(resolve_alias(&cid, &aliases)?, cnt);
+                }
+                c.active_counts = resolved_counts;
+
+                if let Some(existing) = doc.cases.iter_mut().find(|x| x.id == c.id) {
+                    *existing = c;
                 } else {
-                    id.clone()
-                };
-                let resolved_selections = match selections {
-                    Some(map) => {
-                        let mut out = BTreeMap::new();
-                        for (raw_nid, vid) in map {
-                            let nid = resolve_alias(raw_nid, &aliases)?;
-                            let node = doc
-                                .nodes
-                                .get(&nid)
-                                .ok_or_else(|| GraphError::NodeNotFound(nid.clone()))?;
-                            match &node.kind {
-                                NodeKind::Block { variants, .. } => {
-                                    if !variants.iter().any(|v| v.id == *vid) {
-                                        return Err(GraphError::InvalidBlock {
-                                            node_id: nid,
-                                            reason: format!("Unknown variant {vid}."),
-                                        });
-                                    }
-                                    out.insert(nid, vid.clone());
-                                }
-                                _ => {
-                                    return Err(GraphError::InvalidBlock {
-                                        node_id: nid,
-                                        reason: "Design selections may only target Block nodes."
-                                            .to_string(),
-                                    });
-                                }
-                            }
-                        }
-                        out
-                    }
-                    None => {
-                        let mut out = BTreeMap::new();
-                        for (nid, node) in &doc.nodes {
-                            if let NodeKind::Block { active_variant, .. } = &node.kind {
-                                out.insert(nid.clone(), active_variant.clone());
-                            }
-                        }
-                        out
-                    }
-                };
-                doc.designs.insert(
-                    did.clone(),
-                    Design {
-                        id: did,
-                        name: name.clone(),
-                        selections: resolved_selections,
-                        note: note.clone(),
-                    },
-                );
+                    doc.cases.push(c);
+                }
             }
-            Command::ApplyDesign { design_id } => {
-                let design = doc
-                    .designs
-                    .get(design_id)
-                    .ok_or_else(|| GraphError::DesignNotFound(design_id.clone()))?
+            Command::SetActiveCases { case_ids } => {
+                for cid in case_ids {
+                    if !doc.cases.iter().any(|c| c.id == *cid) {
+                        return Err(GraphError::CaseNotFound(cid.clone()));
+                    }
+                }
+                doc.active_cases = case_ids.clone();
+            }
+            Command::AdoptCase { case_id } => {
+                let case = doc
+                    .cases
+                    .iter()
+                    .find(|c| c.id == *case_id)
+                    .ok_or_else(|| GraphError::CaseNotFound(case_id.clone()))?
                     .clone();
-                for (nid, vid) in &design.selections {
-                    if let Some(node) = doc.nodes.get_mut(nid) {
-                        if let NodeKind::Block {
-                            variants,
-                            active_variant,
-                            ..
-                        } = &mut node.kind
-                        {
-                            if variants.iter().any(|v| v.id == *vid) {
-                                *active_variant = vid.clone();
-                                node.revision = next_rev;
+                for (cid, tid) in &case.tab_selections {
+                    if let Some(card) = doc.cards.get_mut(cid) {
+                        if let Some(model) = &mut card.model {
+                            if model.tabs.iter().any(|t| t.id == *tid) {
+                                model.active_tab = tid.clone();
+                                card.revision = next_rev;
                             }
                         }
                     }
                 }
-            }
-            Command::DeleteDesign { design_id } => {
-                if doc.designs.remove(design_id).is_none() {
-                    return Err(GraphError::DesignNotFound(design_id.clone()));
+                for cid in &case.muted_cards {
+                    if let Some(card) = doc.cards.get_mut(cid) {
+                        card.muted = true;
+                        card.revision = next_rev;
+                    }
+                }
+                for (cid, &ac) in &case.active_counts {
+                    if let Some(card) = doc.cards.get_mut(cid) {
+                        card.active_count = Some(ac);
+                        card.revision = next_rev;
+                    }
+                }
+                for added_card in &case.added_cards {
+                    let mut c = added_card.clone();
+                    c.revision = next_rev;
+                    doc.cards.insert(c.id.clone(), c);
+                    geometry_changed = true;
+                }
+                for added_link in &case.added_links {
+                    doc.links.insert(added_link.id.clone(), added_link.clone());
+                }
+                if let Some(existing) = doc.cases.iter_mut().find(|c| c.id == *case_id) {
+                    existing.status = CaseStatus::Adopted;
                 }
             }
-            Command::AttachMarkup { node_id, strokes } => {
-                let id = resolve_alias(node_id, &aliases)?;
-                let node = doc
-                    .nodes
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::NodeNotFound(id.clone()))?;
-                node.markup.extend(strokes.iter().cloned());
-                node.revision = next_rev;
+            Command::DeleteCase { case_id } => {
+                if doc.cases.len() <= 1 {
+                    return Err(GraphError::InvalidCase(
+                        "Cannot delete the last remaining case.".to_string(),
+                    ));
+                }
+                let before = doc.cases.len();
+                doc.cases.retain(|c| c.id != *case_id);
+                if doc.cases.len() == before {
+                    return Err(GraphError::CaseNotFound(case_id.clone()));
+                }
+                doc.active_cases.retain(|id| id != case_id);
+                if doc.active_cases.is_empty() {
+                    doc.active_cases.push(doc.cases[0].id.clone());
+                }
             }
-            Command::ClearMarkup { node_id } => {
-                let id = resolve_alias(node_id, &aliases)?;
-                let node = doc
-                    .nodes
+            Command::AttachMarkup { card_id, strokes } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let card = doc
+                    .cards
                     .get_mut(&id)
-                    .ok_or_else(|| GraphError::NodeNotFound(id.clone()))?;
-                node.markup.clear();
-                node.revision = next_rev;
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                card.markup.extend(strokes.iter().cloned());
+                card.revision = next_rev;
+            }
+            Command::ClearMarkup { card_id } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                card.markup.clear();
+                card.revision = next_rev;
             }
         }
     }
@@ -730,62 +521,6 @@ pub fn execute_batch(
             geometry_changed,
         },
     ))
-}
-
-fn retain_valid_wires_for_node(
-    doc: &mut Document,
-    node_id: &str,
-    out_set: &HashSet<String>,
-    in_set: &HashSet<String>,
-) {
-    doc.edges.retain(|_, edge| match edge {
-        Edge::Wire {
-            from_node,
-            from_port,
-            to_node,
-            to_port,
-            ..
-        } => {
-            let from_ok = from_node != node_id || out_set.contains(from_port);
-            let to_ok = to_node != node_id || in_set.contains(to_port);
-            from_ok && to_ok
-        }
-        Edge::Derivation { .. } => true,
-    });
-}
-
-fn validate_parent(doc: &Document, child_id: &str, parent_id: &str) -> Result<(), GraphError> {
-    if child_id == parent_id {
-        return Err(GraphError::InvalidHierarchy {
-            node_id: child_id.to_string(),
-            reason: "Node cannot be its own parent.".to_string(),
-        });
-    }
-    let parent = doc.nodes.get(parent_id).ok_or_else(|| {
-        GraphError::InvalidHierarchy {
-            node_id: child_id.to_string(),
-            reason: format!("Parent node {parent_id} not found."),
-        }
-    })?;
-    if !matches!(parent.kind, NodeKind::Subsystem { .. }) {
-        return Err(GraphError::InvalidHierarchy {
-            node_id: child_id.to_string(),
-            reason: format!("Parent node {parent_id} must be a Subsystem."),
-        });
-    }
-    // Guard against parent cycles
-    let mut cur = parent.parent_id.as_deref();
-    let mut seen = HashSet::new();
-    while let Some(pid) = cur {
-        if pid == child_id || !seen.insert(pid) {
-            return Err(GraphError::InvalidHierarchy {
-                node_id: child_id.to_string(),
-                reason: "Circular subsystem containment detected.".to_string(),
-            });
-        }
-        cur = doc.nodes.get(pid).and_then(|n| n.parent_id.as_deref());
-    }
-    Ok(())
 }
 
 fn gen_id<F>(prefix: &str, seq: &mut u64, exists: F) -> String
@@ -812,21 +547,64 @@ fn resolve_alias(raw: &str, aliases: &BTreeMap<String, String>) -> Result<String
     }
 }
 
-fn resolve_node_kind_aliases(
-    kind: &mut NodeKind,
+fn resolve_anchor_alias(
+    anchor: &mut LinkAnchor,
     aliases: &BTreeMap<String, String>,
 ) -> Result<(), GraphError> {
-    if let NodeKind::Block { variants, .. } = kind {
-        for v in variants {
-            if let VariantFidelity::Linked { node_id } = &mut v.fidelity {
-                *node_id = resolve_alias(node_id, aliases)?;
-            }
+    match anchor {
+        LinkAnchor::Card { card_id }
+        | LinkAnchor::Symbol { card_id, .. }
+        | LinkAnchor::Region { card_id, .. } => {
+            *card_id = resolve_alias(card_id, aliases)?;
         }
     }
     Ok(())
 }
 
-pub(crate) fn validate_rect(node_id: &str, r: Rect) -> Result<(), GraphError> {
+fn resolve_model_aliases(
+    model: &mut ModelLayer,
+    aliases: &BTreeMap<String, String>,
+) -> Result<(), GraphError> {
+    for t in &mut model.tabs {
+        if let TabFidelity::Linked { card_id } = &mut t.fidelity {
+            *card_id = resolve_alias(card_id, aliases)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_parent(
+    doc: &Document,
+    child_id: &str,
+    parent_id: &str,
+) -> Result<(), GraphError> {
+    if child_id == parent_id {
+        return Err(GraphError::InvalidHierarchy {
+            card_id: child_id.to_string(),
+            reason: "Card cannot be its own parent.".to_string(),
+        });
+    }
+    let parent = doc.cards.get(parent_id).ok_or_else(|| {
+        GraphError::InvalidHierarchy {
+            card_id: child_id.to_string(),
+            reason: format!("Parent card {parent_id} not found."),
+        }
+    })?;
+    let mut cur = parent.parent_id.as_deref();
+    let mut seen = HashSet::new();
+    while let Some(pid) = cur {
+        if pid == child_id || !seen.insert(pid) {
+            return Err(GraphError::InvalidHierarchy {
+                card_id: child_id.to_string(),
+                reason: "Circular subsystem containment detected.".to_string(),
+            });
+        }
+        cur = doc.cards.get(pid).and_then(|c| c.parent_id.as_deref());
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_rect(card_id: &str, r: Rect) -> Result<(), GraphError> {
     if !r.x.is_finite()
         || !r.y.is_finite()
         || !r.width.is_finite()
@@ -835,244 +613,98 @@ pub(crate) fn validate_rect(node_id: &str, r: Rect) -> Result<(), GraphError> {
         || r.height < 0.0
     {
         return Err(GraphError::InvalidRect {
-            node_id: node_id.to_string(),
+            card_id: card_id.to_string(),
         });
     }
     Ok(())
 }
 
-pub(crate) fn is_valid_port_unit(unit: &str) -> bool {
+pub(crate) fn is_valid_unit(unit: &str) -> bool {
     let trimmed = unit.trim();
     matches!(trimmed, "°C" | "degC" | "°F" | "degF") || parse_unit_expression(trimmed).is_ok()
 }
 
-pub(crate) fn validate_node_kind(node_id: &str, kind: &NodeKind) -> Result<(), GraphError> {
-    match kind {
-        NodeKind::Block {
-            ports,
-            variants,
-            active_variant,
-            ..
-        } => {
-            if variants.is_empty() {
-                return Err(GraphError::InvalidBlock {
-                    node_id: node_id.to_string(),
-                    reason: "Block must have at least one variant.".to_string(),
-                });
-            }
-            validate_ports(node_id, ports)?;
-            let mut seen_variants = HashSet::new();
-            for v in variants {
-                if !seen_variants.insert(&v.id) {
-                    return Err(GraphError::InvalidBlock {
-                        node_id: node_id.to_string(),
-                        reason: format!("Duplicate variant id {}.", v.id),
-                    });
-                }
-                if let VariantFidelity::Linked {
-                    node_id: linked_id,
-                } = &v.fidelity
-                {
-                    if linked_id == node_id {
-                        return Err(GraphError::InvalidBlock {
-                            node_id: node_id.to_string(),
-                            reason: format!("Variant {} cannot link to its own block.", v.id),
-                        });
-                    }
-                }
-            }
-            if !variants.iter().any(|v| v.id == *active_variant) {
-                return Err(GraphError::InvalidBlock {
-                    node_id: node_id.to_string(),
-                    reason: format!("Active variant {active_variant} not found."),
-                });
-            }
-        }
-        NodeKind::Subsystem { ports } => {
-            validate_ports(node_id, ports)?;
-        }
-        _ => {}
+pub(crate) fn validate_model(card_id: &str, model: &ModelLayer) -> Result<(), GraphError> {
+    if model.tabs.is_empty() {
+        return Err(GraphError::InvalidModel {
+            card_id: card_id.to_string(),
+            reason: "Model layer must have at least one tab.".to_string(),
+        });
     }
-    Ok(())
-}
-
-fn validate_ports(node_id: &str, ports: &[Port]) -> Result<(), GraphError> {
-    let mut seen_ports = HashSet::new();
-    for p in ports {
-        if !seen_ports.insert(&p.id) {
-            return Err(GraphError::InvalidBlock {
-                node_id: node_id.to_string(),
-                reason: format!("Duplicate port id {}.", p.id),
+    let mut seen_tabs = HashSet::new();
+    for t in &model.tabs {
+        if !seen_tabs.insert(&t.id) {
+            return Err(GraphError::InvalidModel {
+                card_id: card_id.to_string(),
+                reason: format!("Duplicate tab id {}.", t.id),
             });
         }
-        if !is_valid_port_unit(&p.unit) {
-            return Err(GraphError::InvalidBlock {
-                node_id: node_id.to_string(),
-                reason: format!("Unsupported unit '{}' on port {}.", p.unit, p.id),
-            });
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_wire(
-    doc: &Document,
-    _edge_id: &str,
-    from_node: &str,
-    from_port: &str,
-    to_node: &str,
-    to_port: &str,
-) -> Result<(), GraphError> {
-    if from_node == to_node {
-        return Err(GraphError::InvalidWire(
-            "Self-loop wire on the same block is not allowed.".to_string(),
-        ));
-    }
-    let src = doc
-        .nodes
-        .get(from_node)
-        .ok_or_else(|| GraphError::NodeNotFound(from_node.to_string()))?;
-    let dst = doc
-        .nodes
-        .get(to_node)
-        .ok_or_else(|| GraphError::NodeNotFound(to_node.to_string()))?;
-
-    let src_port = match &src.kind {
-        NodeKind::Block { ports, .. } | NodeKind::Subsystem { ports } => {
-            ports.iter().find(|p| p.id == from_port)
-        }
-        _ => {
-            return Err(GraphError::InvalidWire(format!(
-                "Source node {from_node} is not a Block or Subsystem."
-            )))
-        }
-    }
-    .ok_or_else(|| {
-        GraphError::InvalidWire(format!("Source port {from_port} not found on {from_node}."))
-    })?;
-    if src_port.direction != PortDirection::Out {
-        return Err(GraphError::InvalidWire(format!(
-            "Source port {from_port} on {from_node} must be an output port."
-        )));
-    }
-
-    let dst_port = match &dst.kind {
-        NodeKind::Block { ports, .. } | NodeKind::Subsystem { ports } => {
-            ports.iter().find(|p| p.id == to_port)
-        }
-        _ => {
-            return Err(GraphError::InvalidWire(format!(
-                "Target node {to_node} is not a Block or Subsystem."
-            )))
-        }
-    }
-    .ok_or_else(|| {
-        GraphError::InvalidWire(format!("Target port {to_port} not found on {to_node}."))
-    })?;
-    if dst_port.direction != PortDirection::In {
-        return Err(GraphError::InvalidWire(format!(
-            "Target port {to_port} on {to_node} must be an input port."
-        )));
-    }
-
-    for existing in doc.edges.values() {
-        if let Edge::Wire {
-            to_node: existing_to,
-            to_port: existing_port,
-            ..
-        } = existing
+        if let TabFidelity::Linked {
+            card_id: linked_id,
+        } = &t.fidelity
         {
-            if existing_to == to_node && existing_port == to_port {
-                return Err(GraphError::InvalidWire(format!(
-                    "Input port {to_port} on {to_node} already has an incoming wire."
-                )));
+            if linked_id == card_id {
+                return Err(GraphError::InvalidModel {
+                    card_id: card_id.to_string(),
+                    reason: format!("Tab {} cannot link to its own card.", t.id),
+                });
             }
         }
     }
-    Ok(())
-}
-
-pub(crate) fn validate_corner_acyclic(corners: &[Corner]) -> Result<(), GraphError> {
-    for c in corners {
-        let mut seen = HashSet::new();
-        let mut cur = Some(c.id.as_str());
-        while let Some(id) = cur {
-            if !seen.insert(id) {
-                return Err(GraphError::InvalidCorner(format!(
-                    "Circular corner inheritance involving {id}."
-                )));
+    if !model.tabs.iter().any(|t| t.id == model.active_tab) {
+        return Err(GraphError::InvalidModel {
+            card_id: card_id.to_string(),
+            reason: format!("Active tab {} not found.", model.active_tab),
+        });
+    }
+    for (sym, meta) in &model.symbols {
+        if let Some(u) = &meta.unit {
+            if !is_valid_unit(u) {
+                return Err(GraphError::InvalidModel {
+                    card_id: card_id.to_string(),
+                    reason: format!("Unsupported unit '{u}' on symbol {sym}."),
+                });
             }
-            cur = corners
-                .iter()
-                .find(|x| x.id == id)
-                .and_then(|x| x.parent_id.as_deref());
         }
     }
     Ok(())
 }
 
 pub fn compute_diff(before: &Document, after: &Document) -> ProposalDiff {
-    let mut added_nodes = Vec::new();
-    let mut updated_nodes = Vec::new();
-    let mut removed_nodes = Vec::new();
+    let mut added_cards = Vec::new();
+    let mut updated_cards = Vec::new();
+    let mut removed_cards = Vec::new();
     let mut semantic_changes = Vec::new();
 
-    for (id, node) in &after.nodes {
-        match before.nodes.get(id) {
-            None => added_nodes.push(id.clone()),
-            Some(prev) if prev != node => {
-                updated_nodes.push(id.clone());
-                if let (
-                    NodeKind::Block {
-                        ports: bp,
-                        variants: bv,
-                        active_variant: bav,
-                        ..
-                    },
-                    NodeKind::Block {
-                        ports: ap,
-                        variants: av,
-                        active_variant: aav,
-                        ..
-                    },
-                ) = (&prev.kind, &node.kind)
-                {
-                    if bav != aav {
-                        semantic_changes.push(SemanticChange::VariantSwitched {
-                            node_id: id.clone(),
-                            from_variant: bav.clone(),
-                            to_variant: aav.clone(),
+    for (id, card) in &after.cards {
+        match before.cards.get(id) {
+            None => added_cards.push(id.clone()),
+            Some(prev) if prev != card => {
+                updated_cards.push(id.clone());
+                if prev.muted != card.muted {
+                    semantic_changes.push(SemanticChange::CardMuted {
+                        card_id: id.clone(),
+                        muted: card.muted,
+                    });
+                }
+                if let (Some(bm), Some(am)) = (&prev.model, &card.model) {
+                    if bm.active_tab != am.active_tab {
+                        semantic_changes.push(SemanticChange::TabSwitched {
+                            card_id: id.clone(),
+                            from_tab: bm.active_tab.clone(),
+                            to_tab: am.active_tab.clone(),
                         });
                     }
-                    for v_after in av {
-                        if let Some(v_before) = bv.iter().find(|x| x.id == v_after.id) {
-                            if v_before.lines != v_after.lines {
+                    for t_after in &am.tabs {
+                        if let Some(t_before) = bm.tabs.iter().find(|x| x.id == t_after.id) {
+                            if t_before.lines != t_after.lines {
                                 semantic_changes.push(SemanticChange::LinesChanged {
-                                    node_id: id.clone(),
-                                    variant_id: v_after.id.clone(),
-                                    before: v_before.lines.clone(),
-                                    after: v_after.lines.clone(),
+                                    card_id: id.clone(),
+                                    tab_id: t_after.id.clone(),
+                                    before: t_before.lines.clone(),
+                                    after: t_after.lines.clone(),
                                 });
                             }
-                        }
-                    }
-                    let before_port_ids: HashSet<&str> = bp.iter().map(|p| p.id.as_str()).collect();
-                    let after_port_ids: HashSet<&str> = ap.iter().map(|p| p.id.as_str()).collect();
-                    for p in ap {
-                        if !before_port_ids.contains(p.id.as_str()) {
-                            semantic_changes.push(SemanticChange::PortAdded {
-                                node_id: id.clone(),
-                                port_id: p.id.clone(),
-                                port_name: p.name.clone(),
-                            });
-                        }
-                    }
-                    for p in bp {
-                        if !after_port_ids.contains(p.id.as_str()) {
-                            semantic_changes.push(SemanticChange::PortRemoved {
-                                node_id: id.clone(),
-                                port_id: p.id.clone(),
-                            });
                         }
                     }
                 }
@@ -1080,29 +712,29 @@ pub fn compute_diff(before: &Document, after: &Document) -> ProposalDiff {
             _ => {}
         }
     }
-    for id in before.nodes.keys() {
-        if !after.nodes.contains_key(id) {
-            removed_nodes.push(id.clone());
+    for id in before.cards.keys() {
+        if !after.cards.contains_key(id) {
+            removed_cards.push(id.clone());
         }
     }
 
-    let before_edges: BTreeSet<&String> = before.edges.keys().collect();
-    let after_edges: BTreeSet<&String> = after.edges.keys().collect();
-    let added_edges = after_edges
-        .difference(&before_edges)
+    let before_links: BTreeSet<&String> = before.links.keys().collect();
+    let after_links: BTreeSet<&String> = after.links.keys().collect();
+    let added_links = after_links
+        .difference(&before_links)
         .map(|s| (*s).clone())
         .collect();
-    let removed_edges = before_edges
-        .difference(&after_edges)
+    let removed_links = before_links
+        .difference(&after_links)
         .map(|s| (*s).clone())
         .collect();
 
     ProposalDiff {
-        added_nodes,
-        updated_nodes,
-        removed_nodes,
-        added_edges,
-        removed_edges,
+        added_cards,
+        updated_cards,
+        removed_cards,
+        added_links,
+        removed_links,
         semantic_changes,
     }
 }

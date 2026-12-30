@@ -1,25 +1,19 @@
 //! Non-executable `.manifold` v2 ZIP archive reader and writer.
-//!
-//! Archive layout:
-//! - `manifest.json` (`{ "format": "manifold-v2", "version": 2 }`)
-//! - `document.json` (serialized `Document`)
-//! - `assets/<sha256>` (content-addressed binary assets verified on load)
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read, Write};
 
-use manifold_protocol::{AssetHash, Document, Edge, NodeKind, PortDirection};
+use manifold_protocol::{AssetHash, Document, VisualLayer};
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::commands::{validate_corner_acyclic, validate_node_kind, validate_rect};
+use crate::commands::{validate_model, validate_rect};
 use crate::{sha256_hex, GraphError};
 
-const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB per entry
-const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB total decompressed archive cap
+const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 4096;
-
 const ARCHIVE_FORMAT_VERSION: u32 = 2;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -62,15 +56,15 @@ pub fn write_archive(
     zip.write_all(&doc_json)
         .map_err(|e| GraphError::Archive(e.to_string()))?;
 
-    let referenced_assets: HashSet<&str> = doc
-        .assets
-        .keys()
-        .map(String::as_str)
-        .chain(doc.nodes.values().filter_map(|n| match &n.kind {
-            NodeKind::Media { asset, .. } | NodeKind::Data { asset, .. } => Some(asset.as_str()),
-            _ => None,
-        }))
-        .collect();
+    let mut referenced_assets: HashSet<&str> = doc.assets.keys().map(String::as_str).collect();
+    for card in doc.cards.values() {
+        if let Some(VisualLayer::Media { asset, .. }) = &card.visual {
+            referenced_assets.insert(asset.as_str());
+        }
+        if let Some(data) = &card.data {
+            referenced_assets.insert(data.asset.as_str());
+        }
+    }
 
     let store_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     for (hash, bytes) in assets {
@@ -93,7 +87,6 @@ pub fn write_archive(
 pub fn read_archive(bytes: &[u8]) -> Result<(Document, BTreeMap<AssetHash, Vec<u8>>), GraphError> {
     let cursor = Cursor::new(bytes);
     let mut zip = ZipArchive::new(cursor).map_err(|e| GraphError::Archive(e.to_string()))?;
-
     if zip.len() > MAX_ARCHIVE_ENTRIES {
         return Err(GraphError::Archive(format!(
             "Archive has {} entries, exceeding limit of {MAX_ARCHIVE_ENTRIES}.",
@@ -181,98 +174,53 @@ fn validate_loaded_document(
     doc: &Document,
     assets: &BTreeMap<AssetHash, Vec<u8>>,
 ) -> Result<(), GraphError> {
-    if doc.corners.is_empty() {
+    if doc.cases.is_empty() {
         return Err(GraphError::Archive(
-            "Document must define at least one operating corner.".to_string(),
+            "Document must define at least one Case.".to_string(),
         ));
     }
-    if !doc.corners.iter().any(|c| c.id == doc.active_corner) {
-        return Err(GraphError::Archive(format!(
-            "Active corner '{}' does not exist in document.",
-            doc.active_corner
-        )));
-    }
-    validate_corner_acyclic(&doc.corners)?;
-
-    for (key, node) in &doc.nodes {
-        if key != &node.id {
+    for (key, card) in &doc.cards {
+        if key != &card.id {
             return Err(GraphError::Archive(format!(
-                "Node map key '{key}' does not match node.id '{}'.",
-                node.id
+                "Card map key '{key}' does not match card.id '{}'.",
+                card.id
             )));
         }
-        validate_rect(&node.id, node.bounds)?;
-        validate_node_kind(&node.id, &node.kind)?;
-        match &node.kind {
-            NodeKind::Media { asset, .. } | NodeKind::Data { asset, .. }
-                if !assets.contains_key(asset) =>
-            {
+        validate_rect(&card.id, card.bounds)?;
+        if let Some(model) = &card.model {
+            validate_model(&card.id, model)?;
+        }
+        if let Some(VisualLayer::Media { asset, .. }) = &card.visual {
+            if !assets.contains_key(asset) {
                 return Err(GraphError::Archive(format!(
-                    "Node '{}' references missing asset '{asset}'.",
-                    node.id
+                    "Card '{}' references missing media asset '{asset}'.",
+                    card.id
                 )));
             }
-            _ => {}
+        }
+        if let Some(data) = &card.data {
+            if !assets.contains_key(&data.asset) {
+                return Err(GraphError::Archive(format!(
+                    "Card '{}' references missing data asset '{}'.",
+                    card.id, data.asset
+                )));
+            }
         }
     }
-
-    let mut driven_inputs: HashSet<(&str, &str)> = HashSet::new();
-    for (key, edge) in &doc.edges {
-        match edge {
-            Edge::Wire {
-                id,
-                from_node,
-                from_port,
-                to_node,
-                to_port,
-                ..
-            } => {
-                if key != id {
-                    return Err(GraphError::Archive(format!(
-                        "Edge map key '{key}' does not match edge.id '{id}'."
-                    )));
-                }
-                if from_node == to_node {
-                    return Err(GraphError::Archive(format!(
-                        "Wire '{id}' is a self-loop on '{from_node}'."
-                    )));
-                }
-                let src = doc.nodes.get(from_node).ok_or_else(|| {
-                    GraphError::Archive(format!("Wire '{id}' references missing source '{from_node}'."))
-                })?;
-                let dst = doc.nodes.get(to_node).ok_or_else(|| {
-                    GraphError::Archive(format!("Wire '{id}' references missing target '{to_node}'."))
-                })?;
-                let src_ok = matches!(&src.kind, NodeKind::Block { ports, .. } if ports.iter().any(|p| p.id == *from_port && p.direction == PortDirection::Out));
-                let dst_ok = matches!(&dst.kind, NodeKind::Block { ports, .. } if ports.iter().any(|p| p.id == *to_port && p.direction == PortDirection::In));
-                if !src_ok || !dst_ok {
-                    return Err(GraphError::Archive(format!(
-                        "Wire '{id}' references invalid or misdirected ports."
-                    )));
-                }
-                if !driven_inputs.insert((to_node.as_str(), to_port.as_str())) {
-                    return Err(GraphError::Archive(format!(
-                        "Multiple wires drive input port '{to_port}' on '{to_node}'."
-                    )));
-                }
-            }
-            Edge::Derivation {
-                id,
-                sources,
-                targets,
-                ..
-            } => {
-                if key != id {
-                    return Err(GraphError::Archive(format!(
-                        "Edge map key '{key}' does not match edge.id '{id}'."
-                    )));
-                }
-                if sources.is_empty() || targets.is_empty() {
-                    return Err(GraphError::Archive(format!(
-                        "Derivation '{id}' must have non-empty sources and targets."
-                    )));
-                }
-            }
+    for (key, link) in &doc.links {
+        if key != &link.id {
+            return Err(GraphError::Archive(format!(
+                "Link map key '{key}' does not match link.id '{}'.",
+                link.id
+            )));
+        }
+        if !doc.cards.contains_key(link.from.card_id())
+            || !doc.cards.contains_key(link.to.card_id())
+        {
+            return Err(GraphError::Archive(format!(
+                "Link '{}' references a missing card.",
+                link.id
+            )));
         }
     }
     Ok(())

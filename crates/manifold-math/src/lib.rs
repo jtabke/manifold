@@ -9,7 +9,9 @@ pub use ast::{
     is_quantity_literal, is_unit_expression, references, BinaryOp, CheckedConstraint, Expr,
     MathError, Relation, Statement,
 };
-pub use eval::{evaluate_expr, solve_lines, Solved};
+pub use eval::{
+    evaluate_expr, evaluate_expr_draw, has_uncertainty, solve_lines, solve_lines_draw, Solved,
+};
 pub use parser::parse_statement;
 
 #[cfg(test)]
@@ -256,5 +258,30 @@ mod tests {
             let stmt = parse_statement(&format!("x = {expr}")).unwrap();
             assert!(!is_quantity_literal(&stmt.expression), "expected non-literal: {expr}");
         }
+    }
+
+    #[test]
+    fn correlated_ensemble_eliminates_interval_dependency_explosion() {
+        let lines = rows(&[
+            "R_th = 1.2 ± 0.15 K/W",
+            "R_ds = 25 mOhm ± 10%",
+            "zero_check = R_th - R_th",
+            "ratio = R_ds / (R_ds + R_ds)",
+        ]);
+        // Draw 0 (nominal), Draw 1 (-1 sigma/bound), Draw 2 (+1 sigma/bound), Draw 3..10 (quasi-random)
+        for draw in 0..10 {
+            let solved = solve_lines_draw(&lines, &BTreeMap::new(), draw, 10, 42);
+            assert!(solved.errors.is_empty(), "draw {draw}: {:?}", solved.errors);
+            // x - x == 0 identically on EVERY correlated draw!
+            assert!(solved.values["zero_check"].value.abs() < 1e-15);
+            // x / (x + x) == 0.5 identically on EVERY correlated draw!
+            assert!((solved.values["ratio"].value - 0.5).abs() < 1e-15);
+        }
+        let low = solve_lines_draw(&lines, &BTreeMap::new(), 1, 10, 42);
+        let high = solve_lines_draw(&lines, &BTreeMap::new(), 2, 10, 42);
+        assert!((low.values["R_th"].value - 1.05).abs() < 1e-12);
+        assert!((high.values["R_th"].value - 1.35).abs() < 1e-12);
+        assert!((low.values["R_ds"].value - 0.0225).abs() < 1e-12);
+        assert!((high.values["R_ds"].value - 0.0275).abs() < 1e-12);
     }
 }

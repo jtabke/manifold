@@ -32,6 +32,12 @@ pub enum Expr {
         args: Vec<Expr>,
     },
     UnaryNeg(Box<Expr>),
+    /// Nominal ± spread uncertainty literal (e.g. `1.2 ± 0.15 K/W` or `25 mOhm ± 10%`).
+    Uncertain {
+        nominal: Box<Expr>,
+        spread: Box<Expr>,
+        is_percent: bool,
+    },
     Binary {
         op: BinaryOp,
         left: Box<Expr>,
@@ -127,6 +133,12 @@ fn collect_refs(expr: &Expr, out: &mut BTreeSet<String>) {
             }
         }
         Expr::UnaryNeg(inner) => collect_refs(inner, out),
+        Expr::Uncertain {
+            nominal, spread, ..
+        } => {
+            collect_refs(nominal, out);
+            collect_refs(spread, out);
+        }
         Expr::Binary { left, right, .. } => {
             collect_refs(left, out);
             collect_refs(right, out);
@@ -169,6 +181,9 @@ pub fn is_quantity_literal(expr: &Expr) -> bool {
     }
     match expr {
         Expr::UnaryNeg(inner) => is_quantity_literal(inner),
+        Expr::Uncertain {
+            nominal, spread, ..
+        } => is_quantity_literal(nominal) && is_quantity_literal(spread),
         Expr::Binary {
             op: BinaryOp::Mul | BinaryOp::Div,
             left,

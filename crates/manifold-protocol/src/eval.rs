@@ -1,4 +1,5 @@
-//! Evaluated snapshot, tagged Value primitive, Design Matrix, and Explore query types.
+//! Evaluated snapshot, correlated `Ensemble` / `AxisSeries` Value primitives,
+//! pre-binned Canvas2D telemetry, Compare Matrix, and Explore queries.
 
 use std::collections::BTreeMap;
 
@@ -6,11 +7,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::graph::{
-    AssetHash, CornerId, DataColumn, DesignId, EdgeId, NodeId, PortId, RevId, VariantId,
-};
+use crate::graph::{AssetHash, CardId, CaseId, DataColumn, LinkId, RevId, TabId};
 
-/// Universal engineering value primitive carried on wires, symbols, and compute plugins.
+/// Universal engineering value primitive: Scalar, Correlated Ensemble (replaces naive intervals),
+/// AxisSeries (time/phase/sweep), or TableRef.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Value {
@@ -20,15 +20,21 @@ pub enum Value {
         #[serde(default)]
         absolute: bool,
     },
-    Interval {
+    /// Correlated ensemble draws indexed by a shared DrawSet (`x[k] - x[k] == 0` identically).
+    Ensemble {
         nominal: f64,
         min: f64,
         max: f64,
         unit: String,
         #[serde(default)]
         absolute: bool,
+        /// Optional compact sample draws for sparklines / PDF histograms.
+        #[serde(default)]
+        draws: Vec<f64>,
     },
-    Series {
+    AxisSeries {
+        axis: String,
+        x_values: Vec<f64>,
         values: Vec<f64>,
         unit: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -40,12 +46,12 @@ pub enum Value {
     },
 }
 
-/// Evaluation readiness state of a block (supports async out-of-process compute plugins cleanly).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum BlockStatus {
+pub enum CardStatus {
     #[default]
     Ready,
+    Muted,
     PendingPlugin {
         plugin_id: String,
         input_hash: String,
@@ -56,30 +62,27 @@ pub enum BlockStatus {
     },
 }
 
-/// Complete evaluated state of a document for a given active corner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EvaluatedSnapshot {
     #[ts(type = "number")]
     pub revision: RevId,
-    pub active_corner: CornerId,
-    pub blocks: BTreeMap<NodeId, BlockEval>,
-    pub wires: Vec<WireEval>,
+    pub active_cases: Vec<CaseId>,
+    pub cards: BTreeMap<CardId, CardEval>,
+    pub links: Vec<LinkEval>,
     pub total_gates: u32,
     pub passing_gates: u32,
     #[serde(default)]
-    pub corner_errors: BTreeMap<String, String>,
-    pub design_matrix: DesignMatrix,
-    pub stale_derivations: Vec<StaleDerivation>,
+    pub case_errors: BTreeMap<String, String>,
+    pub compare_matrix: CompareMatrix,
+    pub stale_links: Vec<StaleLink>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct PortValue {
-    pub port_id: PortId,
-    pub name: String,
-    pub unit: String,
-    pub value: Option<Value>,
+pub struct SymbolEval {
+    pub symbol: String,
+    pub value: Value,
     pub formatted: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -93,48 +96,65 @@ pub struct GateEval {
     pub pass: bool,
     pub actual_formatted: String,
     pub bound_formatted: String,
+    /// Relative margin `(bound - actual) / |bound|` for `<=` (positive = passing margin, negative = violation).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_pct: Option<f64>,
+    /// Fraction of correlated ensemble draws failing this gate (`0.0` = 100% pass, `1.0` = 100% fail).
+    #[serde(default)]
+    pub fail_prob: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary_note: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+/// Pre-binned display telemetry so immediate-mode Canvas2D only paints (zero stats in JS).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct EvaluatedQuantity {
-    pub value: Value,
-    pub formatted: String,
+pub struct CardTelemetry {
+    /// Minimum margin ratio across all gates on this card (`< 0` = failing, `>= 0` = passing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slack_ratio: Option<f64>,
+    /// Worst failure probability across gates (`0.0..=1.0`).
+    #[serde(default)]
+    pub fail_prob: f64,
+    /// Optional 0..=1 normalized sparkline points (e.g. from Sequence or Ensemble).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sparkline: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct BlockEval {
-    pub node_id: NodeId,
-    pub active_variant: VariantId,
+pub struct CardEval {
+    pub card_id: CardId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tab: Option<TabId>,
     #[serde(default)]
-    pub status: BlockStatus,
-    pub ports: BTreeMap<PortId, PortValue>,
-    pub values: BTreeMap<String, String>,
-    pub quantities: BTreeMap<String, EvaluatedQuantity>,
+    pub status: CardStatus,
+    pub symbols: BTreeMap<String, SymbolEval>,
     pub gates: Vec<GateEval>,
     pub errors: BTreeMap<u32, String>,
     pub bound_symbols: Vec<String>,
+    #[serde(default)]
+    pub telemetry: CardTelemetry,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "kebab-case")]
-pub enum WireStatus {
+pub enum LinkStatus {
     Ok,
+    Muted,
     UnitMismatch,
     MissingSource,
     Pending,
     Cycle,
+    Stale,
     Error,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct WireEval {
-    pub edge_id: EdgeId,
-    pub status: WireStatus,
+pub struct LinkEval {
+    pub link_id: LinkId,
+    pub status: LinkStatus,
     pub formatted: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -142,33 +162,23 @@ pub struct WireEval {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct CornerGateSummary {
-    pub corner_id: CornerId,
-    pub corner_name: String,
-    pub total_gates: u32,
-    pub passing_gates: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct DesignMatrixColumn {
-    pub id: DesignId,
+pub struct CompareColumn {
+    pub case_id: CaseId,
     pub name: String,
     pub total_gates: u32,
     pub passing_gates: u32,
-    pub corners: Vec<CornerGateSummary>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub enum DesignMatrixRowKind {
+pub enum CompareRowKind {
     Rollup,
     Output,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct DesignMatrixCell {
+pub struct CompareCell {
     pub formatted: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
@@ -178,36 +188,44 @@ pub struct DesignMatrixCell {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct DesignMatrixRow {
-    pub kind: DesignMatrixRowKind,
+pub struct CompareRow {
+    pub kind: CompareRowKind,
     pub label: String,
     pub unit: String,
-    pub cells: Vec<DesignMatrixCell>,
+    pub cells: Vec<CompareCell>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct DesignMatrix {
-    pub columns: Vec<DesignMatrixColumn>,
-    pub rows: Vec<DesignMatrixRow>,
+pub struct CompareMatrix {
+    pub columns: Vec<CompareColumn>,
+    pub rows: Vec<CompareRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct StaleDerivation {
-    pub edge_id: EdgeId,
-    pub source_node_id: NodeId,
+pub struct StaleLink {
+    pub link_id: LinkId,
+    pub source_card_id: CardId,
     #[ts(type = "number")]
     pub pinned_revision: RevId,
     #[ts(type = "number")]
     pub current_revision: RevId,
 }
 
-/// 1D parameter sweep result powering live `ViewKind::Plot` curves.
+/// Upstream & downstream causal cones for NX-style cross-highlighting and Focus/Isolation mode.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ImpactGraph {
+    pub focus_card_id: CardId,
+    pub upstream: Vec<CardId>,
+    pub downstream: Vec<CardId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SweepResult {
-    pub input_node_id: NodeId,
+    pub input_card_id: CardId,
     pub input_symbol: String,
     pub input_unit: String,
     pub x_values: Vec<f64>,
@@ -215,19 +233,15 @@ pub struct SweepResult {
     pub passing_gates: Vec<u32>,
 }
 
-/// Local finite-difference sensitivity of a target output with respect to an upstream free input.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SensitivityEntry {
-    pub input_node_id: NodeId,
+    pub input_card_id: CardId,
     pub input_symbol: String,
-    /// Normalized dimensionless elasticity: `(dTarget / Target) / (dInput / Input)`.
     pub elasticity: f64,
-    /// Raw partial derivative `dTarget / dInput` in SI units.
     pub derivative: f64,
 }
 
-/// 1D Goal-Seek result solving for an input value that satisfies a target gate boundary.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalSeekResult {

@@ -35,6 +35,7 @@ fn normalize_source(text: &str) -> String {
         .replace('−', "-")
         .replace("°C", "degC")
         .replace("°F", "degF")
+        .replace("+-", "±")
 }
 
 /// Parse a named statement (`Q := 800 W`, `T <= 100 °C`, `fn f(x) = x^2`).
@@ -209,6 +210,8 @@ enum Token {
     BracketUnit(String),
     Plus,
     Minus,
+    PlusMinus,
+    Percent,
     Star,
     Slash,
     Caret,
@@ -235,6 +238,15 @@ fn tokenize(body: &str) -> Result<Vec<Token>, MathError> {
             b'-' => {
                 i += 1;
                 Token::Minus
+            }
+            b'%' => {
+                i += 1;
+                Token::Percent
+            }
+            0xC2 if i + 1 < bytes.len() && bytes[i + 1] == 0xB1 => {
+                // UTF-8 encoding of '±' (U+00B1)
+                i += 2;
+                Token::PlusMinus
             }
             b'*' => {
                 i += 1;
@@ -417,7 +429,7 @@ impl Parser {
     }
 
     fn parse_sum(&mut self) -> Result<Expr, MathError> {
-        let mut left = self.parse_product()?;
+        let mut left = self.parse_uncertain()?;
         while let Some(tok) = self.peek() {
             let op = match tok {
                 Token::Plus => BinaryOp::Add,
@@ -425,12 +437,35 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
-            let right = self.parse_product()?;
+            let right = self.parse_uncertain()?;
             left = Expr::Binary {
                 op,
                 left: Box::new(left),
                 right: Box::new(right),
             };
+        }
+        Ok(left)
+    }
+
+    /// Parse `nominal ± spread` or `nominal ± pct%` (e.g. `1.2 ± 0.15 K/W`, `25 mOhm ± 10%`).
+    fn parse_uncertain(&mut self) -> Result<Expr, MathError> {
+        let left = self.parse_product()?;
+        if matches!(self.peek(), Some(Token::PlusMinus)) {
+            self.pos += 1;
+            let spread = self.parse_product()?;
+            let is_percent = if matches!(self.peek(), Some(Token::Percent)) {
+                self.pos += 1;
+                true
+            } else {
+                false
+            };
+            // If nominal is bare number and spread carries a trailing unit (e.g. `1.2 ± 0.15 K/W`),
+            // lift the unit onto the nominal value cleanly during evaluation.
+            return Ok(Expr::Uncertain {
+                nominal: Box::new(left),
+                spread: Box::new(spread),
+                is_percent,
+            });
         }
         Ok(left)
     }
@@ -680,6 +715,12 @@ fn check_deferred_functions(e: &Expr) -> Result<(), MathError> {
             "Use parentheses and arguments for {name}."
         ))),
         Expr::UnaryNeg(inner) => check_deferred_functions(inner),
+        Expr::Uncertain {
+            nominal, spread, ..
+        } => {
+            check_deferred_functions(nominal)?;
+            check_deferred_functions(spread)
+        }
         Expr::Binary { left, right, .. } => {
             check_deferred_functions(left)?;
             check_deferred_functions(right)

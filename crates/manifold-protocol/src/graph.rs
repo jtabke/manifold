@@ -1,4 +1,4 @@
-//! Core unified graph entities for Manifold v2 documents.
+//! Core 3-primitive Manifold v2 graph model: `Card` + `Link` + `Case`.
 
 use std::collections::BTreeMap;
 
@@ -8,31 +8,17 @@ use ts_rs::TS;
 
 pub type DocId = String;
 pub type RevId = u64;
-pub type NodeId = String;
-pub type EdgeId = String;
-pub type PortId = String;
-pub type VariantId = String;
-pub type CornerId = String;
-pub type DesignId = String;
+pub type CardId = String;
+pub type LinkId = String;
+pub type TabId = String;
+pub type CaseId = String;
 pub type AssetHash = String;
 
-/// Unified Manifold v2 document: one graph for media, sketches, blocks, subsystems, data, and views.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct Document {
-    pub id: DocId,
-    #[ts(type = "number")]
-    pub revision: RevId,
-    pub nodes: BTreeMap<NodeId, Node>,
-    pub edges: BTreeMap<EdgeId, Edge>,
-    pub corners: Vec<Corner>,
-    pub active_corner: CornerId,
-    pub designs: BTreeMap<DesignId, Design>,
-    pub assets: BTreeMap<AssetHash, AssetMeta>,
-    /// Forward-compatible extension bag for UI preferences, viewports, or future metadata.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[ts(type = "Record<string, unknown>")]
-    pub metadata: BTreeMap<String, serde_json::Value>,
+pub struct Point2D {
+    pub x: f64,
+    pub y: f64,
 }
 
 /// World-space bounding rectangle.
@@ -45,17 +31,56 @@ pub struct Rect {
     pub height: f64,
 }
 
-/// Visual presentation lens on a node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+/// Non-destructive visibility & opacity for each of the 3 fixed Card planes (`Base`, `Ink`, `Live`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub enum Lens {
-    #[default]
-    Source,
-    Overlay,
-    Derived,
+pub struct PlaneState {
+    pub visible: bool,
+    pub opacity: f32,
 }
 
-/// Normalized local `[u, v]` point (`0..=1` inside node bounds) for attached markup ink.
+impl Default for PlaneState {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            opacity: 1.0,
+        }
+    }
+}
+
+pub fn default_planes() -> [PlaneState; 3] {
+    [
+        PlaneState::default(),
+        PlaneState::default(),
+        PlaneState::default(),
+    ]
+}
+
+fn default_one() -> f64 {
+    1.0
+}
+
+/// Unified Manifold v2 document: `Card` + `Link` + `Case`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Document {
+    pub id: DocId,
+    #[ts(type = "number")]
+    pub revision: RevId,
+    pub cards: BTreeMap<CardId, Card>,
+    pub links: BTreeMap<LinkId, Link>,
+    pub cases: Vec<Case>,
+    /// Ordered stack of active Cases (e.g., `["nominal"]` or `["sic-option", "lunar-night"]`).
+    #[serde(default)]
+    pub active_cases: Vec<CaseId>,
+    pub assets: BTreeMap<AssetHash, AssetMeta>,
+    /// Forward-compatible extension bag for UI preferences, viewport state, or custom metadata.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(type = "Record<string, unknown>")]
+    pub metadata: BTreeMap<String, serde_json::Value>,
+}
+
+/// Normalized local `[u, v]` point (`0..=1` inside card bounds) for attached markup ink.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct MarkupPoint {
     pub u: f64,
@@ -71,56 +96,67 @@ pub struct MarkupStroke {
     pub points: Vec<MarkupPoint>,
 }
 
-/// First-class canvas node (supports hierarchical containment via `parent_id`).
+/// Primitive 1: `Card` — one spatial sheet with 3 non-destructive planes (`Base`, `Ink`, `Live`),
+/// optional visual/model/data layers, Discipline Reference Set `tags`, `muted` bypass,
+/// `count`/`active_count` multiplicity, and `parent_id` subsystem containment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct Node {
-    pub id: NodeId,
-    /// Optional parent `Subsystem` node ID for hierarchical models (`None` = root canvas).
+pub struct Card {
+    pub id: CardId,
+    /// Optional parent Card ID for zoomable `Tab` Subsystems & subtree rollups.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_id: Option<NodeId>,
+    pub parent_id: Option<CardId>,
     pub name: String,
     #[serde(default)]
     #[ts(type = "number")]
     pub revision: RevId,
     pub bounds: Rect,
+    /// Fixed 3-plane stack: `[0] = Base (Media/Sketch)`, `[1] = Ink`, `[2] = Live (Math/View)`.
+    #[serde(default = "default_planes")]
+    pub planes: [PlaneState; 3],
+    /// Multi-valued Discipline Reference Set tags (e.g. `["thermal", "power", "phase-1"]`).
     #[serde(default)]
-    pub lens: Lens,
+    pub tags: Vec<String>,
+    /// NX Suppression / Blender `M` Mute: bypasses this card's contribution without deleting it.
+    #[serde(default)]
+    pub muted: bool,
+    /// Installed unit count (e.g. `4` reactors for launch mass). Defaults to `1`.
+    #[serde(default = "default_one")]
+    pub count: f64,
+    /// Active operating unit count (e.g. `3` in an N-1 `Reactor-Out` Case). Defaults to `count`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_count: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual: Option<VisualLayer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelLayer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<DataLayer>,
     #[serde(default)]
     pub markup: Vec<MarkupStroke>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(type = "Record<string, unknown>")]
     pub metadata: BTreeMap<String, serde_json::Value>,
-    pub kind: NodeKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum NodeKind {
+pub enum VisualLayer {
     Media {
         asset: AssetHash,
         mime: String,
         natural_w: u32,
         natural_h: u32,
     },
+    /// Non-destructive cropped evidence view pointing into a source Media/PDF card.
+    Crop {
+        source_card: CardId,
+        page: u32,
+        /// Normalized `[u, v, w, h]` rectangle in `0..=1`.
+        rect: [f64; 4],
+    },
     Sketch {
         marks: Vec<SketchMark>,
-    },
-    Block {
-        ports: Vec<Port>,
-        variants: Vec<Variant>,
-        active_variant: VariantId,
-        /// When true, this block may participate in coupled feedback loops (solved via damped fixed-point).
-        #[serde(default)]
-        iterative: bool,
-    },
-    /// Hierarchical container encapsulating child nodes (`child.parent_id == Some(this.id)`).
-    Subsystem {
-        ports: Vec<Port>,
-    },
-    Data {
-        asset: AssetHash,
-        columns: Vec<DataColumn>,
     },
     View {
         view_kind: ViewKind,
@@ -166,15 +202,40 @@ pub enum SketchMark {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+/// Optional live math/plugin layer on a `Card`. Zero mandatory ports: every named symbol is wireable!
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub enum PortDirection {
-    In,
-    Out,
+pub struct ModelLayer {
+    pub tabs: Vec<Tab>,
+    pub active_tab: TabId,
+    /// Optional per-symbol metadata (unit guardrail, rollup, many-to-one bus op, Sacred lock, provenance).
+    #[serde(default)]
+    pub symbols: BTreeMap<String, SymbolMeta>,
+    /// When true, this card may participate in coupled feedback loops (solved via Tarjan SCC).
+    #[serde(default)]
+    pub iterative: bool,
 }
 
-/// Explicit aggregation rule for system-level Design Matrix rollups.
-/// Prevents intensive quantities (e.g. voltage, efficiency, temperature) from being summed blindly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum TabFidelity {
+    Equations,
+    Plugin { plugin_id: String },
+    Linked { card_id: CardId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Tab {
+    pub id: TabId,
+    pub name: String,
+    pub fidelity: TabFidelity,
+    pub lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Explicit aggregation rule for system rollups and many-to-one bus symbols.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum RollupKind {
@@ -183,37 +244,53 @@ pub enum RollupKind {
     Min,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+/// Epistemic lock preventing agents or accidental scrubs from violating human-owned safety limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct Port {
-    pub id: PortId,
-    pub name: String,
-    pub direction: PortDirection,
-    /// Declared SI or engineering unit string (e.g. `"W"`, `"kg"`, `"°C"`, `"K"`, `"1"`).
-    pub unit: String,
-    /// Optional explicit system-level rollup aggregation (`Sum`, `Max`, `Min`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rollup: Option<RollupKind>,
+pub enum SymbolLock {
+    #[default]
+    Tunable,
+    Sacred,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum VariantFidelity {
-    Budget,
-    Equations,
-    Plugin { plugin_id: String },
-    Linked { node_id: NodeId },
+pub enum Provenance {
+    Measured { asset: AssetHash },
+    Cited { reference: String },
+    Plugin { plugin_id: String, input_hash: String },
+    Estimate { author: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct Variant {
-    pub id: VariantId,
-    pub name: String,
-    pub fidelity: VariantFidelity,
-    pub lines: Vec<String>,
+pub struct SymbolMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    pub unit: Option<String>,
+    /// System-level Compare Matrix aggregation (`Sum` | `Max` | `Min`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollup: Option<RollupKind>,
+    /// Many-to-one incoming `Link` bus aggregation (`Sum` | `Max` | `Min`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bus_op: Option<RollupKind>,
+    /// Whether this symbol scales by `card.count` (e.g. `mass`) or `card.active_count` (e.g. `P_out`).
+    #[serde(default)]
+    pub scale_by: MultiplicityScale,
+    #[serde(default)]
+    pub lock: SymbolLock,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum MultiplicityScale {
+    #[default]
+    None,
+    /// Scales by installed `card.count` (e.g. launch mass stays 4× even during N-1 Reactor-Out).
+    InstalledCount,
+    /// Scales by `card.active_count` (e.g. power drops to 3× during N-1 Reactor-Out).
+    ActiveCount,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -225,66 +302,151 @@ pub struct DataColumn {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DataLayer {
+    pub asset: AssetHash,
+    pub columns: Vec<DataColumn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ViewKind {
     Plot {
         x_symbol: String,
         y_symbols: Vec<String>,
     },
+    FeasibleMap2D {
+        x_card: CardId,
+        x_symbol: String,
+        y_card: CardId,
+        y_symbol: String,
+    },
     Blueprint2D,
-    DesignMatrix,
+    CompareMatrix,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct PinnedSource {
-    pub node_id: NodeId,
-    #[ts(type = "number")]
-    pub pinned_revision: RevId,
+/// Endpoint of a `Link`: a whole Card, a named Symbol on a Card, or a cropped `[u,v,w,h]` Region.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(tag = "anchor", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum LinkAnchor {
+    Card {
+        card_id: CardId,
+    },
+    Symbol {
+        card_id: CardId,
+        symbol: String,
+    },
+    Region {
+        card_id: CardId,
+        page: u32,
+        rect: [f64; 4],
+    },
+}
+
+impl LinkAnchor {
+    pub fn card_id(&self) -> &str {
+        match self {
+            Self::Card { card_id }
+            | Self::Symbol { card_id, .. }
+            | Self::Region { card_id, .. } => card_id,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum Edge {
-    Wire {
-        id: EdgeId,
-        from_node: NodeId,
-        from_port: PortId,
-        to_node: NodeId,
-        to_port: PortId,
+pub enum LinkKind {
+    /// Live typed physical value flow (supports many-to-one bus aggregation).
+    Flow {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
-    Derivation {
-        id: EdgeId,
-        sources: Vec<PinnedSource>,
-        targets: Vec<NodeId>,
+    /// Reproducible provenance link with automatic stale detection when source card changes.
+    Provenance {
+        #[ts(type = "number")]
+        pinned_revision: RevId,
         intent: String,
     },
 }
 
-/// Operating corner (Nominal or environmental/load corner with inherited symbol overrides).
-/// Override keys may be global (`"T_amb"`) or block-scoped (`"<node_id>.T_amb"`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+/// Primitive 2: `Link` — one directed thread carrying either typed physical flow or pinned provenance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct Corner {
-    pub id: CornerId,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_id: Option<CornerId>,
+pub struct Link {
+    pub id: LinkId,
+    pub from: LinkAnchor,
+    pub to: LinkAnchor,
+    pub kind: LinkKind,
     #[serde(default)]
-    pub overrides: BTreeMap<String, String>,
+    pub muted: bool,
+    /// Optional Blender-style bus rail / reroute waypoints in world space.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waypoints: Vec<Point2D>,
 }
 
-/// Pinned system architecture configuration mapping Block NodeId -> VariantId.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct Design {
-    pub id: DesignId,
-    pub name: String,
-    pub selections: BTreeMap<NodeId, VariantId>,
+pub enum CaseStatus {
+    #[default]
+    Draft,
+    /// Staged by a human or BYO Agent for visual blink-compare & Apply / Dismiss review.
+    Proposed,
+    Adopted,
+    Archived,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SequenceStep {
+    pub case_id: CaseId,
+    /// Duration of this mission phase in seconds (e.g. `336 * 3600` for a 14-day lunar night).
+    pub duration_s: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CaseKind {
+    #[default]
+    Overlay,
+    /// Ordered mission phase sequence (e.g. `Lunar Day -> 336h Eclipse -> Recovery`) with accumulator carry-over.
+    Sequence {
+        steps: Vec<SequenceStep>,
+    },
+}
+
+/// Primitive 3: `Case` — one flat, inspectable overlay unifying Operating Corners, Design Options,
+/// Agent Proposals, and Mission Phase Sequences.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Case {
+    pub id: CaseId,
+    pub name: String,
+    #[serde(default)]
+    pub status: CaseStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub kind: CaseKind,
+    /// Global (`"T_amb"`) or card-scoped (`"<card_id>.T_amb"`) value overrides.
+    #[serde(default)]
+    pub overrides: BTreeMap<String, String>,
+    /// Card -> active TabId selections (Design Option).
+    #[serde(default)]
+    pub tab_selections: BTreeMap<CardId, TabId>,
+    /// Cards muted/suppressed in this Case (e.g. N-1 fault or phased deployment).
+    #[serde(default)]
+    pub muted_cards: Vec<CardId>,
+    /// Per-card `active_count` overrides (e.g. `Reactor-Out`: 3 of 4 reactors active).
+    #[serde(default)]
+    pub active_counts: BTreeMap<CardId, f64>,
+    /// Structural overlay: additional cards active only in this Case (e.g. rival architecture).
+    #[serde(default)]
+    pub added_cards: Vec<Card>,
+    /// Structural overlay: additional links active only in this Case.
+    #[serde(default)]
+    pub added_links: Vec<Link>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

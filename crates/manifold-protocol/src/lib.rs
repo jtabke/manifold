@@ -34,10 +34,11 @@ mod tests {
         Document::export_all(&cfg).expect("export Document");
         CommandBatch::export_all(&cfg).expect("export CommandBatch");
         DispatchResponse::export_all(&cfg).expect("export DispatchResponse");
-        RoutedWire::export_all(&cfg).expect("export RoutedWire");
+        RoutedLink::export_all(&cfg).expect("export RoutedLink");
         SnapResult::export_all(&cfg).expect("export SnapResult");
         Proposal::export_all(&cfg).expect("export Proposal");
         EvaluatedSnapshot::export_all(&cfg).expect("export EvaluatedSnapshot");
+        ImpactGraph::export_all(&cfg).expect("export ImpactGraph");
         SweepResult::export_all(&cfg).expect("export SweepResult");
         SensitivityEntry::export_all(&cfg).expect("export SensitivityEntry");
         GoalSeekResult::export_all(&cfg).expect("export GoalSeekResult");
@@ -78,7 +79,7 @@ mod tests {
         let doc_schema = schemars::schema_for!(Document);
         let batch_schema = schemars::schema_for!(CommandBatch);
         let prop_schema = schemars::schema_for!(Proposal);
-        assert!(serde_json::to_string(&doc_schema).unwrap().contains("nodes"));
+        assert!(serde_json::to_string(&doc_schema).unwrap().contains("cards"));
         assert!(serde_json::to_string(&batch_schema).unwrap().contains("commands"));
         assert!(serde_json::to_string(&prop_schema).unwrap().contains("proposalId"));
     }

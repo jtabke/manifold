@@ -2,6 +2,11 @@
 import type { DataColumn } from "./DataColumn";
 
 /**
- * Universal engineering value primitive carried on wires, symbols, and compute plugins.
+ * Universal engineering value primitive: Scalar, Correlated Ensemble (replaces naive intervals),
+ * AxisSeries (time/phase/sweep), or TableRef.
  */
-export type Value = { "kind": "scalar", value: number, unit: string, absolute: boolean, } | { "kind": "interval", nominal: number, min: number, max: number, unit: string, absolute: boolean, } | { "kind": "series", values: Array<number>, unit: string, label?: string | null, } | { "kind": "tableRef", asset: string, columns: Array<DataColumn>, };
+export type Value = { "kind": "scalar", value: number, unit: string, absolute: boolean, } | { "kind": "ensemble", nominal: number, min: number, max: number, unit: string, absolute: boolean, 
+/**
+ * Optional compact sample draws for sparklines / PDF histograms.
+ */
+draws: Array<number>, } | { "kind": "axisSeries", axis: string, xValues: Array<number>, values: Array<number>, unit: string, label?: string | null, } | { "kind": "tableRef", asset: string, columns: Array<DataColumn>, };

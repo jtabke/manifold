@@ -1,15 +1,14 @@
-//! WebAssembly bridge (`wasm-bindgen`) for running the Manifold v2 Rust engine in browsers & Node.
+//! WebAssembly bridge (`wasm-bindgen`) for running the Manifold v2 `Card + Link + Case` engine.
 
 use std::collections::BTreeMap;
 
 use manifold_eval::{
-    evaluate_active, evaluate_design_matrix, evaluate_document_with_plugins,
-    evaluate_with_overrides, infer_candidate_ports, prepare_edit, sensitivity, solve_for, sweep,
-    PluginResultStore,
+    evaluate_active, evaluate_compare_matrix, evaluate_document_with_plugins,
+    evaluate_with_overrides, prepare_edit, sensitivity, solve_for, sweep, PluginResultStore,
 };
 use manifold_graph::GraphEngine;
-use manifold_protocol::{CommandBatch, DispatchResponse, PluginEvalResponse, Rect};
-use manifold_spatial::{route_all_wires, SpatialIndex};
+use manifold_protocol::{CaseId, CommandBatch, DispatchResponse, PluginEvalResponse, Rect};
+use manifold_spatial::{route_all_links, SpatialIndex};
 use manifold_units::Quantity;
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
@@ -17,7 +16,7 @@ use wasm_bindgen::prelude::*;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TransientOverride {
-    node_id: String,
+    card_id: String,
     symbol: String,
     value: f64,
     unit: String,
@@ -73,34 +72,56 @@ impl WasmEngine {
             .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// Full evaluation (active corner + Design Matrix + stale derivations).
+    /// Full evaluation (active Cases + Compare Matrix + stale links).
     #[wasm_bindgen(js_name = evaluateJson)]
-    pub fn evaluate_json(&self, corner_id: Option<String>) -> Result<String, JsValue> {
-        let snap =
-            evaluate_document_with_plugins(self.graph.document(), corner_id.as_deref(), &self.plugins);
+    pub fn evaluate_json(&self, case_ids_json: Option<String>) -> Result<String, JsValue> {
+        let parsed: Option<Vec<CaseId>> = match case_ids_json {
+            Some(s) if !s.trim().is_empty() => {
+                Some(serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?)
+            }
+            _ => None,
+        };
+        let snap = evaluate_document_with_plugins(
+            self.graph.document(),
+            parsed.as_deref(),
+            &self.plugins,
+        );
         serde_json::to_string(&snap).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// Fast hot-path evaluation (active corner only, skips Design Matrix).
+    /// Fast hot-path evaluation (active Cases only, skips Compare Matrix).
     #[wasm_bindgen(js_name = evaluateActiveJson)]
-    pub fn evaluate_active_json(&self, corner_id: Option<String>) -> Result<String, JsValue> {
-        let snap = evaluate_active(self.graph.document(), corner_id.as_deref(), &self.plugins);
+    pub fn evaluate_active_json(&self, case_ids_json: Option<String>) -> Result<String, JsValue> {
+        let parsed: Option<Vec<CaseId>> = match case_ids_json {
+            Some(s) if !s.trim().is_empty() => {
+                Some(serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?)
+            }
+            _ => None,
+        };
+        let snap = evaluate_active(self.graph.document(), parsed.as_deref(), &self.plugins);
         serde_json::to_string(&snap).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// Lazy Design Matrix evaluation (call only when Design Matrix view is visible).
-    #[wasm_bindgen(js_name = evaluateDesignMatrixJson)]
-    pub fn evaluate_design_matrix_json(&self) -> Result<String, JsValue> {
-        let matrix = evaluate_design_matrix(self.graph.document(), &self.plugins);
+    /// Lazy Compare Matrix evaluation across selected (or all) Cases.
+    #[wasm_bindgen(js_name = compareCasesJson)]
+    pub fn compare_cases_json(&self, case_ids_json: Option<String>) -> Result<String, JsValue> {
+        let parsed: Option<Vec<CaseId>> = match case_ids_json {
+            Some(s) if !s.trim().is_empty() => {
+                Some(serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?)
+            }
+            _ => None,
+        };
+        let matrix =
+            evaluate_compare_matrix(self.graph.document(), parsed.as_deref(), &self.plugins);
         serde_json::to_string(&matrix).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// 60fps transient preview evaluation with temporary overrides (zero revision/undo mutation).
+    /// 60fps transient preview evaluation with temporary overrides (zero revision/Undo mutation).
     #[wasm_bindgen(js_name = previewEvaluateJson)]
     pub fn preview_evaluate_json(
         &self,
         overrides_json: &str,
-        corner_id: Option<String>,
+        case_ids_json: Option<String>,
     ) -> Result<String, JsValue> {
         let items: Vec<TransientOverride> =
             serde_json::from_str(overrides_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -108,20 +129,21 @@ impl WasmEngine {
         for item in items {
             let q = Quantity::from_unit(item.value, &item.unit)
                 .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            map.entry(item.node_id)
+            map.entry(item.card_id)
                 .or_default()
                 .insert(item.symbol, q);
         }
-        let snap = evaluate_with_overrides(
-            self.graph.document(),
-            corner_id.as_deref(),
-            &map,
-            &self.plugins,
-        );
+        let parsed: Option<Vec<CaseId>> = match case_ids_json {
+            Some(s) if !s.trim().is_empty() => {
+                Some(serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?)
+            }
+            _ => None,
+        };
+        let snap =
+            evaluate_with_overrides(self.graph.document(), parsed.as_deref(), &map, &self.plugins);
         serde_json::to_string(&snap).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// Inject a cached compute plugin result pushed by `manifoldd` over WebSocket.
     #[wasm_bindgen(js_name = putPluginResultJson)]
     pub fn put_plugin_result_json(
         &mut self,
@@ -142,7 +164,6 @@ impl WasmEngine {
             .graph
             .apply_batch(&batch)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
-        // Only rebuild R-tree when node bounds or membership actually changed
         if res.geometry_changed {
             self.spatial = SpatialIndex::from_document(self.graph.document());
         }
@@ -162,77 +183,66 @@ impl WasmEngine {
         serde_json::to_string(&proposal).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// 1D parameter sweep for live `ViewKind::Plot` curves.
+    /// Upstream & downstream causal cones for NX cross-highlighting and Photoshop Focus mode.
+    #[wasm_bindgen(js_name = impactGraphJson)]
+    pub fn impact_graph_json(&self, focus_card_id: &str) -> Result<String, JsValue> {
+        let impact = self.graph.impact_graph(focus_card_id);
+        serde_json::to_string(&impact).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     #[wasm_bindgen(js_name = sweepJson)]
     pub fn sweep_json(
         &self,
-        input_node_id: &str,
+        input_card_id: &str,
         input_symbol: &str,
         min: f64,
         max: f64,
         steps: u32,
-        corner_id: Option<String>,
     ) -> Result<String, JsValue> {
         let res = sweep(
             self.graph.document(),
-            input_node_id,
+            input_card_id,
             input_symbol,
             min,
             max,
             steps as usize,
-            corner_id.as_deref(),
+            None,
         );
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// Local sensitivity / leverage analysis for a target output symbol.
     #[wasm_bindgen(js_name = sensitivityJson)]
     pub fn sensitivity_json(
         &self,
-        target_node_id: &str,
+        target_card_id: &str,
         target_symbol: &str,
-        corner_id: Option<String>,
     ) -> Result<String, JsValue> {
-        let res = sensitivity(
-            self.graph.document(),
-            target_node_id,
-            target_symbol,
-            corner_id.as_deref(),
-        );
+        let res = sensitivity(self.graph.document(), target_card_id, target_symbol, None);
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// 1D goal-seek solving for an input value that satisfies a target gate boundary.
     #[wasm_bindgen(js_name = solveForJson)]
     #[allow(clippy::too_many_arguments)]
     pub fn solve_for_json(
         &self,
-        gate_node_id: &str,
+        gate_card_id: &str,
         gate_line_idx: u32,
-        input_node_id: &str,
+        input_card_id: &str,
         input_symbol: &str,
         min: f64,
         max: f64,
-        corner_id: Option<String>,
     ) -> Result<String, JsValue> {
         let res = solve_for(
             self.graph.document(),
-            gate_node_id,
+            gate_card_id,
             gate_line_idx,
-            input_node_id,
+            input_card_id,
             input_symbol,
             min,
             max,
-            corner_id.as_deref(),
+            None,
         );
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
-    }
-
-    /// Infer candidate `In`/`Out` ports from a scratchpad block's equations.
-    #[wasm_bindgen(js_name = inferCandidatePortsJson)]
-    pub fn infer_candidate_ports_json(&self, node_id: &str) -> Result<String, JsValue> {
-        let ports = infer_candidate_ports(self.graph.document(), node_id);
-        serde_json::to_string(&ports).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     pub fn undo(&mut self) -> bool {
@@ -284,10 +294,10 @@ impl WasmEngine {
         serde_json::to_string(&hits).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    #[wasm_bindgen(js_name = routeWiresJson)]
-    pub fn route_wires_json(&self) -> Result<String, JsValue> {
-        let wires = route_all_wires(self.graph.document());
-        serde_json::to_string(&wires).map_err(|e| JsValue::from_str(&e.to_string()))
+    #[wasm_bindgen(js_name = routeLinksJson)]
+    pub fn route_links_json(&self) -> Result<String, JsValue> {
+        let links = route_all_links(self.graph.document());
+        serde_json::to_string(&links).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     #[wasm_bindgen(js_name = putAsset)]
