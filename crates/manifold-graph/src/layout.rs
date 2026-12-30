@@ -425,3 +425,107 @@ pub fn build_auto_organize_batch(
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use manifold_protocol::{Link, LinkAnchor, PlaneState};
+
+    fn dummy_card(id: &str, tag: &str, x: f64, y: f64) -> Card {
+        Card {
+            id: id.to_string(),
+            name: id.to_string(),
+            revision: 0,
+            bounds: Rect {
+                x,
+                y,
+                width: 280.0,
+                height: 140.0,
+            },
+            planes: [
+                PlaneState { visible: true, opacity: 1.0 },
+                PlaneState { visible: true, opacity: 1.0 },
+                PlaneState { visible: true, opacity: 1.0 },
+            ],
+            tags: vec![tag.to_string()],
+            muted: false,
+            count: 1.0,
+            active_count: None,
+            parent_id: None,
+            visual: None,
+            model: None,
+            data: None,
+            markup: Vec::new(),
+            metadata: BTreeMap::new(),
+        }
+    }
+
+    fn flow(id: &str, from: &str, to: &str) -> Link {
+        Link {
+            id: id.to_string(),
+            from: LinkAnchor::Symbol {
+                card_id: from.to_string(),
+                symbol: "out".to_string(),
+            },
+            to: LinkAnchor::Symbol {
+                card_id: to.to_string(),
+                symbol: "in".to_string(),
+            },
+            kind: LinkKind::Flow { label: None },
+            muted: false,
+            waypoints: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn auto_layout_orders_subsystems_left_to_right_and_folds_long_chains() {
+        let mut doc = crate::GraphEngine::new("layout-test").document().clone();
+        // Power -> Thermal (4-node chain that should fold into 2x2)
+        for id in ["p1", "p2"] {
+            doc.cards.insert(id.into(), dummy_card(id, "power", 0.0, 0.0));
+        }
+        for id in ["t1", "t2", "t3", "t4"] {
+            doc.cards.insert(id.into(), dummy_card(id, "thermal", 0.0, 0.0));
+        }
+        doc.links.insert("l1".into(), flow("l1", "p1", "p2"));
+        doc.links.insert("l2".into(), flow("l2", "p2", "t1"));
+        doc.links.insert("l3".into(), flow("l3", "t1", "t2"));
+        doc.links.insert("l4".into(), flow("l4", "t2", "t3"));
+        doc.links.insert("l5".into(), flow("l5", "t3", "t4"));
+
+        let rects: BTreeMap<String, Rect> = compute_auto_layout(&doc, None).into_iter().collect();
+        assert_eq!(rects.len(), 6);
+        // Power sits strictly left of Thermal with wide gutter
+        assert!(rects["p2"].x + rects["p2"].width < rects["t1"].x);
+        // 4-node Thermal chain folded into 2 rows (t3/t4 sit below t1/t2)
+        assert!(rects["t3"].y > rects["t1"].y);
+        // Zero pairwise overlap
+        let vals: Vec<&Rect> = rects.values().collect();
+        for i in 0..vals.len() {
+            for j in (i + 1)..vals.len() {
+                let a = vals[i];
+                let b = vals[j];
+                let overlap = a.x < b.x + b.width
+                    && a.x + a.width > b.x
+                    && a.y < b.y + b.height
+                    && a.y + a.height > b.y;
+                assert!(!overlap, "Cards overlap: {a:?} vs {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn selection_layout_anchors_at_selection_origin() {
+        let mut doc = crate::GraphEngine::new("sel-test").document().clone();
+        doc.cards.insert("a".into(), dummy_card("a", "power", 500.0, 300.0));
+        doc.cards.insert("b".into(), dummy_card("b", "power", 510.0, 310.0));
+        doc.cards.insert("c".into(), dummy_card("c", "other", 10.0, 10.0));
+        doc.links.insert("l1".into(), flow("l1", "a", "b"));
+
+        let sel = vec!["a".to_string(), "b".to_string()];
+        let rects: BTreeMap<String, Rect> = compute_auto_layout(&doc, Some(&sel)).into_iter().collect();
+        assert_eq!(rects.len(), 2);
+        assert!((rects["a"].x - 500.0).abs() < 1.0);
+        assert!(rects["b"].x > rects["a"].x + rects["a"].width);
+    }
+}

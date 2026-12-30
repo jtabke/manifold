@@ -572,41 +572,24 @@ export function initHud(state: AppState): HudController {
   emptyNewCard.onclick = () => openPalette();
   emptyLoadDemo.onclick = () => btnDemo.click();
 
-  btnNew.onclick = async () => {
+  async function resetWorkspace(docId: string, seed?: (e: EngineClient) => void, toast?: string): Promise<void> {
     state.closeAllPopovers();
-    state.engine = await EngineClient.create(`blank-${Date.now()}`);
+    state.engine = await EngineClient.create(docId);
+    seed?.(state.engine);
     state.selectedCardIds.clear();
     state.selectedLinkId = null;
     state.impact = null;
     state.activeTag = null;
     state.cachedCaseStatusRev = -1;
     state.refresh();
-    state.showToast("Blank canvas ready — press Shift+A to add a Card");
-  };
-  btnDemo.onclick = async () => {
-    state.closeAllPopovers();
-    state.engine = await EngineClient.create("lunar-south-pole");
-    seedLunarBase(state.engine);
-    state.selectedCardIds.clear();
-    state.selectedLinkId = null;
-    state.impact = null;
-    state.activeTag = null;
-    state.cachedCaseStatusRev = -1;
-    state.refresh();
-    state.fitCameraToCards();
-  };
-  btnOutpost.onclick = async () => {
-    state.closeAllPopovers();
-    state.engine = await EngineClient.create("lunar-outpost-22");
-    seedFullOutpost(state.engine);
-    state.selectedCardIds.clear();
-    state.selectedLinkId = null;
-    state.impact = null;
-    state.activeTag = null;
-    state.cachedCaseStatusRev = -1;
-    state.refresh();
-    state.fitCameraToCards();
-  };
+    if (seed) state.fitCameraToCards();
+    if (toast) state.showToast(toast);
+  }
+
+  btnNew.onclick = () =>
+    resetWorkspace(`blank-${Date.now()}`, undefined, "Blank canvas ready — press Shift+A to add a Card");
+  btnDemo.onclick = () => resetWorkspace("lunar-south-pole", seedLunarBase);
+  btnOutpost.onclick = () => resetWorkspace("lunar-outpost-22", seedFullOutpost);
   btnAddCase.onclick = () => {
     const n = state.doc.cases.length + 1;
     const id = `case-${n}`;
