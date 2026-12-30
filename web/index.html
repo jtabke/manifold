@@ -8,35 +8,34 @@
   <body>
     <div id="app">
       <canvas id="canvas"></canvas>
+
       <header id="hud-top">
         <div class="hud-group">
           <span class="brand">MANIFOLD <span class="badge">v2</span></span>
+          <span class="hud-sep"></span>
           <button id="btn-new" class="hud-btn" title="Start a Blank Canvas">New</button>
           <button id="btn-demo" class="hud-btn" title="Load Lunar Base Example">Lunar</button>
+          <span class="hud-sep"></span>
           <div id="case-pills" class="pill-row"></div>
-          <button id="btn-add-case" class="pill-btn" title="Create New Case">+</button>
+          <button id="btn-add-case" class="pill-btn icon-btn" title="Create New Case">+</button>
           <span id="blink-indicator" class="blink-tag hidden">BLINK COMPARE</span>
         </div>
-        <div class="hud-group">
-          <div id="tag-pills" class="pill-row"></div>
-          <div id="plane-pills" class="pill-row" title="Toggle 3 Non-Destructive Planes (Base | Ink | Live)">
-            <button data-plane="0" class="pill-btn active">Base</button>
-            <button data-plane="1" class="pill-btn active">Ink</button>
-            <button data-plane="2" class="pill-btn active">Live</button>
-          </div>
-        </div>
+
         <div class="hud-group">
           <button id="btn-lens" class="hud-btn" title="Viewport Shading Lens (Hold Z)">Lens: Schematic</button>
           <button id="btn-ink" class="hud-btn" title="Ink Markup Tool (I)">Ink</button>
-          <button id="btn-compare" class="hud-btn" title="Toggle Compare Matrix (C)">Compare</button>
+          <button id="btn-compare" class="hud-btn" title="Compare Cases Matrix (C)">Compare</button>
+          <span class="hud-sep"></span>
           <button id="btn-undo" class="hud-btn" title="Undo (Ctrl+Z)">Undo</button>
           <button id="btn-redo" class="hud-btn" title="Redo (Ctrl+Shift+Z)">Redo</button>
+          <span class="hud-sep"></span>
           <button id="btn-save" class="hud-btn" title="Export .manifold archive">Save</button>
           <label class="hud-btn file-btn" title="Open .manifold archive">
             Open<input id="input-open" type="file" accept=".manifold,.zip" hidden />
           </label>
         </div>
       </header>
+
       <div id="proposal-bar" class="proposal-bar hidden">
         <span id="proposal-summary"></span>
         <div class="pill-row">
@@ -44,12 +43,54 @@
           <button id="btn-dismiss-proposal" class="hud-btn">Dismiss</button>
         </div>
       </div>
+
+      <div id="selection-bar" class="selection-bar hidden" aria-label="Selected Card Actions">
+        <button id="sel-add-line" class="micro-btn" title="Add equation line">+ Eq</button>
+        <button id="sel-add-tab" class="micro-btn" title="Add model tab">+ Tab</button>
+        <button id="sel-mute" class="micro-btn" title="Toggle Mute (M)">Mute <kbd>M</kbd></button>
+        <button id="sel-dup" class="micro-btn" title="Duplicate Card (Ctrl+D)">Dup <kbd>D</kbd></button>
+        <button id="sel-del" class="micro-btn danger" title="Delete Card (Del)">Del</button>
+      </div>
+
       <div id="toast" class="toast hidden"></div>
+
       <footer id="hud-bottom">
-        <span id="status-gates" class="status-pill">0/0 gates</span>
-        <span id="status-perf" class="status-muted">WASM ready</span>
-        <span class="status-muted">Shift+A new card · Dbl-click edit · Drag value to scrub · G grab (X/Y lock) · Del remove · M mute · Hold Z lens · Hold Space blink · Alt hover probe</span>
+        <div class="hud-foot-left">
+          <span id="status-gates" class="status-pill">0/0 gates</span>
+          <span id="status-perf" class="status-muted">WASM ready</span>
+        </div>
+        <div class="hud-foot-center">
+          <div id="tag-pills" class="pill-row"></div>
+          <span class="hud-sep"></span>
+          <div id="plane-pills" class="seg-group" title="Toggle 3 Non-Destructive Planes (Base | Ink | Live)">
+            <button data-plane="0" class="seg-btn active">Base</button>
+            <button data-plane="1" class="seg-btn active">Ink</button>
+            <button data-plane="2" class="seg-btn active">Live</button>
+          </div>
+        </div>
+        <div class="hud-foot-right">
+          <button id="btn-spawn" class="hud-btn" title="Add Card (Shift+A or double-click canvas)">+ Card <kbd>⇧A</kbd></button>
+          <button id="btn-fit" class="hud-btn" title="Frame Selection or Fit All (F)">Fit <kbd>F</kbd></button>
+          <button id="btn-help" class="hud-btn icon-btn" title="Keyboard Shortcuts (?)">?</button>
+        </div>
       </footer>
+
+      <div id="help-popover" class="help-popover hidden" aria-label="Shortcuts">
+        <div class="help-title">Instrument Shortcuts</div>
+        <div class="help-grid">
+          <kbd>Dbl-Click</kbd><span>New card on canvas / edit equation</span>
+          <kbd>⇧A</kbd><span>Quick-spawn card palette</span>
+          <kbd>Drag value</kbd><span>60fps scrub (Shift = fine)</span>
+          <kbd>G → X / Y</kbd><span>Grab &amp; axis-lock move</span>
+          <kbd>F</kbd><span>Frame selection / fit all</span>
+          <kbd>Z</kbd><span>Cycle or hold-pie shading lens</span>
+          <kbd>Space</kbd><span>Hold for Blink-Compare vs Nominal</span>
+          <kbd>Alt + Hover</kbd><span>Live sensitivity &amp; ensemble probe</span>
+          <kbd>M</kbd><span>Mute / isolate selected card</span>
+          <kbd>Del</kbd><span>Delete selected card or link</span>
+        </div>
+      </div>
+
       <section id="compare-drawer" class="drawer hidden" aria-label="Compare Cases Matrix">
         <div class="drawer-header">
           <strong>Compare Cases &amp; Rollups</strong>
@@ -57,6 +98,7 @@
         </div>
         <div id="compare-table-wrap"></div>
       </section>
+
       <div id="inline-editor-host" class="hidden"></div>
       <div id="spawn-palette" class="palette hidden">
         <input id="spawn-input" type="text" placeholder="Spawn card (e.g. Radiator 18 kW, or blank for scratchpad)..." />

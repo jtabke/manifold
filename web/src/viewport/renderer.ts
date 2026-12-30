@@ -68,6 +68,11 @@ export interface GrabAxisState {
   originWorld: Point2D;
 }
 
+export interface AlignGuides {
+  x?: number;
+  y?: number;
+}
+
 export interface RenderState {
   doc: Document;
   snap: EvaluatedSnapshot;
@@ -84,6 +89,8 @@ export interface RenderState {
   marquee: Rect | null;
   draftLink: DraftLinkState | null;
   grabAxis: GrabAxisState | null;
+  alignGuides: AlignGuides | null;
+  proposalCardIds: Set<string>;
   pieMenu: PieMenuState | null;
   probe: ProbeHudState | null;
   scrubLabel: string | null;
@@ -108,12 +115,12 @@ interface PortAnchors {
  * Compute required height for a Card so lines & sparklines never silently clip.
  */
 export function computeCardHeight(card: Card, ce: CardEval | undefined): number {
-  let h = 42;
+  let h = 40;
   if (card.model) {
     const activeTabId = ce?.activeTab ?? card.model.activeTab;
     const tab = card.model.tabs.find((t) => t.id === activeTabId) ?? card.model.tabs[0];
     if (card.model.tabs.length > 0) h += 24;
-    if (tab) h += tab.lines.length * 22 + 22; // +22 for inline "+ line"
+    if (tab) h += tab.lines.length * 24 + 20;
     if (ce?.telemetry.sparkline && ce.telemetry.sparkline.length >= 2) h += 24;
   }
   return Math.max(card.bounds.height, h);
@@ -139,6 +146,27 @@ export function renderCanvas(
 
   ctx.translate(camera.x, camera.y);
   ctx.scale(camera.zoom, camera.zoom);
+
+  // Figma-style magnetic alignment guides during move/grab
+  if (state.alignGuides) {
+    ctx.save();
+    ctx.strokeStyle = "#ec4899";
+    ctx.lineWidth = 1 / camera.zoom;
+    ctx.setLineDash([4 / camera.zoom, 3 / camera.zoom]);
+    if (state.alignGuides.x !== undefined) {
+      ctx.beginPath();
+      ctx.moveTo(state.alignGuides.x, -5000);
+      ctx.lineTo(state.alignGuides.x, 5000);
+      ctx.stroke();
+    }
+    if (state.alignGuides.y !== undefined) {
+      ctx.beginPath();
+      ctx.moveTo(-5000, state.alignGuides.y);
+      ctx.lineTo(5000, state.alignGuides.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   // Axis lock guide lines during Blender G-grab
   if (state.grabAxis && state.grabAxis.axis !== "none") {
@@ -234,10 +262,22 @@ export function renderCanvas(
     }
 
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = isLinkSelected ? 3 : isHighlighted ? 2.2 : 1.5;
+    ctx.lineWidth = isLinkSelected ? 2.8 : isHighlighted ? 2.1 : 1.4;
     if (link.muted) ctx.setLineDash([5, 4]);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // Precision port dots & directional arrowhead at target
+    ctx.fillStyle = stroke;
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(end.x, end.y);
+    ctx.lineTo(end.x - 7, end.y - 3.6);
+    ctx.lineTo(end.x - 7, end.y + 3.6);
+    ctx.closePath();
+    ctx.fill();
 
     const label = le && le.formatted && le.formatted !== "—" ? compactValueText(le.formatted) : "·";
     ctx.font = FONT_MONO_BOLD;
@@ -319,11 +359,21 @@ export function renderCanvas(
     else if (card.muted || ce?.status.state === "muted") cardAlpha = 0.45;
     ctx.globalAlpha = cardAlpha;
 
+    // Resolve effective activeCount across active Cases so N-1 shows `3/4×`!
+    let effectiveActiveCount = card.activeCount ?? card.count;
+    for (const cid of snap.activeCases) {
+      const kase = doc.cases.find((k) => k.id === cid);
+      const ov = kase?.activeCounts[card.id];
+      if (ov !== undefined) effectiveActiveCount = ov;
+    }
+
     drawCard(ctx, card, ce, baseCe, {
       isSelected,
       isHovered,
       isUpstream,
       isDownstream,
+      isProposalAffected: state.proposalCardIds.has(card.id),
+      effectiveActiveCount,
       lens: state.lens,
       blinkActive: state.blinkActive,
       blinkChanged,
@@ -390,7 +440,7 @@ function computeCardPortAnchors(card: Card, ce: CardEval | undefined): PortAncho
       if (m && !inn.has(m[1])) {
         inn.set(m[1], { x: card.bounds.x, y: curY + 8 });
       }
-      curY += 22;
+      curY += 24;
     }
   }
   return { out, in: inn };
@@ -434,6 +484,8 @@ function drawCard(
     isHovered: boolean;
     isUpstream: boolean;
     isDownstream: boolean;
+    isProposalAffected: boolean;
+    effectiveActiveCount: number;
     lens: ShadingLens;
     blinkActive: boolean;
     blinkChanged: boolean;
@@ -467,25 +519,36 @@ function drawCard(
     ctx.restore();
   }
 
+  // On-canvas Agent Proposal Diff halo
+  if (opts.isProposalAffected) {
+    ctx.save();
+    roundRect(ctx, x - 4, y - 4, w + 8, h + 8, 11);
+    ctx.strokeStyle = "#0284c7";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   let border = "#d9d6cc";
-  let lineWidth = 1.2;
+  let lineWidth = 1.1;
   if (opts.isSelected) {
-    border = "#1a1c20";
+    border = "#16181d";
     lineWidth = 2;
   } else if (opts.blinkChanged) {
     border = "#d97706";
     lineWidth = 2;
   } else if (hasFail) {
     border = "#dc2626";
-    lineWidth = 1.8;
+    lineWidth = 1.6;
   } else if (opts.isUpstream) {
     border = "#d97706";
-    lineWidth = 1.8;
+    lineWidth = 1.6;
   } else if (opts.isDownstream) {
     border = "#0284c7";
-    lineWidth = 1.8;
+    lineWidth = 1.6;
   }
-  roundRect(ctx, x, y, w, h, 8);
+  roundRect(ctx, x, y, w, h, 9);
   ctx.strokeStyle = border;
   ctx.lineWidth = lineWidth;
   ctx.stroke();
@@ -512,8 +575,18 @@ function drawCard(
   } else if (hasPass) {
     rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "PASS", "#dcfce7", "#15803d");
   }
-  const countLabel = `${card.count}×`;
-  const countX = drawRightBadge(ctx, rightCursor - 4, y + 17, countLabel, "#f3f2ec", "#4b5563");
+  const isDegradedCount = opts.effectiveActiveCount < card.count;
+  const countLabel = isDegradedCount
+    ? `${opts.effectiveActiveCount}/${card.count}×`
+    : `${card.count}×`;
+  const countX = drawRightBadge(
+    ctx,
+    rightCursor - 4,
+    y + 17,
+    countLabel,
+    isDegradedCount ? "#fef3c7" : "#f3f2ec",
+    isDegradedCount ? "#b45309" : "#4b5563",
+  );
   opts.hitRegions.push({
     kind: "count",
     cardId: card.id,
@@ -567,21 +640,23 @@ function drawCard(
       });
       tx += tw + 5;
     }
-    roundRect(ctx, tx, curY - 4, 18, 17, 4);
-    ctx.fillStyle = "#efede6";
-    ctx.fill();
-    ctx.fillStyle = "#646873";
-    ctx.fillText("+", tx + 6, curY + 4.5);
+    if (opts.isHovered || opts.isSelected) {
+      roundRect(ctx, tx, curY - 4, 18, 17, 4);
+      ctx.fillStyle = "#efede6";
+      ctx.fill();
+      ctx.fillStyle = "#646873";
+      ctx.fillText("+", tx + 6, curY + 4.5);
+    }
     opts.hitRegions.push({
       kind: "addTab",
       cardId: card.id,
       rect: { x: tx, y: curY - 4, width: 18, height: 17 },
     });
-    curY += 22;
+    curY += 23;
 
     if (tab) {
       const gateByLine = new Map(ce?.gates.map((g) => [g.lineIndex, g]) ?? []);
-      const rowH = 22;
+      const rowH = 24;
       for (let i = 0; i < tab.lines.length; i++) {
         const line = tab.lines[i];
         const gate = gateByLine.get(i);
@@ -611,32 +686,97 @@ function drawCard(
             gate.pass ? "#dcfce7" : "#fee2e2",
             gate.pass ? "#15803d" : "#dc2626",
           );
+          // Inline horizontal margin gauge bar to the left of the gate badge
+          const gaugeW = 28;
+          const gaugeH = 4;
+          const gx = badgeLeftX - gaugeW - 6;
+          const gy = curY + 6;
+          roundRect(ctx, gx, gy, gaugeW, gaugeH, 2);
+          ctx.fillStyle = "#eceae2";
+          ctx.fill();
+          const mp = gate.marginPct ?? (gate.pass ? 25 : -25);
+          const frac = Math.min(1, Math.max(0.14, Math.abs(mp) / 60));
+          roundRect(ctx, gx, gy, gaugeW * frac, gaugeH, 2);
+          ctx.fillStyle = !gate.pass ? "#dc2626" : mp < 15 ? "#d97706" : "#15803d";
+          ctx.fill();
+          badgeLeftX = gx - 4;
+
           opts.hitRegions.push({
             kind: "gate",
             cardId: card.id,
             tabId: tab.id,
             lineIndex: i,
-            rect: { x: badgeLeftX, y: curY, width: x + w - 10 - badgeLeftX, height: 18 },
+            rect: { x: gx, y: curY, width: x + w - 10 - gx, height: 18 },
           });
         } else if (symEval && symName) {
           const valChanged =
             opts.blinkActive && baseSymEval && baseSymEval.formatted !== symEval.formatted;
           const compact = compactValueText(symEval.formatted);
+          const hasUncertainty = compact.includes("±");
           const badgeLabel =
-            opts.lens === "provenance" && isSacred ? `🔒 ${compact}` : compact;
-          const badgeBg = valChanged
-            ? "#fef3c7"
-            : opts.lens === "provenance" && isSacred
+            opts.lens === "provenance" && isSacred
+              ? `🔒 ${compact}`
+              : isBoundOverride
+                ? `● ${compact}`
+                : compact;
+
+          if (valChanged || isBoundOverride || (opts.lens === "provenance" && isSacred)) {
+            const badgeBg = valChanged
               ? "#fef3c7"
-              : opts.lens === "provenance" && isBoundOverride
+              : isBoundOverride
                 ? "#e0f2fe"
-                : "#f3f2ec";
-          const badgeFg = valChanged
-            ? "#b45309"
-            : opts.lens === "provenance" && isSacred
-              ? "#92400e"
-              : "#1a1c20";
-          badgeLeftX = drawRightBadge(ctx, x + w - 14, curY + 8, badgeLabel, badgeBg, badgeFg);
+                : "#fef3c7";
+            const badgeFg = valChanged
+              ? "#b45309"
+              : isBoundOverride
+                ? "#0369a1"
+                : "#92400e";
+            badgeLeftX = drawRightBadge(ctx, x + w - 12, curY + 8, badgeLabel, badgeBg, badgeFg);
+          } else if (isLiteral && !isSacred) {
+            // Tactile recessed scrub pill for editable literal inputs
+            ctx.font = FONT_MONO_BOLD;
+            const tw = ctx.measureText(badgeLabel).width;
+            const pw = tw + 12;
+            const px = x + w - 12 - pw;
+            roundRect(ctx, px, curY, pw, 17, 4);
+            ctx.fillStyle = "#faf9f5";
+            ctx.fill();
+            ctx.strokeStyle = opts.isHovered ? "#94a3b8" : "#dcd9cf";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.fillStyle = "#16181d";
+            ctx.textBaseline = "middle";
+            ctx.fillText(badgeLabel, px + 6, curY + 8.5);
+            badgeLeftX = px;
+          } else {
+            // Clean borderless readout for derived outputs (with secondary-toned `±` + micro whisker)
+            ctx.font = FONT_MONO_BOLD;
+            const tw = ctx.measureText(badgeLabel).width;
+            const px = x + w - 14 - tw;
+            ctx.textBaseline = "middle";
+            if (hasUncertainty) {
+              const [mainPart, uncPart] = badgeLabel.split("±");
+              ctx.fillStyle = "#16181d";
+              ctx.fillText(mainPart, px, curY + 7);
+              const mw = ctx.measureText(mainPart).width;
+              ctx.fillStyle = "#646873";
+              ctx.fillText(`±${uncPart}`, px + mw, curY + 7);
+              // Micro uncertainty whisker bar underneath
+              const uy = curY + 15.5;
+              ctx.strokeStyle = "#cbd5e1";
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.moveTo(px + 2, uy);
+              ctx.lineTo(px + tw - 2, uy);
+              ctx.stroke();
+              ctx.fillStyle = "#0284c7";
+              ctx.fillRect(px + tw * 0.35, uy - 1, tw * 0.3, 2);
+            } else {
+              ctx.fillStyle = "#16181d";
+              ctx.fillText(badgeLabel, px, curY + 8.5);
+            }
+            badgeLeftX = px - 4;
+          }
 
           // ONLY register scrub hit-region on tunable literal/ensemble assignments!
           if (!isSacred && isLiteral) {
@@ -646,7 +786,7 @@ function drawCard(
               tabId: tab.id,
               lineIndex: i,
               symbol: symName,
-              rect: { x: badgeLeftX, y: curY, width: x + w - 14 - badgeLeftX, height: 18 },
+              rect: { x: badgeLeftX, y: curY, width: x + w - 12 - badgeLeftX, height: 18 },
             });
           }
 
@@ -698,7 +838,7 @@ function drawCard(
           ? "#dc2626"
           : opts.lens === "provenance" && !isLiteral && !gate
             ? "#0369a1"
-            : "#1a1c20";
+            : "#374151";
         ctx.fillText(truncateToWidth(ctx, line, maxTextW), x + 12, curY + 8);
 
         opts.hitRegions.push({
@@ -712,11 +852,13 @@ function drawCard(
         curY += rowH;
       }
 
-      // Inline "+ add equation" trigger below lines
-      ctx.font = FONT_SMALL;
-      ctx.fillStyle = "#94a3b8";
-      ctx.textBaseline = "middle";
-      ctx.fillText("+ add equation", x + 12, curY + 7);
+      // Hover-revealed "+ add equation" trigger below lines (clean at rest!)
+      if (opts.isHovered || opts.isSelected) {
+        ctx.font = FONT_SMALL;
+        ctx.fillStyle = "#94a3b8";
+        ctx.textBaseline = "middle";
+        ctx.fillText("+ add equation", x + 12, curY + 6);
+      }
       opts.hitRegions.push({
         kind: "addLine",
         cardId: card.id,

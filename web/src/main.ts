@@ -11,7 +11,9 @@ import type {
 } from "./engine/generated/index.ts";
 import {
   LITERAL_SCRUB_RE,
+  computeCardHeight,
   renderCanvas,
+  type AlignGuides,
   type Camera,
   type DraftLinkState,
   type GrabAxisState,
@@ -56,6 +58,16 @@ async function boot(): Promise<void> {
   const btnApplyProposal = document.getElementById("btn-apply-proposal") as HTMLButtonElement;
   const btnDismissProposal = document.getElementById("btn-dismiss-proposal") as HTMLButtonElement;
   const toastEl = document.getElementById("toast")!;
+  const btnSpawn = document.getElementById("btn-spawn") as HTMLButtonElement;
+  const btnFit = document.getElementById("btn-fit") as HTMLButtonElement;
+  const btnHelp = document.getElementById("btn-help") as HTMLButtonElement;
+  const helpPopover = document.getElementById("help-popover")!;
+  const selectionBar = document.getElementById("selection-bar")!;
+  const selAddLine = document.getElementById("sel-add-line") as HTMLButtonElement;
+  const selAddTab = document.getElementById("sel-add-tab") as HTMLButtonElement;
+  const selMute = document.getElementById("sel-mute") as HTMLButtonElement;
+  const selDup = document.getElementById("sel-dup") as HTMLButtonElement;
+  const selDel = document.getElementById("sel-del") as HTMLButtonElement;
 
   const camera: Camera = { x: 40, y: 30, zoom: 1 };
   const selectedCardIds = new Set<string>();
@@ -76,6 +88,7 @@ async function boot(): Promise<void> {
   let marquee: Rect | null = null;
   let draftLink: DraftLinkState | null = null;
   let grabAxis: GrabAxisState | null = null;
+  let alignGuides: AlignGuides | null = null;
   let pieMenu: PieMenuState | null = null;
   let probe: ProbeHudState | null = null;
   let scrubLabel: string | null = null;
@@ -265,6 +278,12 @@ async function boot(): Promise<void> {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
       }
+      const proposalCardIds = new Set<string>();
+      for (const p of proposalQueue.values()) {
+        for (const id of p.diff.addedCards) proposalCardIds.add(id);
+        for (const id of p.diff.updatedCards) proposalCardIds.add(id);
+        for (const id of p.diff.removedCards) proposalCardIds.add(id);
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       hitRegions = renderCanvas(ctx, w, h, {
         doc,
@@ -282,12 +301,96 @@ async function boot(): Promise<void> {
         marquee,
         draftLink,
         grabAxis,
+        alignGuides,
+        proposalCardIds,
         pieMenu,
         probe,
         scrubLabel,
         imageCache,
       });
+      positionSelectionBar();
     });
+  }
+
+  function positionSelectionBar(): void {
+    if (selectedCardIds.size !== 1 || dragMode !== "none") {
+      selectionBar.classList.add("hidden");
+      return;
+    }
+    const id = Array.from(selectedCardIds)[0];
+    const card = doc.cards[id];
+    if (!card) {
+      selectionBar.classList.add("hidden");
+      return;
+    }
+    const topCenter = worldToScreen(card.bounds.x + card.bounds.width / 2, card.bounds.y - 10);
+    selectionBar.style.left = `${Math.max(120, Math.min(window.innerWidth - 120, topCenter.x))}px`;
+    selectionBar.style.top = `${Math.max(54, topCenter.y)}px`;
+    selectionBar.classList.remove("hidden");
+  }
+
+  function fitCameraToCards(ids?: string[]): void {
+    const cards =
+      ids && ids.length > 0
+        ? ids.map((id) => doc.cards[id]).filter(Boolean)
+        : Object.values(doc.cards);
+    if (cards.length === 0) {
+      camera.x = 40;
+      camera.y = 30;
+      camera.zoom = 1;
+      scheduleDraw();
+      return;
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const c of cards) {
+      const ch = computeCardHeight(c, snap.cards[c.id]);
+      minX = Math.min(minX, c.bounds.x);
+      minY = Math.min(minY, c.bounds.y);
+      maxX = Math.max(maxX, c.bounds.x + c.bounds.width);
+      maxY = Math.max(maxY, c.bounds.y + ch);
+    }
+    const padX = 76;
+    const padY = 92;
+    const vw = Math.max(320, canvas.clientWidth - padX * 2);
+    const vh = Math.max(240, canvas.clientHeight - padY * 2);
+    const bw = Math.max(1, maxX - minX);
+    const bh = Math.max(1, maxY - minY);
+    camera.zoom = Math.min(1.12, Math.max(0.35, Math.min(vw / bw, vh / bh)));
+    camera.x = canvas.clientWidth / 2 - ((minX + maxX) / 2) * camera.zoom;
+    camera.y = canvas.clientHeight / 2 - ((minY + maxY) / 2) * camera.zoom;
+    scheduleDraw();
+  }
+
+  function duplicateSelectedCards(): void {
+    if (selectedCardIds.size === 0) return;
+    const beforeIds = new Set(Object.keys(doc.cards));
+    const commands = Array.from(selectedCardIds)
+      .map((id) => doc.cards[id])
+      .filter(Boolean)
+      .map((c) => ({
+        op: "addCard" as const,
+        card: {
+          ...JSON.parse(JSON.stringify(c)),
+          id: "",
+          name: `${c.name} copy`,
+          bounds: { ...c.bounds, x: c.bounds.x + 36, y: c.bounds.y + 36 },
+        },
+      }));
+    if (commands.length === 0) return;
+    engine.dispatch({
+      expectedRevision: engine.revision(),
+      summary: "Duplicate card(s)",
+      commands,
+    });
+    refreshFromEngine();
+    selectedCardIds.clear();
+    for (const id of Object.keys(doc.cards)) {
+      if (!beforeIds.has(id)) selectedCardIds.add(id);
+    }
+    scheduleDraw();
   }
 
   function openTransientInput(
@@ -774,6 +877,28 @@ async function boot(): Promise<void> {
       let dy = world.y - dragStartWorld.y;
       if (grabAxis?.axis === "x") dy = 0;
       if (grabAxis?.axis === "y") dx = 0;
+      alignGuides = null;
+      const firstEntry = dragOrigBounds.entries().next().value as [string, Rect] | undefined;
+      if (firstEntry) {
+        const [, leadOrig] = firstEntry;
+        const candX = leadOrig.x + dx;
+        const candY = leadOrig.y + dy;
+        let snapX: number | undefined;
+        let snapY: number | undefined;
+        const SNAP = 6 / camera.zoom;
+        for (const other of Object.values(doc.cards)) {
+          if (dragOrigBounds.has(other.id)) continue;
+          if (grabAxis?.axis !== "y" && Math.abs(candX - other.bounds.x) < SNAP) {
+            dx = other.bounds.x - leadOrig.x;
+            snapX = other.bounds.x;
+          }
+          if (grabAxis?.axis !== "x" && Math.abs(candY - other.bounds.y) < SNAP) {
+            dy = other.bounds.y - leadOrig.y;
+            snapY = other.bounds.y;
+          }
+        }
+        if (snapX !== undefined || snapY !== undefined) alignGuides = { x: snapX, y: snapY };
+      }
       for (const [id, orig] of dragOrigBounds) {
         if (doc.cards[id]) {
           doc.cards[id].bounds.x = orig.x + dx;
@@ -863,6 +988,7 @@ async function boot(): Promise<void> {
       dragMode = "none";
       scheduleDraw();
     } else if (dragMode === "move" || dragMode === "resize") {
+      alignGuides = null;
       commitMoveDrag();
     } else if (dragMode === "marquee" && marquee) {
       const hits = engine.queryRect(marquee.x, marquee.y, marquee.width, marquee.height);
@@ -933,6 +1059,62 @@ async function boot(): Promise<void> {
         }
         return;
       }
+    }
+    // Double-click empty canvas -> spawn Card at cursor & immediately open first equation!
+    const beforeIds = new Set(Object.keys(doc.cards));
+    engine.dispatch({
+      expectedRevision: engine.revision(),
+      summary: "Quick-create Card on canvas",
+      commands: [
+        {
+          op: "addCard",
+          card: {
+            id: "",
+            name: "Component",
+            revision: 0,
+            bounds: { x: Math.round(world.x - 130), y: Math.round(world.y - 40), width: 270, height: 120 },
+            planes: DEFAULT_PLANES,
+            tags: ["scratch"],
+            muted: false,
+            count: 1,
+            model: {
+              tabs: [
+                {
+                  id: "default",
+                  name: "Default",
+                  fidelity: { kind: "equations" },
+                  lines: ["x = 10 kW"],
+                },
+              ],
+              activeTab: "default",
+              symbols: {},
+              iterative: false,
+            },
+            markup: [],
+            metadata: {},
+          },
+        },
+      ],
+    });
+    refreshFromEngine();
+    const newId = Object.keys(doc.cards).find((id) => !beforeIds.has(id));
+    if (newId) {
+      selectedCardIds.clear();
+      selectedCardIds.add(newId);
+      const nc = doc.cards[newId];
+      openTransientInput(
+        { x: nc.bounds.x + 8, y: nc.bounds.y + 62, width: nc.bounds.width - 16, height: 22 },
+        "x = 10 kW",
+        (val) => {
+          if (!val.trim()) return;
+          engine.dispatch({
+            expectedRevision: engine.revision(),
+            summary: `Edit equation on ${nc.name}`,
+            commands: [{ op: "patchTabLines", cardId: newId, tabId: "default", lines: [val.trim()] }],
+          });
+          refreshFromEngine();
+        },
+      );
     }
   });
 
@@ -1058,6 +1240,20 @@ async function boot(): Promise<void> {
         originWorld: fb ? { x: fb.x + fb.width / 2, y: fb.y + fb.height / 2 } : dragStartWorld,
       };
       scheduleDraw();
+      return;
+    }
+    if (e.key.toLowerCase() === "f" && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      fitCameraToCards(selectedCardIds.size > 0 ? Array.from(selectedCardIds) : undefined);
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      duplicateSelectedCards();
+      return;
+    }
+    if (e.key === "?") {
+      helpPopover.classList.toggle("hidden");
       return;
     }
     if (e.shiftKey && e.key.toLowerCase() === "a") {
@@ -1252,6 +1448,82 @@ async function boot(): Promise<void> {
     renderHud();
     scheduleDraw();
   };
+  btnSpawn.onclick = () => {
+    spawnPalette.classList.remove("hidden");
+    spawnInput.value = "";
+    spawnInput.focus();
+  };
+  btnFit.onclick = () => {
+    fitCameraToCards(selectedCardIds.size > 0 ? Array.from(selectedCardIds) : undefined);
+  };
+  btnHelp.onclick = () => {
+    helpPopover.classList.toggle("hidden");
+  };
+  selAddLine.onclick = () => {
+    const id = Array.from(selectedCardIds)[0];
+    const card = id ? doc.cards[id] : undefined;
+    const tabId = card?.model?.activeTab ?? card?.model?.tabs[0]?.id;
+    const tab = card?.model?.tabs.find((t) => t.id === tabId);
+    if (!card || !tab) return;
+    const y = card.bounds.y + 62 + tab.lines.length * 24;
+    openTransientInput({ x: card.bounds.x + 8, y, width: card.bounds.width - 16, height: 22 }, "", (val) => {
+      if (!val.trim()) return;
+      engine.dispatch({
+        expectedRevision: engine.revision(),
+        summary: `Add equation on ${card.name}`,
+        commands: [{ op: "patchTabLines", cardId: card.id, tabId: tab.id, lines: [...tab.lines, val.trim()] }],
+      });
+      refreshFromEngine();
+    });
+  };
+  selAddTab.onclick = () => {
+    const id = Array.from(selectedCardIds)[0];
+    const card = id ? doc.cards[id] : undefined;
+    if (!card?.model) return;
+    const n = card.model.tabs.length + 1;
+    const newTabId = `opt-${n}`;
+    engine.dispatch({
+      expectedRevision: engine.revision(),
+      summary: `Add tab on ${card.name}`,
+      commands: [
+        {
+          op: "upsertTab",
+          cardId: card.id,
+          tab: {
+            id: newTabId,
+            name: `Option ${n}`,
+            fidelity: { kind: "equations" },
+            lines: card.model.tabs[0]?.lines ?? ["x = 1"],
+          },
+          activate: true,
+        },
+      ],
+    });
+    refreshFromEngine();
+  };
+  selMute.onclick = () => {
+    const cmds = Array.from(selectedCardIds).map((id) => ({
+      op: "setMuted" as const,
+      cardId: id,
+      muted: !doc.cards[id]?.muted,
+    }));
+    if (cmds.length) {
+      engine.dispatch({ expectedRevision: engine.revision(), commands: cmds });
+      refreshFromEngine();
+    }
+  };
+  selDup.onclick = () => duplicateSelectedCards();
+  selDel.onclick = () => {
+    if (selectedCardIds.size === 0) return;
+    engine.dispatch({
+      expectedRevision: engine.revision(),
+      summary: "Delete cards",
+      commands: [{ op: "deleteCards", cardIds: Array.from(selectedCardIds) }],
+    });
+    selectedCardIds.clear();
+    impact = null;
+    refreshFromEngine();
+  };
   btnInk.onclick = () => {
     inkMode = !inkMode;
     renderHud();
@@ -1444,6 +1716,7 @@ async function boot(): Promise<void> {
   };
 
   refreshFromEngine();
+  fitCameraToCards();
 }
 
 function pointInRect(x: number, y: number, r: Rect): boolean {
