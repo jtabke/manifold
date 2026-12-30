@@ -528,6 +528,14 @@ export const FONT_MONO_SEMIBOLD = '600 11.5px "JetBrains Mono", "SF Mono", ui-mo
 export const FONT_MONO_ITALIC = 'italic 400 11.5px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
 export const FONT_MONO_BOLD = '600 10.5px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
 
+export function subsystemCode(tags: string[]): string | null {
+  if (tags.includes("thermal")) return "THM";
+  if (tags.includes("power")) return "PWR";
+  if (tags.includes("habitat")) return "HAB";
+  if (tags.length > 0) return tags[0].slice(0, 3).toUpperCase();
+  return null;
+}
+
 export function subsystemAccent(tags: string[]): string {
   if (tags.includes("thermal")) return "#06b6d4";
   if (tags.includes("power")) return "#f59e0b";
@@ -549,19 +557,25 @@ export function drawRightBadge(
   text: string,
   bg: string,
   fg: string,
+  border?: string,
 ): number {
   ctx.font = FONT_MONO_BOLD;
   const tw = ctx.measureText(text).width;
-  const pw = tw + 11;
-  const ph = 17;
+  const pw = tw + 10;
+  const ph = 16;
   const px = rightX - pw;
   const py = centerY - ph / 2;
-  roundRect(ctx, px, py, pw, ph, 5);
+  roundRect(ctx, px, py, pw, ph, 3);
   ctx.fillStyle = bg;
   ctx.fill();
+  if (border) {
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
   ctx.fillStyle = fg;
   ctx.textBaseline = "middle";
-  ctx.fillText(text, px + 5.5, centerY + 0.5);
+  ctx.fillText(text, px + 5, centerY + 0.5);
   return px;
 }
 

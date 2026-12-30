@@ -31,7 +31,7 @@ import {
   drawRightBadge,
   getTheme,
   roundRect,
-  subsystemAccent,
+  subsystemCode,
   truncateToWidth,
   type ShadingLens,
   type ThemeId,
@@ -496,40 +496,37 @@ function drawCard(
   const h = computeCardHeight(card, ce, Boolean(opts.plot));
   const hasFail = ce ? ce.gates.some((g) => !g.pass) : false;
   const hasPass = ce ? ce.gates.length > 0 && !hasFail : false;
-  const subAccent = subsystemAccent(card.tags);
+  const domainCode = subsystemCode(card.tags);
+  const R = 5;
 
+  // Grounded milled plate contact shadow (zero diffuse SaaS glow)
   ctx.save();
-  ctx.shadowColor = hasFail
-    ? "rgba(220, 38, 38, 0.16)"
-    : opts.isSelected
-      ? t.cardSelectedShadow
-      : t.cardShadow;
-  ctx.shadowBlur = opts.isSelected ? 22 : hasFail ? 18 : 12;
-  ctx.shadowOffsetY = opts.isSelected ? 4 : 3;
-  roundRect(ctx, x, y, w, h, 10);
+  ctx.shadowColor = t.cardShadow;
+  ctx.shadowBlur = opts.isSelected ? 10 : 6;
+  ctx.shadowOffsetY = opts.isSelected ? 3 : 2;
+  roundRect(ctx, x, y, w, h, R);
   ctx.fillStyle = opts.blinkChanged ? t.cardBgBlink : t.cardBg;
   ctx.fill();
   ctx.restore();
 
+  // Subtle 1px top specular bevel + Margin Lens bottom hairline datum
   ctx.save();
-  roundRect(ctx, x, y, w, h, 10);
+  roundRect(ctx, x, y, w, h, R);
   ctx.clip();
-  ctx.fillStyle = t.cardHeaderBg;
-  ctx.fillRect(x, y, w, 34);
-  ctx.fillStyle = hasFail ? t.failFg : subAccent;
-  ctx.fillRect(x, y, 3.5, 34);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
+  ctx.fillRect(x, y, w, 1);
   if (opts.lens === "margin" && (hasFail || hasPass)) {
     ctx.fillStyle = hasFail ? t.failFg : t.passFg;
-    ctx.fillRect(x, y, 4, h);
+    ctx.fillRect(x, y + h - 2.5, w, 2.5);
   }
   ctx.restore();
 
   if (opts.isProposalAffected) {
     ctx.save();
-    roundRect(ctx, x - 4, y - 4, w + 8, h + 8, 13);
+    roundRect(ctx, x - 4, y - 4, w + 8, h + 8, R + 3);
     ctx.strokeStyle = t.accent;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 4]);
     ctx.stroke();
     ctx.restore();
   }
@@ -538,70 +535,132 @@ function drawCard(
   let lineWidth = 1;
   if (opts.isSelected) {
     border = t.cardSelectedBorder;
-    lineWidth = 1.8;
+    lineWidth = 1.5;
   } else if (opts.blinkChanged) {
-    border = "#f59e0b";
-    lineWidth = 1.8;
+    border = t.amberFg;
+    lineWidth = 1.5;
   } else if (hasFail) {
     border = t.failFg;
-    lineWidth = 1.6;
+    lineWidth = 1.3;
   } else if (opts.isUpstream) {
-    border = "#f59e0b";
-    lineWidth = 1.5;
+    border = t.amberFg;
+    lineWidth = 1.3;
   } else if (opts.isDownstream) {
     border = t.accent;
-    lineWidth = 1.5;
+    lineWidth = 1.3;
   }
-  roundRect(ctx, x, y, w, h, 10);
+  roundRect(ctx, x, y, w, h, R);
   ctx.strokeStyle = border;
   ctx.lineWidth = lineWidth;
   ctx.stroke();
+
+  // Precision Leica/drafting corner reticle ticks on selected cards
+  if (opts.isSelected) {
+    const pad = 4;
+    const arm = 7;
+    ctx.save();
+    ctx.strokeStyle = t.cardSelectedBorder;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    // Top-left
+    ctx.moveTo(x - pad, y - pad + arm);
+    ctx.lineTo(x - pad, y - pad);
+    ctx.lineTo(x - pad + arm, y - pad);
+    // Top-right
+    ctx.moveTo(x + w + pad - arm, y - pad);
+    ctx.lineTo(x + w + pad, y - pad);
+    ctx.lineTo(x + w + pad, y - pad + arm);
+    // Bottom-left
+    ctx.moveTo(x - pad, y + h + pad - arm);
+    ctx.lineTo(x - pad, y + h + pad);
+    ctx.lineTo(x - pad + arm, y + h + pad);
+    // Bottom-right
+    ctx.moveTo(x + w + pad - arm, y + h + pad);
+    ctx.lineTo(x + w + pad, y + h + pad);
+    ctx.lineTo(x + w + pad, y + h + pad - arm);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   if (opts.globalPlanes[0] && card.planes[0]?.visible && card.visual?.type === "media") {
     const img = opts.imageCache.get(card.visual.asset);
     if (img && img.complete && img.naturalWidth > 0) {
       ctx.save();
       ctx.globalAlpha *= card.planes[0].opacity;
-      roundRect(ctx, x + 2, y + 34, w - 4, h - 36, 8);
+      roundRect(ctx, x + 2, y + 34, w - 4, h - 36, R - 1);
       ctx.clip();
       ctx.drawImage(img, x + 2, y + 34, w - 4, h - 36);
       ctx.restore();
     }
   }
 
+  // Right header avionics annunciators (crisp framed r=3 status + quiet multiplicity)
   let rightCursor = x + w - 10;
   if (card.muted || ce?.status.state === "muted") {
-    rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "MUTED", t.badgeNeutralBg, t.badgeNeutralFg);
+    rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "MUTED", t.badgeNeutralBg, t.badgeNeutralFg, t.divider);
   } else if (hasFail) {
-    rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "FAIL", t.failBg, t.failFg);
+    rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "FAIL", t.failBg, t.failFg, t.failFg);
   } else if (hasPass) {
     rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "PASS", t.passBg, t.passFg);
   }
   const isDegradedCount = opts.effectiveActiveCount < card.count;
   const countLabel = isDegradedCount ? `${opts.effectiveActiveCount}/${card.count}×` : `${card.count}×`;
-  const countX = drawRightBadge(
-    ctx,
-    rightCursor - 4,
-    y + 17,
-    countLabel,
-    isDegradedCount ? t.amberBg : t.badgeNeutralBg,
-    isDegradedCount ? t.amberFg : t.badgeNeutralFg,
-  );
+  let countX: number;
+  if (isDegradedCount) {
+    countX = drawRightBadge(ctx, rightCursor - 5, y + 17, countLabel, t.amberBg, t.amberFg);
+  } else {
+    ctx.font = FONT_MONO_BOLD;
+    const cw = ctx.measureText(countLabel).width;
+    countX = rightCursor - 7 - cw;
+    ctx.fillStyle = t.inkSubtle;
+    ctx.textBaseline = "middle";
+    ctx.fillText(countLabel, countX, y + 17.5);
+  }
   opts.hitRegions.push({
     kind: "count",
     cardId: card.id,
-    rect: { x: countX, y: y + 8, width: rightCursor - 4 - countX, height: 18 },
+    rect: { x: countX - 4, y: y + 8, width: rightCursor - countX + 2, height: 18 },
   });
 
-  const maxTitleW = Math.max(40, countX - x - 20);
+  // Left header: Engraved monospace domain keycap + 4x4px square status pip + clean title
+  let titleLeftX = x + 11;
+  if (domainCode) {
+    ctx.font = '700 9px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
+    const codeW = ctx.measureText(domainCode).width;
+    const keyW = codeW + 17;
+    const keyH = 16;
+    const keyY = y + 9;
+    roundRect(ctx, titleLeftX, keyY, keyW, keyH, 2.5);
+    ctx.fillStyle = t.pillBg;
+    ctx.fill();
+    ctx.strokeStyle = t.divider;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // 4x4px machined square status pip (achromatic at rest, live telemetry on gates)
+    ctx.fillStyle = hasFail ? t.failFg : hasPass ? t.passFg : t.inkSubtle;
+    ctx.fillRect(titleLeftX + 5, keyY + 6, 4, 4);
+
+    ctx.fillStyle = t.inkMuted;
+    ctx.textBaseline = "middle";
+    ctx.fillText(domainCode, titleLeftX + 12, y + 17.5);
+    titleLeftX += keyW + 8;
+  } else {
+    // Minimal 4x4px square status pip when no domain tag is set
+    ctx.fillStyle = hasFail ? t.failFg : hasPass ? t.passFg : t.inkSubtle;
+    ctx.fillRect(titleLeftX, y + 15, 4, 4);
+    titleLeftX += 10;
+  }
+
+  const maxTitleW = Math.max(40, countX - titleLeftX - 8);
   ctx.font = FONT_SANS;
   ctx.fillStyle = t.ink;
   ctx.textBaseline = "middle";
-  ctx.fillText(truncateToWidth(ctx, card.name, maxTitleW), x + 13, y + 17.5);
+  ctx.fillText(truncateToWidth(ctx, card.name, maxTitleW), titleLeftX, y + 17.5);
   opts.hitRegions.push({
     kind: "title",
     cardId: card.id,
-    rect: { x: x + 8, y: y + 4, width: maxTitleW, height: 26 },
+    rect: { x: x + 8, y: y + 4, width: countX - x - 12, height: 26 },
   });
 
   ctx.beginPath();
@@ -629,8 +688,8 @@ function drawCard(
         ctx.textBaseline = "middle";
         ctx.fillText(tabItem.name, tx, curY + railH / 2);
         if (active) {
-          ctx.fillStyle = subAccent;
-          ctx.fillRect(tx, curY + railH - 2, tw, 2);
+          ctx.fillStyle = t.ink;
+          ctx.fillRect(tx, curY + railH - 1.5, tw, 1.5);
         }
         opts.hitRegions.push({
           kind: "tab",
@@ -680,8 +739,9 @@ function drawCard(
 
         if (gate) {
           ctx.fillStyle = gate.pass ? t.passRowWash : t.failRowWash;
-          roundRect(ctx, x + 6, curY - 2, w - 12, rowH - 2, 5);
-          ctx.fill();
+          ctx.fillRect(x + 1, curY - 2, w - 2, rowH - 1);
+          ctx.fillStyle = t.divider;
+          ctx.fillRect(x + 1, curY - 2, w - 2, 1);
         }
 
         let badgeLeftX = x + w - 12;
@@ -708,8 +768,8 @@ function drawCard(
           ctx.fill();
           const mp = gate.marginPct ?? (gate.pass ? 25 : -25);
           const frac = Math.min(1, Math.max(0.16, Math.abs(mp) / 60));
-          roundRect(ctx, gx, gy, gaugeW * frac, gaugeH, 2);
-          ctx.fillStyle = !gate.pass ? t.failFg : mp < 15 ? "#f59e0b" : t.passFg;
+          roundRect(ctx, gx, gy, gaugeW * frac, gaugeH, 1.5);
+          ctx.fillStyle = !gate.pass ? t.failFg : mp < 15 ? t.amberFg : t.passFg;
           ctx.fill();
           badgeLeftX = gx - 4;
           opts.hitRegions.push({
@@ -726,7 +786,7 @@ function drawCard(
           const hasUncertainty = compact.includes("±");
           const badgeLabel =
             opts.lens === "provenance" && isSacred
-              ? `🔒 ${compact}`
+              ? `LOCK ${compact}`
               : isBoundOverride
                 ? `● ${compact}`
                 : compact;
@@ -738,9 +798,9 @@ function drawCard(
           } else if (isLiteral && !isSacred) {
             ctx.font = FONT_MONO_BOLD;
             const tw = ctx.measureText(badgeLabel).width;
-            const pw = tw + 14;
+            const pw = tw + 12;
             const px = x + w - 11 - pw;
-            roundRect(ctx, px, curY + 0.5, pw, 18, 5);
+            roundRect(ctx, px, curY + 1, pw, 17, 3);
             ctx.fillStyle = t.pillBg;
             ctx.fill();
             ctx.strokeStyle = opts.isHovered ? t.pillHoverBorder : t.pillBorder;
@@ -748,7 +808,7 @@ function drawCard(
             ctx.stroke();
             ctx.fillStyle = t.ink;
             ctx.textBaseline = "middle";
-            ctx.fillText(badgeLabel, px + 7, curY + 9.5);
+            ctx.fillText(badgeLabel, px + 6, curY + 9.5);
             badgeLeftX = px - 2;
           } else {
             ctx.font = FONT_MONO_BOLD;
@@ -758,19 +818,10 @@ function drawCard(
             if (hasUncertainty) {
               const [mainPart, uncPart] = badgeLabel.split("±");
               ctx.fillStyle = t.ink;
-              ctx.fillText(mainPart, px, curY + 8);
+              ctx.fillText(mainPart, px, curY + 9.5);
               const mw = ctx.measureText(mainPart).width;
               ctx.fillStyle = t.inkMuted;
-              ctx.fillText(`±${uncPart}`, px + mw, curY + 8);
-              const uy = curY + 16.5;
-              ctx.strokeStyle = t.gaugeTrack;
-              ctx.lineWidth = 1.4;
-              ctx.beginPath();
-              ctx.moveTo(px + 2, uy);
-              ctx.lineTo(px + tw - 2, uy);
-              ctx.stroke();
-              ctx.fillStyle = t.accent;
-              ctx.fillRect(px + tw * 0.34, uy - 1, tw * 0.32, 2.2);
+              ctx.fillText(`±${uncPart}`, px + mw, curY + 9.5);
             } else {
               ctx.fillStyle = t.ink;
               ctx.fillText(badgeLabel, px, curY + 9.5);
@@ -788,13 +839,14 @@ function drawCard(
               rect: { x: badgeLeftX, y: curY, width: x + w - 11 - badgeLeftX, height: 19 },
             });
           }
+          // Half-recessed hardware port socket on right perimeter
           if (opts.isHovered || opts.isSelected) {
             ctx.beginPath();
-            ctx.arc(x + w, curY + 9, 4.5, 0, Math.PI * 2);
-            ctx.fillStyle = t.cardBg;
+            ctx.arc(x + w, curY + 9, 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = opts.isSelected ? t.accent : t.cardBg;
             ctx.fill();
             ctx.strokeStyle = t.accent;
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 1.4;
             ctx.stroke();
           }
           opts.hitRegions.push({
