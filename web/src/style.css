@@ -339,6 +339,23 @@ body,
   background: var(--surface-elev);
 }
 
+.menu-item.danger {
+  color: var(--fail);
+}
+
+.menu-item.danger:hover {
+  background: var(--fail-bg);
+}
+
+.context-menu {
+  width: 214px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 55;
+}
+
 .menu-sep {
   height: 1px;
   background: var(--border-subtle);

@@ -1,6 +1,7 @@
 import { DEFAULT_PLANES } from "../engine/lunarStarter.ts";
 import type { MarkupPoint, Rect } from "../engine/generated/index.ts";
 import { LENSES, pointInRect, type AppState } from "../state.ts";
+import { handleCanvasContextMenu } from "../ui/contextMenu.ts";
 import type { HudController } from "../ui/hud.ts";
 import { LITERAL_SCRUB_RE } from "./renderer.ts";
 
@@ -122,6 +123,15 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     state.showToast("Goal-Seek: no tunable literal input found on this card");
   }
+
+  canvas.addEventListener("contextmenu", (e) => {
+    if (mode.kind === "grab") {
+      e.preventDefault();
+      cancelActiveDrag();
+      return;
+    }
+    handleCanvasContextMenu(e, state, hud);
+  });
 
   canvas.addEventListener("pointerdown", (e) => {
     const world = state.screenToWorld(e.clientX, e.clientY);

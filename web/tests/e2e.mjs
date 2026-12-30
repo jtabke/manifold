@@ -162,7 +162,22 @@ try {
     () => document.getElementById("status-gates")?.textContent === "2/2 gates",
   );
 
-  // 10. Archive roundtrip inside browser WASM
+  // 10. Right-click empty canvas opens contextual menu -> "+ New Card here" -> Undo
+  const beforeCtxCount = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length);
+  await page.mouse.click(640, 680, { button: "right" });
+  await page.waitForFunction(
+    () => !document.getElementById("context-menu")?.classList.contains("hidden"),
+  );
+  await page.click('#context-menu button:has-text("+ New Card here")');
+  const afterCtxCount = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length);
+  assert.equal(afterCtxCount, beforeCtxCount + 1, "Context menu '+ New Card here' should add a Card");
+  await page.click("#btn-undo");
+  assert.equal(
+    await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length),
+    beforeCtxCount,
+  );
+
+  // 11. Archive roundtrip inside browser WASM
   const roundtripOk = await page.evaluate(() => {
     const { engine } = window.__MANIFOLD__;
     const bytes = engine.saveArchive();

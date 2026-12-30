@@ -17,6 +17,7 @@ async function boot(): Promise<void> {
   const compareDrawer = document.getElementById("compare-drawer")!;
   const popovers = [
     document.getElementById("file-menu")!,
+    document.getElementById("context-menu")!,
     document.getElementById("case-popover")!,
     document.getElementById("tag-popover")!,
     document.getElementById("trust-popover")!,
