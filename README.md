@@ -4,6 +4,8 @@
 
 Manifold is a local-first, Rust-powered spatial engineering engine that compiles to both **WebAssembly** (for a 60–120 fps immediate-mode Canvas2D web workspace) and a **single native binary** (`manifold`) providing CLI, live HTTP+WebSocket daemon (`manifoldd`), universal MCP server (`< 6 KB` schema), and out-of-process compute plugins (Python/SciPy/FEA/CAD).
 
+![Manifold Studio Slate Spatial Engineering Canvas](docs/images/hero-canvas.png)
+
 ---
 
 ## Three Irreducible Primitives
@@ -21,9 +23,21 @@ Uncertainties written with `±` (e.g. `R_th = 1.2 ± 0.15 K/W`, `R_ds = 25 mOhm 
 ## Capabilities
 
 - **3-Level Semantic Zoom & Auto-Organize:** Seamless zoom from live equation sheets (`LOD 0`) → telemetry plates (`LOD 1`) → subsystem architecture blocks with unit-agnostic rolled-up budgets, bundled flow highways, direct rigid-body drag, load shedding (`M`), and `Alt+Hold` N-1 fault probes (`LOD 2`). Rust Sugiyama hierarchical layout (`Shift+L` / **Organize**) arranges cards and subsystems left-to-right by signal flow.
+
+![3-Level Semantic Zoom and Rust Sugiyama Auto-Organize](docs/images/semantic-zoom-organize.gif)
+
 - **Domain-Agnostic Pareto Trade Explorer:** Discovers rolled-up objectives dynamically from `SymbolMeta`, ranks shadow-price leverage drivers, searches discrete load-shedding / redundancy / alternate tabs plus continuous tunable scalar knobs, and morphs the live canvas on hover before adopting any point as a `Case`.
+
+![Live Case Overlays and Pareto Trade Explorer](docs/images/live-cases-and-pareto.gif)
+
+- **Universal Malleability Primitives:** Any `Card` automatically plots `Value::AxisSeries` curves (`min()`, `max()`, `mean()`, `at()` flow across `Link`s into gates), renders allowlisted plugin SVG/PNG visual artifacts safely onto its `Base` plane via Canvas2D, and queries inline `Card.data` CSV tables via `lookup()` and `interp()` (authored transactionally via `Command::SetCardData`) — letting engineers and agents compose robotics drives, OTS BOM catalogs, transient ODEs, and 2D blueprints from the same 3 primitives.
+
+![Composable CSV Catalog, Correlated Uncertainty Drive Equations, and Live Transient ODE AxisSeries Curve](docs/images/malleable-primitives-live.gif)
+
 - **7 High-Contrast Themes & Typographic Math:** `Studio Slate` default plus 6 curated light/dark themes (WCAG AA), native Canvas2D math subscripts/superscripts (`Q_reject` → `Qᵣₑⱼₑ𝒸ₜ`, `m²`), and crisp monochrome inline SVG instrument chrome.
 - **Live Human + Agent Co-Engineering:** Connect any MCP agent to `manifoldd` for real-time **Proposal Diff** review (`Preview`, `Focus`, `Apply`, `Dismiss`) with per-session Bearer auth, localhost-only CORS, and atomic disk persistence.
+
+![Live Agent Proposal Diff Review with Canvas Preview and One-Click Apply](docs/images/agent-coengineering-live.gif)
 - **Out-of-Process Compute Plugin Cards:** Attach allowlisted local Python/native solvers to any `Card` tab (`TabFidelity::Plugin`), resolving live upstream inputs with SI unit verification and content-hash caching.
 
 ---

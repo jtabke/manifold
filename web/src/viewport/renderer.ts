@@ -135,6 +135,28 @@ interface PortAnchors {
   in: Map<string, Point2D>;
 }
 
+function axisSeriesToPlotData(ce: CardEval | undefined): CardPlotData | undefined {
+  if (!ce) return undefined;
+  for (const [sym, se] of Object.entries(ce.symbols)) {
+    if (se.value.kind === "axisSeries" && se.value.xValues.length >= 2 && se.value.values.length >= 2) {
+      const xs = se.value.xValues;
+      const ys = se.value.values;
+      return {
+        inputCardId: ce.cardId,
+        inputSymbol: se.value.axis || "x",
+        inputUnit: se.value.xUnit ?? "",
+        outputLabel: se.value.label || `${sym}${se.value.unit ? ` (${se.value.unit})` : ""}`,
+        xs,
+        ys,
+        currentX: xs[xs.length - 1],
+        minX: xs[0],
+        maxX: xs[xs.length - 1],
+      };
+    }
+  }
+  return undefined;
+}
+
 export function computeCardHeight(card: Card, ce: CardEval | undefined, hasPlot = false): number {
   let h = 42;
   if (card.model) {
@@ -144,7 +166,7 @@ export function computeCardHeight(card: Card, ce: CardEval | undefined, hasPlot 
     if (tab) h += tab.lines.length * 25 + 16;
     if (ce?.telemetry.sparkline && ce.telemetry.sparkline.length >= 2) h += 24;
   }
-  if (hasPlot) h += 96;
+  if (hasPlot || Boolean(axisSeriesToPlotData(ce))) h += 96;
   return Math.max(card.bounds.height, h);
 }
 
@@ -742,8 +764,15 @@ function drawCard(
     ctx.restore();
   }
 
-  if (opts.globalPlanes[0] && card.planes[0]?.visible && card.visual?.type === "media") {
-    const img = opts.imageCache.get(card.visual.asset);
+  if (opts.globalPlanes[0] && card.planes[0]?.visible) {
+    const art = ce?.artifacts?.[0];
+    const imgKey =
+      card.visual?.type === "media"
+        ? card.visual.asset
+        : art
+          ? `art:${art.inputHash}:${art.index}`
+          : null;
+    const img = imgKey ? opts.imageCache.get(imgKey) : undefined;
     if (img && img.complete && img.naturalWidth > 0) {
       ctx.save();
       ctx.globalAlpha *= card.planes[0].opacity;
@@ -771,6 +800,10 @@ function drawCard(
   }
   if (isPluginTab && ce?.status.state !== "pendingPlugin") {
     rightCursor = drawRightBadge(ctx, rightCursor - 5, y + 17, "PLUG", t.pillBg, t.accent, t.divider);
+  }
+  if (card.data?.inlineCsv) {
+    const rows = Math.max(0, card.data.inlineCsv.trim().split(/\r?\n/).length - 1);
+    rightCursor = drawRightBadge(ctx, rightCursor - 5, y + 17, `CSV ${rows}r`, t.pillBg, t.inkSecondary, t.divider);
   }
   const isDegradedCount = opts.effectiveActiveCount < card.count;
   const countLabel = isDegradedCount ? `${opts.effectiveActiveCount}/${card.count}×` : `${card.count}×`;
@@ -1083,19 +1116,20 @@ function drawCard(
       });
     }
 
-    if (opts.plot) {
+    const activePlot = opts.plot ?? axisSeriesToPlotData(ce);
+    if (activePlot) {
       const plotRect: Rect = { x: x + 10, y: y + h - 90, width: w - 20, height: 80 };
-      drawCardSweepPlot(ctx, plotRect, opts.plot, t);
+      drawCardSweepPlot(ctx, plotRect, activePlot, t);
       opts.hitRegions.push({
         kind: "plot",
         cardId: card.id,
-        symbol: opts.plot.inputSymbol,
+        symbol: activePlot.inputSymbol,
         rect: plotRect,
       });
     }
 
     const pts = ce?.telemetry.sparkline ?? [];
-    if (!opts.plot && (pts.length >= 2 || opts.lens === "time")) {
+    if (!activePlot && (pts.length >= 2 || opts.lens === "time")) {
       const sh = opts.lens === "time" ? 22 : 14;
       const sx = x + 12;
       const sy = y + h - sh - 6;

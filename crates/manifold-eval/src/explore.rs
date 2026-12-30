@@ -81,6 +81,7 @@ pub fn sweep(
                 label.clone(),
                 Value::AxisSeries {
                     axis: input_symbol.to_string(),
+                    x_unit: None,
                     x_values: x_values.clone(),
                     values,
                     unit,

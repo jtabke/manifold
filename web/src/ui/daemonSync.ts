@@ -34,6 +34,32 @@ export function initDaemonSync(state: AppState): void {
     return h;
   };
 
+  const artifactUrls = new Map<string, string>();
+  const syncPluginArtifacts = () => {
+    for (const ce of Object.values(state.snap.cards)) {
+      for (const art of ce.artifacts ?? []) {
+        const key = `art:${art.inputHash}:${art.index}`;
+        if (state.imageCache.has(key)) continue;
+        // Placeholder prevents duplicate fetches while in flight
+        const img = new Image();
+        state.imageCache.set(key, img);
+        void fetch(`${daemonUrl}/api/plugins/artifact/${encodeURIComponent(art.inputHash)}/${art.index}`, {
+          headers: authHeaders(),
+        })
+          .then((r) => (r.ok ? r.blob() : null))
+          .then((blob) => {
+            if (!blob) return;
+            const prev = artifactUrls.get(key);
+            if (prev) URL.revokeObjectURL(prev);
+            const url = URL.createObjectURL(blob);
+            artifactUrls.set(key, url);
+            img.onload = () => state.scheduleDraw();
+            img.src = url;
+          });
+      }
+    }
+  };
+
   const hydratePluginResults = (raw: unknown): boolean => {
     if (!raw || typeof raw !== "object") return false;
     let count = 0;
@@ -161,6 +187,7 @@ export function initDaemonSync(state: AppState): void {
       }
     }
     state.refresh();
+    syncPluginArtifacts();
   };
 
   // Sequential FIFO queue guarantees rapid local dispatches/undo/redo NEVER drop or race!
@@ -207,6 +234,7 @@ export function initDaemonSync(state: AppState): void {
       if (typeof body.inputHash === "string" && body.response) {
         state.engine.putPluginResult(body.inputHash, body.response as PluginEvalResponse);
         state.refresh();
+        syncPluginArtifacts();
         const ms = body.response.runtimeMs ?? 0;
         state.showToast(
           `${body.pluginId ?? "Plugin"} ${body.cacheHit ? "cache hit" : `solved in ${ms} ms`}`,
@@ -325,6 +353,7 @@ export function initDaemonSync(state: AppState): void {
           void syncArchiveFromDaemon();
         } else if (hydrated) {
           state.refresh();
+          syncPluginArtifacts();
         }
       } else if (msg.type === "proposal" && msg.proposal) {
         const p = msg.proposal as Proposal;

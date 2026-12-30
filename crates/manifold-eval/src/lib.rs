@@ -8,14 +8,15 @@
 //! - Pre-binned Canvas2D telemetry (`slack_ratio`, `fail_prob`, `sparkline`)
 
 pub mod explore;
+pub mod tables;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use manifold_graph::GraphEngine;
 use manifold_math::{has_uncertainty, parse_statement, references, solve_lines, solve_lines_draw};
 use manifold_protocol::{
-    Card, CardEval, CardId, CardStatus, CardTelemetry, Case, CaseId, CaseKind, CommandBatch,
-    CompareCell, CompareColumn, CompareMatrix, CompareRow, CompareRowKind, Document,
+    ArtifactRef, Card, CardEval, CardId, CardStatus, CardTelemetry, Case, CaseId, CaseKind,
+    CommandBatch, CompareCell, CompareColumn, CompareMatrix, CompareRow, CompareRowKind, Document,
     EvaluatedSnapshot, GateDelta, GateEval, IssueSeverity, Link, LinkAnchor, LinkEval, LinkKind,
     LinkStatus, MultiplicityScale, PluginEvalResponse, Proposal, ProposalDiff, RollupKind,
     SemanticChange, StaleLink, SymbolEval, Tab, TabFidelity, ValidationIssue, Value,
@@ -939,8 +940,19 @@ pub(crate) fn evaluate_core(
 
     let mut link_evals: Vec<Option<LinkEval>> = vec![None; eff_links.len()];
     let mut raw_card_values: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
+    let mut raw_series: BTreeMap<CardId, BTreeMap<String, Value>> = BTreeMap::new();
     let mut card_evals: BTreeMap<CardId, CardEval> = BTreeMap::new();
     let mut failed_cycle_cards: HashSet<&str> = HashSet::new();
+
+    // Parse all Card.data inline CSV tables once per evaluation
+    let mut parsed_tables: BTreeMap<CardId, tables::ParsedTable> = BTreeMap::new();
+    for (&cid, card) in &eff_cards {
+        if let Some(data) = &card.data {
+            if let Some(t) = tables::ParsedTable::from_data_layer(data) {
+                parsed_tables.insert(cid.to_string(), t);
+            }
+        }
+    }
 
     for scc in sccs {
         if scc.len() == 1 {
@@ -952,11 +964,13 @@ pub(crate) fn evaluate_core(
                 &overlay,
                 transient_overrides,
                 plugins,
+                &parsed_tables,
                 &eff_links,
                 &incoming_links,
                 &failed_cycle_cards,
                 &mut link_evals,
                 &mut raw_card_values,
+                &mut raw_series,
                 &mut card_evals,
                 None,
                 draw_idx,
@@ -981,11 +995,13 @@ pub(crate) fn evaluate_core(
                         &overlay,
                         transient_overrides,
                         plugins,
+                        &parsed_tables,
                         &eff_links,
                         &incoming_links,
                         &failed_cycle_cards,
                         &mut link_evals,
                         &mut raw_card_values,
+                        &mut raw_series,
                         &mut card_evals,
                         None,
                         draw_idx,
@@ -1016,11 +1032,13 @@ pub(crate) fn evaluate_core(
                             &overlay,
                             transient_overrides,
                             plugins,
+                            &parsed_tables,
                             &eff_links,
                             &incoming_links,
                             &failed_cycle_cards,
                             &mut link_evals,
                             &mut raw_card_values,
+                            &mut raw_series,
                             &mut card_evals,
                             Some(&scc),
                             draw_idx,
@@ -1156,11 +1174,13 @@ fn eval_single_card(
     overlay: &MergedCaseOverlay,
     transient_overrides: Option<&BTreeMap<CardId, BTreeMap<String, Quantity>>>,
     plugins: &PluginResultStore,
+    parsed_tables: &BTreeMap<CardId, tables::ParsedTable>,
     eff_links: &[&Link],
     incoming_links: &HashMap<&str, Vec<usize>>,
     failed_cycle_cards: &HashSet<&str>,
     link_evals: &mut [Option<LinkEval>],
     raw_card_values: &mut BTreeMap<CardId, BTreeMap<String, Quantity>>,
+    raw_series: &mut BTreeMap<CardId, BTreeMap<String, Value>>,
     card_evals: &mut BTreeMap<CardId, CardEval>,
     active_scc: Option<&[&str]>,
     draw_idx: usize,
@@ -1187,6 +1207,7 @@ fn eval_single_card(
                 errors: BTreeMap::new(),
                 bound_symbols: Vec::new(),
                 telemetry: CardTelemetry::default(),
+                artifacts: Vec::new(),
             },
         );
         return;
@@ -1384,6 +1405,42 @@ fn eval_single_card(
         CardStatus::Ready
     };
 
+    // Collect AxisSeries & TableRef flowing into this card from upstream Flow links + own Card.data
+    let mut card_series: BTreeMap<String, Value> = BTreeMap::new();
+    let mut card_tables: BTreeMap<String, tables::ParsedTable> = BTreeMap::new();
+    if let Some(own_tbl) = parsed_tables.get(cid) {
+        card_tables.insert("self".to_string(), own_tbl.clone());
+        card_tables.insert(cid.to_string(), own_tbl.clone());
+    }
+    if let Some(inc_indices) = incoming_links.get(cid) {
+        for &l_idx in inc_indices {
+            let link = eff_links[l_idx];
+            let from_cid = link.from.card_id();
+            if let Some(tbl) = parsed_tables.get(from_cid) {
+                card_tables.insert(from_cid.to_string(), tbl.clone());
+                if let LinkAnchor::Symbol { symbol, .. } = &link.to {
+                    card_tables.insert(symbol.clone(), tbl.clone());
+                }
+            }
+            if let LinkAnchor::Symbol { symbol: src_sym, .. } = &link.from {
+                let dst_sym = match &link.to {
+                    LinkAnchor::Symbol { symbol, .. } => symbol.as_str(),
+                    _ => src_sym.as_str(),
+                };
+                if let Some(sv) = raw_series.get(from_cid).and_then(|m| m.get(src_sym)) {
+                    card_series.insert(dst_sym.to_string(), sv.clone());
+                    link_evals[l_idx] = Some(LinkEval {
+                        link_id: link.id.clone(),
+                        status: LinkStatus::Ok,
+                        formatted: tables::format_axis_series_summary(sv),
+                        message: None,
+                    });
+                }
+            }
+        }
+    }
+
+    let mut card_artifacts: Vec<ArtifactRef> = Vec::new();
     if let TabFidelity::Plugin { plugin_id } = &tab.fidelity {
         // Include Case overrides and pre-solvable local input equations so both linked and
         // standalone compute plugin cards produce deterministic, reactive input hashes.
@@ -1405,19 +1462,33 @@ fn eval_single_card(
         let input_hash = plugin_input_hash(plugin_id, case_key, &plugin_inputs);
         if let Some(resp) = plugins.get(&input_hash) {
             for (sym, val) in &resp.outputs {
-                if let Value::Scalar {
-                    value,
-                    unit,
-                    absolute,
-                } = val
-                {
-                    if let Ok(mut q) = Quantity::from_unit(*value, unit) {
-                        if *absolute {
-                            q.absolute = true;
+                match val {
+                    Value::Scalar {
+                        value,
+                        unit,
+                        absolute,
+                    } => {
+                        if let Ok(mut q) = Quantity::from_unit(*value, unit) {
+                            if *absolute {
+                                q.absolute = true;
+                            }
+                            overrides.insert(sym.clone(), q);
                         }
-                        overrides.insert(sym.clone(), q);
                     }
+                    Value::AxisSeries { .. } => {
+                        card_series.insert(sym.clone(), val.clone());
+                    }
+                    _ => {}
                 }
+            }
+            for (idx, art) in resp.artifacts.iter().enumerate() {
+                card_artifacts.push(ArtifactRef {
+                    input_hash: input_hash.clone(),
+                    index: idx as u32,
+                    name: art.name.clone(),
+                    mime: art.mime.clone(),
+                    byte_length: art.data_base64.len() as u64,
+                });
             }
         } else {
             card_status = CardStatus::PendingPlugin {
@@ -1428,13 +1499,19 @@ fn eval_single_card(
     }
 
     // Solve equations (draw 0 = nominal, draw > 0 = correlated ensemble sample)
-    let numbered_lines: Vec<(String, String)> = tab
+    let raw_numbered_lines: Vec<(String, String)> = tab
         .lines
         .iter()
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty())
         .map(|(i, l)| (i.to_string(), l.clone()))
         .collect();
+    let numbered_lines = tables::expand_series_and_table_calls(
+        &raw_numbered_lines,
+        &card_series,
+        &card_tables,
+        &mut overrides,
+    );
 
     let mut card_seed = 0x517cc1b727220a95u64;
     for b in cid.as_bytes() {
@@ -1453,6 +1530,7 @@ fn eval_single_card(
     for (k, v) in &solved.values {
         combined.insert(k.clone(), *v);
     }
+    combined.retain(|k, _| !k.starts_with("__m_"));
 
     // Apply Card multiplicity (`count` vs `active_count`) for symbols that opt into scaling
     let installed_count = card.count;
@@ -1502,6 +1580,18 @@ fn eval_single_card(
         );
     }
 
+    for (sym, sv) in &card_series {
+        symbols.insert(
+            sym.clone(),
+            SymbolEval {
+                symbol: sym.clone(),
+                value: sv.clone(),
+                formatted: tables::format_axis_series_summary(sv),
+                error: None,
+            },
+        );
+    }
+
     let mut gates = Vec::new();
     let mut min_slack: Option<f64> = None;
     for (line_id, c) in &solved.constraints {
@@ -1537,6 +1627,9 @@ fn eval_single_card(
     };
 
     raw_card_values.insert(cid.to_string(), combined);
+    if !card_series.is_empty() {
+        raw_series.insert(cid.to_string(), card_series);
+    }
     card_evals.insert(
         cid.to_string(),
         CardEval {
@@ -1552,6 +1645,7 @@ fn eval_single_card(
                 fail_prob,
                 sparkline: Vec::new(),
             },
+            artifacts: card_artifacts,
         },
     );
 }

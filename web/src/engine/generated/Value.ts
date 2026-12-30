@@ -9,4 +9,4 @@ export type Value = { "kind": "scalar", value: number, unit: string, absolute: b
 /**
  * Optional compact sample draws for sparklines / PDF histograms.
  */
-draws: Array<number>, } | { "kind": "axisSeries", axis: string, xValues: Array<number>, values: Array<number>, unit: string, label?: string | null, } | { "kind": "tableRef", asset: string, columns: Array<DataColumn>, };
+draws: Array<number>, } | { "kind": "axisSeries", axis: string, xUnit?: string | null, xValues: Array<number>, values: Array<number>, unit: string, label?: string | null, } | { "kind": "tableRef", asset: string, columns: Array<DataColumn>, };

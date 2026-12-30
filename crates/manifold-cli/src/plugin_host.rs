@@ -97,17 +97,148 @@ pub fn run_plugin_cached(
     let parsed: PluginEvalResponse =
         serde_json::from_value(raw).map_err(|e| format!("Invalid plugin eval response: {e}"))?;
 
-    // Verify every returned output unit with `manifold-units` before accepting into the graph!
+    // Verify every returned output & artifact before accepting into cache/graph!
     for (name, val) in &parsed.outputs {
-        if let Value::Scalar { value, unit, .. } = val {
-            Quantity::from_unit(*value, unit).map_err(|e| {
-                format!("Plugin output '{name}' returned invalid quantity ({value} {unit}): {e}")
-            })?;
+        match val {
+            Value::Scalar { value, unit, .. } => {
+                Quantity::from_unit(*value, unit).map_err(|e| {
+                    format!("Plugin output '{name}' returned invalid quantity ({value} {unit}): {e}")
+                })?;
+            }
+            Value::AxisSeries {
+                x_values,
+                values,
+                unit,
+                ..
+            } => {
+                if x_values.len() != values.len() || values.len() > 10_000 {
+                    return Err(format!(
+                        "Plugin AxisSeries '{name}' has invalid length (x={}, y={}, max=10000).",
+                        x_values.len(),
+                        values.len()
+                    ));
+                }
+                if !x_values.iter().all(|v| v.is_finite()) || !values.iter().all(|v| v.is_finite())
+                {
+                    return Err(format!(
+                        "Plugin AxisSeries '{name}' contains non-finite (NaN/Inf) values."
+                    ));
+                }
+                Quantity::from_unit(1.0, unit).map_err(|e| {
+                    format!("Plugin AxisSeries '{name}' has invalid unit '{unit}': {e}")
+                })?;
+            }
+            _ => {}
         }
+    }
+    if parsed.artifacts.len() > 4 {
+        return Err(format!(
+            "Plugin returned {} artifacts (max 4).",
+            parsed.artifacts.len()
+        ));
+    }
+    for art in &parsed.artifacts {
+        validate_plugin_artifact(&art.name, &art.mime, &art.data_base64)?;
     }
 
     cache.insert(hash.clone(), parsed.clone());
     Ok((hash, parsed, false))
+}
+
+/// Zero-dependency strict security gate for plugin visual artifacts (PNG & SVG only).
+/// Neutralizes SVG XSS/XXE/SSRF and PNG decompression bombs before caching or serving.
+pub fn validate_plugin_artifact(name: &str, mime: &str, data_base64: &str) -> Result<Vec<u8>, String> {
+    let bytes = decode_base64(data_base64)
+        .ok_or_else(|| format!("Artifact '{name}' has invalid base64."))?;
+    match mime {
+        "image/png" => {
+            if bytes.len() > 2 * 1024 * 1024 {
+                return Err(format!("PNG artifact '{name}' exceeds 2 MiB limit."));
+            }
+            if bytes.len() < 24 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" {
+                return Err(format!("Artifact '{name}' is not a valid PNG."));
+            }
+            let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+            let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+            if w == 0 || h == 0 || w > 4096 || h > 4096 {
+                return Err(format!(
+                    "PNG artifact '{name}' dimensions {w}x{h} exceed 4096x4096 cap."
+                ));
+            }
+            Ok(bytes)
+        }
+        "image/svg+xml" => {
+            if bytes.len() > 512 * 1024 {
+                return Err(format!("SVG artifact '{name}' exceeds 512 KiB limit."));
+            }
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|_| format!("SVG artifact '{name}' is not valid UTF-8."))?;
+            let lower = text.to_ascii_lowercase();
+            for forbidden in [
+                "<!doctype",
+                "<!entity",
+                "<script",
+                "<foreignobject",
+                "<iframe",
+                "<object",
+                "<embed",
+                "javascript:",
+                "http://",
+                "https://",
+                "@import",
+            ] {
+                if lower.contains(forbidden) {
+                    return Err(format!(
+                        "SVG artifact '{name}' rejected by security policy (contains '{forbidden}')."
+                    ));
+                }
+            }
+            // Reject inline event handlers (`onload=`, `onclick=`, etc.)
+            for chunk in lower.split("on").skip(1) {
+                if let Some(eq) = chunk.find('=') {
+                    let ident = chunk[..eq].trim();
+                    if !ident.is_empty() && ident.len() <= 24 && ident.chars().all(|c| c.is_ascii_alphabetic()) {
+                        return Err(format!(
+                            "SVG artifact '{name}' rejected by security policy (event handler 'on{ident}')."
+                        ));
+                    }
+                }
+            }
+            Ok(bytes)
+        }
+        _ => Err(format!(
+            "Artifact '{name}' uses disallowed MIME '{mime}' (only image/png and image/svg+xml allowed)."
+        )),
+    }
+}
+
+pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | (v as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+        }
+    }
+    Some(out)
 }
 
 fn call_jsonrpc_stdio(

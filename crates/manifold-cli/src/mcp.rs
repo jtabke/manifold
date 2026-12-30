@@ -106,7 +106,7 @@ pub fn mcp_tools_list() -> JsonValue {
                     "tag": { "type": "string" },
                     "include": {
                         "type": "array",
-                        "items": { "type": "string", "enum": ["summary", "equations", "links", "cases", "compareMatrix", "assets"] }
+                        "items": { "type": "string", "enum": ["summary", "equations", "links", "cases", "compareMatrix", "assets", "data"] }
                     }
                 }
             }
@@ -312,8 +312,10 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "adoptCase": { "caseId": "id" },
                 "deleteCase": { "caseId": "id" },
                 "attachMarkup": { "cardId": "id", "strokes": ["MarkupStroke"] },
-                "clearMarkup": { "cardId": "id" }
+                "clearMarkup": { "cardId": "id" },
+                "setCardData": { "cardId": "id", "data": { "asset": "", "columns": [{ "name": "mass", "unit": "kg" }], "inlineCsv": "part,mass [kg]\nA,1.2\nB,2.0", "keyColumn": "part" } }
             },
+            "seriesAndTableFunctions": ["min(series)", "max(series)", "mean(series)", "at(series, x)", "lookup(table, keyOrIdx, col)", "interp(table, xCol, xVal, yCol)"],
             "registeredPlugins": ctx.plugin_registry.ids()
         }),
     }
@@ -366,8 +368,32 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                         "gates": ce.map(|e| &e.gates),
                         "errors": ce.map(|e| &e.errors),
                     });
-                    if detail_cards {
-                        if let Some(map) = obj.as_object_mut() {
+                    if let Some(map) = obj.as_object_mut() {
+                        if let Some(arts) = ce.map(|e| &e.artifacts).filter(|a| !a.is_empty()) {
+                            map.insert("artifacts".into(), serde_json::to_value(arts).unwrap_or(json!([])));
+                        }
+                        if let Some(data) = &c.data {
+                            if let Some(tbl) = manifold_eval::tables::ParsedTable::from_data_layer(data) {
+                                let cols: Vec<_> = tbl
+                                    .columns
+                                    .iter()
+                                    .map(|col| json!({ "name": col.name, "unit": col.unit }))
+                                    .collect();
+                                let max_rows = if include.contains("data") { 100 } else { 3 };
+                                let sample_rows: Vec<_> = tbl.rows.iter().take(max_rows).cloned().collect();
+                                map.insert(
+                                    "dataSummary".into(),
+                                    json!({
+                                        "columns": cols,
+                                        "rowCount": tbl.row_count(),
+                                        "keyColumn": data.key_column,
+                                        "sampleRows": sample_rows,
+                                        "truncated": tbl.row_count() > max_rows
+                                    }),
+                                );
+                            }
+                        }
+                        if detail_cards {
                             if let Some(model) = &c.model {
                                 map.insert("tabs".into(), serde_json::to_value(&model.tabs).unwrap_or(json!([])));
                                 map.insert("symbolMeta".into(), serde_json::to_value(&model.symbols).unwrap_or(json!({})));
@@ -715,7 +741,7 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                         "pluginId": resolved.plugin_id,
                         "inputHash": hash,
                         "cacheHit": cache_hit,
-                        "response": resp
+                        "response": summarize_plugin_response(&resp)
                     }),
                     false,
                 ));
@@ -766,13 +792,77 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                 json!({
                     "inputHash": hash,
                     "cacheHit": cache_hit,
-                    "response": resp
+                    "response": summarize_plugin_response(&resp)
                 }),
                 false,
             ))
         }
         _ => Err(format!("Unknown tool: {name}")),
     }
+}
+
+/// Compact context-safe summary of `PluginEvalResponse`: never dumps raw 500-pt float arrays
+/// or base64 SVG/PNG blobs into an MCP agent's context window!
+fn summarize_plugin_response(resp: &PluginEvalResponse) -> JsonValue {
+    let mut outputs = serde_json::Map::new();
+    for (k, v) in &resp.outputs {
+        let summarized = match v {
+            manifold_protocol::Value::AxisSeries {
+                axis,
+                x_unit,
+                x_values,
+                values,
+                unit,
+                label,
+            } => {
+                let n = values.len();
+                let min_v = values.iter().copied().fold(f64::INFINITY, f64::min);
+                let max_v = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let mean_v = if n > 0 { values.iter().sum::<f64>() / (n as f64) } else { 0.0 };
+                let step = (n / 10).max(1);
+                let samples: Vec<JsonValue> = x_values
+                    .iter()
+                    .zip(values.iter())
+                    .step_by(step)
+                    .take(10)
+                    .map(|(x, y)| json!([x, y]))
+                    .collect();
+                json!({
+                    "kind": "axisSeries",
+                    "axis": axis,
+                    "xUnit": x_unit,
+                    "unit": unit,
+                    "label": label,
+                    "count": n,
+                    "xRange": [x_values.first(), x_values.last()],
+                    "min": min_v,
+                    "max": max_v,
+                    "mean": mean_v,
+                    "first": values.first(),
+                    "last": values.last(),
+                    "samples": samples
+                })
+            }
+            other => serde_json::to_value(other).unwrap_or(json!(null)),
+        };
+        outputs.insert(k.clone(), summarized);
+    }
+    let artifacts: Vec<JsonValue> = resp
+        .artifacts
+        .iter()
+        .map(|a| {
+            json!({
+                "name": a.name,
+                "mime": a.mime,
+                "byteLength": a.data_base64.len()
+            })
+        })
+        .collect();
+    json!({
+        "outputs": outputs,
+        "artifacts": artifacts,
+        "warnings": resp.warnings
+    })
 }
 
 pub fn run_mcp_stdio(ctx: &mut McpContext) -> io::Result<()> {
