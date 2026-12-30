@@ -5,6 +5,7 @@ import type {
   EvaluatedSnapshot,
   ImpactGraph,
   LinkEval,
+  Point2D,
   Rect,
   RoutedLink,
 } from "../engine/generated/index.ts";
@@ -18,11 +19,33 @@ export interface Camera {
 }
 
 export interface HitRegion {
-  kind: "tab" | "line";
+  kind: "tab" | "line" | "scrub" | "gate" | "outHandle";
   cardId: string;
   tabId: string;
   lineIndex?: number;
+  symbol?: string;
   rect: Rect; // world space
+}
+
+export interface PieMenuState {
+  screenX: number;
+  screenY: number;
+  hovered: ShadingLens | null;
+}
+
+export interface DraftLinkState {
+  fromCardId: string;
+  fromSymbol: string;
+  startWorld: Point2D;
+  cursorWorld: Point2D;
+}
+
+export interface ProbeHudState {
+  worldX: number;
+  worldY: number;
+  title: string;
+  lines: string[];
+  ensemble?: { min: number; nominal: number; max: number; draws: number[] };
 }
 
 export interface RenderState {
@@ -36,6 +59,10 @@ export interface RenderState {
   lens: ShadingLens;
   blinkActive: boolean;
   marquee: Rect | null;
+  draftLink: DraftLinkState | null;
+  pieMenu: PieMenuState | null;
+  probe: ProbeHudState | null;
+  scrubLabel: string | null;
   imageCache: Map<string, HTMLImageElement>;
 }
 
@@ -45,8 +72,8 @@ const FONT_MONO = '400 11.5px "JetBrains Mono", ui-monospace, monospace';
 const FONT_MONO_BOLD = '600 11px "JetBrains Mono", ui-monospace, monospace';
 
 /**
- * Immediate-mode Canvas2D renderer: paints grid, links, 3-plane cards, margin heatmaps,
- * cross-highlight halos, sparklines, and marquee in one pass — zero DOM-per-card overhead.
+ * Immediate-mode Canvas2D renderer: paints grid, links, 3-plane cards, scrub handles,
+ * margin heatmaps, cross-highlight halos, live probe HUD, and Z radial pie in one pass.
  */
 export function renderCanvas(
   ctx: CanvasRenderingContext2D,
@@ -103,9 +130,9 @@ export function renderCanvas(
     if (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle") {
       stroke = "#dc2626";
     } else if (focusId && (toId === focusId || upstreamSet.has(fromId))) {
-      stroke = "#d97706"; // amber upstream driver
+      stroke = "#d97706";
     } else if (focusId && (fromId === focusId || downstreamSet.has(toId))) {
-      stroke = "#0284c7"; // cyan downstream dependent
+      stroke = "#0284c7";
     }
 
     ctx.strokeStyle = stroke;
@@ -114,7 +141,6 @@ export function renderCanvas(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Flow pill at midpoint
     if (le && le.formatted && le.formatted !== "—") {
       ctx.font = FONT_MONO_BOLD;
       const label = le.formatted;
@@ -133,6 +159,28 @@ export function renderCanvas(
       ctx.textBaseline = "middle";
       ctx.fillText(label, px + 6, py + ph / 2 + 0.5);
     }
+    ctx.restore();
+  }
+
+  // 1b. Draft wire being dragged directly from a symbol handle
+  if (state.draftLink) {
+    const dl = state.draftLink;
+    const handle = Math.max(48, Math.abs(dl.cursorWorld.x - dl.startWorld.x) * 0.45);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(dl.startWorld.x, dl.startWorld.y);
+    ctx.bezierCurveTo(
+      dl.startWorld.x + handle,
+      dl.startWorld.y,
+      dl.cursorWorld.x - handle,
+      dl.cursorWorld.y,
+      dl.cursorWorld.x,
+      dl.cursorWorld.y,
+    );
+    ctx.strokeStyle = "#0284c7";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -177,7 +225,30 @@ export function renderCanvas(
     ctx.restore();
   }
 
+  // 4. Live Probe HUD painted beside hovered Link/Card (world space)
+  if (state.probe) {
+    drawProbeHud(ctx, state.probe);
+  }
+
   ctx.restore();
+
+  // 5. Screen-space overlays: Z Viewport Shading Radial Pie & Scrub HUD
+  if (state.pieMenu) {
+    drawRadialPieMenu(ctx, state.pieMenu);
+  }
+  if (state.scrubLabel) {
+    ctx.save();
+    ctx.font = FONT_MONO_BOLD;
+    const tw = ctx.measureText(state.scrubLabel).width + 20;
+    roundRect(ctx, width / 2 - tw / 2, 58, tw, 24, 12);
+    ctx.fillStyle = "#1a1c20";
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.textBaseline = "middle";
+    ctx.fillText(state.scrubLabel, width / 2 - tw / 2 + 10, 70);
+    ctx.restore();
+  }
+
   return hitRegions;
 }
 
@@ -199,14 +270,12 @@ function drawCard(
   const hasFail = ce ? ce.gates.some((g) => !g.pass) : false;
   const hasPass = ce ? ce.gates.length > 0 && !hasFail : false;
 
-  // Card surface + shadow
   ctx.save();
   ctx.shadowColor = "rgba(0, 0, 0, 0.06)";
   ctx.shadowBlur = opts.isSelected ? 16 : 8;
   ctx.shadowOffsetY = 2;
   roundRect(ctx, x, y, w, h, 8);
 
-  // Shading lens background tint
   let bg = "#ffffff";
   if (opts.lens === "margin") {
     if (hasFail) bg = "#fef2f2";
@@ -218,7 +287,6 @@ function drawCard(
   ctx.fill();
   ctx.restore();
 
-  // Border (color reserved for selection, cross-highlight, or violation)
   let border = "#d9d6cc";
   let lineWidth = 1.2;
   if (opts.isSelected) {
@@ -239,7 +307,7 @@ function drawCard(
   ctx.lineWidth = lineWidth;
   ctx.stroke();
 
-  // Plane 0: Base Visual (Media image if present)
+  // Plane 0: Base Visual
   if (card.planes[0]?.visible && card.visual?.type === "media") {
     const img = opts.imageCache.get(card.visual.asset);
     if (img && img.complete && img.naturalWidth > 0) {
@@ -252,13 +320,12 @@ function drawCard(
     }
   }
 
-  // Header bar
+  // Header
   ctx.fillStyle = "#1a1c20";
   ctx.font = FONT_SANS;
   ctx.textBaseline = "middle";
   ctx.fillText(card.name, x + 12, y + 17);
 
-  // Count badge (if > 1) or Muted badge
   let rightCursor = x + w - 10;
   if (card.muted || ce?.status.state === "muted") {
     rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "MUTED", "#e5e7eb", "#4b5563");
@@ -271,7 +338,6 @@ function drawCard(
     drawRightBadge(ctx, rightCursor - 4, y + 17, `${card.count}×`, "#f3f2ec", "#1a1c20");
   }
 
-  // Hairline divider
   ctx.beginPath();
   ctx.moveTo(x, y + 30);
   ctx.lineTo(x + w, y + 30);
@@ -279,7 +345,7 @@ function drawCard(
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Plane 2: Live Model (Tabs + Equations + Values + Gates + Sparkline)
+  // Plane 2: Live Model
   if (card.planes[2]?.visible && card.model) {
     ctx.save();
     ctx.globalAlpha *= card.planes[2].opacity;
@@ -287,7 +353,6 @@ function drawCard(
     const tab = card.model.tabs.find((t) => t.id === activeTabId) ?? card.model.tabs[0];
 
     let curY = y + 40;
-    // Tab pills when > 1 tab
     if (card.model.tabs.length > 1) {
       let tx = x + 10;
       ctx.font = FONT_SMALL;
@@ -313,7 +378,7 @@ function drawCard(
 
     if (tab) {
       const gateByLine = new Map(ce?.gates.map((g) => [g.lineIndex, g]) ?? []);
-      const rowH = 21;
+      const rowH = 22;
       for (let i = 0; i < tab.lines.length; i++) {
         const line = tab.lines[i];
         if (curY + rowH > y + h - 6) break;
@@ -323,19 +388,21 @@ function drawCard(
           cardId: card.id,
           tabId: tab.id,
           lineIndex: i,
-          rect: { x: x + 8, y: curY - 2, width: w - 16, height: rowH },
+          rect: { x: x + 8, y: curY - 2, width: w - 84, height: rowH },
         });
 
         const gate = gateByLine.get(i);
         const err = ce?.errors[i];
         const symMatch = line.match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|=)/);
-        const symEval = symMatch ? ce?.symbols[symMatch[1]] : undefined;
-        const symMeta = symMatch ? card.model.symbols[symMatch[1]] : undefined;
+        const symName = symMatch?.[1];
+        const symEval = symName ? ce?.symbols[symName] : undefined;
+        const symMeta = symName ? card.model.symbols[symName] : undefined;
+        const isSacred = symMeta?.lock === "sacred";
 
         ctx.font = FONT_MONO;
         ctx.textBaseline = "middle";
         ctx.fillStyle = err ? "#dc2626" : "#1a1c20";
-        const displayLine = line.length > 26 ? `${line.slice(0, 25)}…` : line;
+        const displayLine = line.length > 24 ? `${line.slice(0, 23)}…` : line;
         ctx.fillText(displayLine, x + 12, curY + 8);
 
         if (gate) {
@@ -343,31 +410,67 @@ function drawCard(
             gate.marginPct !== undefined && gate.marginPct !== null
               ? ` (${gate.marginPct >= 0 ? "+" : ""}${gate.marginPct.toFixed(0)}%)`
               : "";
-          drawRightBadge(
+          const badgeText = `${gate.pass ? "✓" : "✕"}${margin}`;
+          const bx = drawRightBadge(
             ctx,
             x + w - 10,
             curY + 8,
-            `${gate.pass ? "✓" : "✕"}${margin}`,
+            badgeText,
             gate.pass ? "#dcfce7" : "#fee2e2",
             gate.pass ? "#15803d" : "#dc2626",
           );
-        } else if (symEval) {
+          opts.hitRegions.push({
+            kind: "gate",
+            cardId: card.id,
+            tabId: tab.id,
+            lineIndex: i,
+            rect: { x: bx, y: curY, width: x + w - 10 - bx, height: 18 },
+          });
+        } else if (symEval && symName) {
           const badgeBg =
-            opts.lens === "provenance" && symMeta?.lock === "sacred"
+            opts.lens === "provenance" && isSacred
               ? "#fef3c7"
               : "#f3f2ec";
           const badgeFg =
-            opts.lens === "provenance" && symMeta?.lock === "sacred"
+            opts.lens === "provenance" && isSacred
               ? "#92400e"
               : "#1a1c20";
-          drawRightBadge(ctx, x + w - 10, curY + 8, symEval.formatted, badgeBg, badgeFg);
+          const bx = drawRightBadge(ctx, x + w - 14, curY + 8, symEval.formatted, badgeBg, badgeFg);
+
+          // Scrub handle on Tunable numeric badges (Photoshop/Blender scrubby drag!)
+          if (!isSacred) {
+            opts.hitRegions.push({
+              kind: "scrub",
+              cardId: card.id,
+              tabId: tab.id,
+              lineIndex: i,
+              symbol: symName,
+              rect: { x: bx, y: curY, width: x + w - 14 - bx, height: 18 },
+            });
+          }
+
+          // Output wire dot handle on right edge for zero-ceremony symbol-to-symbol wiring
+          ctx.beginPath();
+          ctx.arc(x + w, curY + 8, 4, 0, Math.PI * 2);
+          ctx.fillStyle = "#ffffff";
+          ctx.fill();
+          ctx.strokeStyle = "#646873";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          opts.hitRegions.push({
+            kind: "outHandle",
+            cardId: card.id,
+            tabId: tab.id,
+            lineIndex: i,
+            symbol: symName,
+            rect: { x: x + w - 8, y: curY, width: 16, height: 16 },
+          });
         }
 
         curY += rowH;
       }
     }
 
-    // Optional sparkline in Time lens or when sequence telemetry exists
     const pts = ce?.telemetry.sparkline ?? [];
     if (pts.length >= 2) {
       const sx = x + 12;
@@ -388,7 +491,7 @@ function drawCard(
     ctx.restore();
   }
 
-  // Plane 1: Attached normalized [u, v] Ink Markup
+  // Plane 1: Normalized [u, v] Ink Markup
   if (card.planes[1]?.visible && card.markup.length > 0) {
     ctx.save();
     ctx.globalAlpha *= card.planes[1].opacity;
@@ -409,6 +512,85 @@ function drawCard(
     }
     ctx.restore();
   }
+}
+
+function drawProbeHud(ctx: CanvasRenderingContext2D, probe: ProbeHudState): void {
+  const pw = 210;
+  const ph = 32 + probe.lines.length * 16 + (probe.ensemble ? 26 : 0);
+  const px = probe.worldX + 14;
+  const py = probe.worldY - ph / 2;
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.14)";
+  ctx.shadowBlur = 14;
+  roundRect(ctx, px, py, pw, ph, 8);
+  ctx.fillStyle = "rgba(26, 28, 32, 0.94)";
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = FONT_SANS;
+  ctx.textBaseline = "top";
+  ctx.fillText(probe.title, px + 10, py + 8);
+
+  ctx.font = FONT_MONO;
+  ctx.fillStyle = "#cbd5e1";
+  probe.lines.forEach((l, idx) => {
+    ctx.fillText(l, px + 10, py + 26 + idx * 16);
+  });
+
+  if (probe.ensemble) {
+    const ey = py + 28 + probe.lines.length * 16;
+    const { min, nominal, max } = probe.ensemble;
+    const span = Math.max(1e-9, max - min);
+    const nomT = (nominal - min) / span;
+    ctx.fillStyle = "#334155";
+    roundRect(ctx, px + 10, ey + 6, pw - 20, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = "#38bdf8";
+    roundRect(ctx, px + 10, ey + 6, (pw - 20) * nomT, 6, 3);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(px + 10 + (pw - 20) * nomT, ey + 9, 4, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawRadialPieMenu(ctx: CanvasRenderingContext2D, pie: PieMenuState): void {
+  const wedges: { lens: ShadingLens; label: string; dx: number; dy: number }[] = [
+    { lens: "schematic", label: "Schematic", dx: 0, dy: -64 },
+    { lens: "margin", label: "Margin", dx: 82, dy: 0 },
+    { lens: "provenance", label: "Provenance", dx: 0, dy: 64 },
+    { lens: "time", label: "Time / Axis", dx: -82, dy: 0 },
+  ];
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(pie.screenX, pie.screenY, 18, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(26, 28, 32, 0.85)";
+  ctx.fill();
+
+  for (const w of wedges) {
+    const cx = pie.screenX + w.dx;
+    const cy = pie.screenY + w.dy;
+    const active = pie.hovered === w.lens;
+    const bw = 88;
+    const bh = 28;
+    roundRect(ctx, cx - bw / 2, cy - bh / 2, bw, bh, 14);
+    ctx.fillStyle = active ? "#0284c7" : "rgba(26, 28, 32, 0.92)";
+    ctx.fill();
+    ctx.strokeStyle = active ? "#ffffff" : "rgba(255,255,255,0.2)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = FONT_SANS;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(w.label, cx, cy);
+  }
+  ctx.textAlign = "left";
+  ctx.restore();
 }
 
 function drawRightBadge(

@@ -13,7 +13,10 @@ import type {
 import {
   renderCanvas,
   type Camera,
+  type DraftLinkState,
   type HitRegion,
+  type PieMenuState,
+  type ProbeHudState,
   type ShadingLens,
 } from "./viewport/renderer.ts";
 
@@ -58,14 +61,28 @@ async function boot(): Promise<void> {
   let inkMode = false;
   let blinkActive = false;
   let marquee: Rect | null = null;
+  let draftLink: DraftLinkState | null = null;
+  let pieMenu: PieMenuState | null = null;
+  let probe: ProbeHudState | null = null;
+  let scrubLabel: string | null = null;
+  let lastMouseScreen = { x: 400, y: 300 };
 
-  // Drag / ink state
-  let dragMode: "none" | "pan" | "move" | "marquee" | "ink" = "none";
+  // Drag / ink / scrub / wire state
+  let dragMode: "none" | "pan" | "move" | "marquee" | "ink" | "scrub" | "wire" = "none";
   let dragStartScreen = { x: 0, y: 0 };
   let dragStartWorld = { x: 0, y: 0 };
   let dragOrigBounds = new Map<string, Rect>();
   let inkTargetCardId: string | null = null;
   let inkPoints: MarkupPoint[] = [];
+  let scrubState: {
+    cardId: string;
+    tabId: string;
+    lineIndex: number;
+    symbol: string;
+    baseNum: number;
+    unit: string;
+    currentNum: number;
+  } | null = null;
 
   function screenToWorld(sx: number, sy: number) {
     return { x: (sx - camera.x) / camera.zoom, y: (sy - camera.y) / camera.zoom };
@@ -207,6 +224,10 @@ async function boot(): Promise<void> {
         lens: LENSES[lensIdx],
         blinkActive,
         marquee,
+        draftLink,
+        pieMenu,
+        probe,
+        scrubLabel,
         imageCache,
       });
     });
@@ -276,15 +297,93 @@ async function boot(): Promise<void> {
       return;
     }
 
-    // Check tab pill clicks first
+    // Check tab pill, gate (1-click Goal-Seek!), outHandle (direct wiring), and scrub handles first
     for (const r of hitRegions) {
-      if (r.kind === "tab" && pointInRect(world.x, world.y, r.rect)) {
+      if (!pointInRect(world.x, world.y, r.rect)) continue;
+      if (r.kind === "tab") {
         engine.dispatch({
           expectedRevision: engine.revision(),
           commands: [{ op: "setActiveTab", cardId: r.cardId, tabId: r.tabId }],
         });
         refreshFromEngine();
         return;
+      }
+      if (r.kind === "outHandle" && r.symbol) {
+        dragMode = "wire";
+        draftLink = {
+          fromCardId: r.cardId,
+          fromSymbol: r.symbol,
+          startWorld: { x: r.rect.x + r.rect.width / 2, y: r.rect.y + r.rect.height / 2 },
+          cursorWorld: world,
+        };
+        canvas.setPointerCapture(e.pointerId);
+        scheduleDraw();
+        return;
+      }
+      if (r.kind === "gate" && r.lineIndex !== undefined) {
+        // 1-Click Goal-Seek on a failing gate!
+        const ce = snap.cards[r.cardId];
+        const gate = ce?.gates.find((g) => g.lineIndex === r.lineIndex);
+        if (gate && !gate.pass) {
+          const card = doc.cards[r.cardId];
+          const tab = card?.model?.tabs.find((t) => t.id === r.tabId);
+          // Find first tunable literal assignment on this card to solve for
+          const litIdx = tab?.lines.findIndex((l) => /^\s*[A-Za-z_]\w*\s*=\s*[\d.]/.test(l)) ?? -1;
+          if (tab && litIdx >= 0) {
+            const m = tab.lines[litIdx].match(/^\s*([A-Za-z_]\w*)\s*=\s*([\d.]+)\s*(.*)$/);
+            if (m) {
+              const [, sym, numStr, unitRaw] = m;
+              const baseVal = Number(numStr);
+              const unit = unitRaw.trim() || "1";
+              const mult = unit === "kW" ? 1000 : 1;
+              const seek = engine.solveFor(
+                r.cardId,
+                r.lineIndex,
+                r.cardId,
+                sym,
+                baseVal * mult * 0.1,
+                baseVal * mult * 2.5,
+              );
+              if (seek.converged) {
+                const nextLines = [...tab.lines];
+                nextLines[litIdx] = `${sym} = ${seek.inputFormatted}`;
+                engine.dispatch({
+                  expectedRevision: engine.revision(),
+                  summary: `Goal-seek ${sym} for ${gate.raw}`,
+                  commands: [
+                    { op: "patchTabLines", cardId: r.cardId, tabId: r.tabId, lines: nextLines },
+                  ],
+                });
+                refreshFromEngine();
+                return;
+              }
+            }
+          }
+        }
+      }
+      if (r.kind === "scrub" && r.lineIndex !== undefined && r.symbol) {
+        const card = doc.cards[r.cardId];
+        const tab = card?.model?.tabs.find((t) => t.id === r.tabId);
+        const line = tab?.lines[r.lineIndex] ?? "";
+        const m = line.match(/^\s*[A-Za-z_]\w*\s*(?::=|=)\s*(-?[\d.]+)\s*([A-Za-z°/%^*0-9\s]*)$/);
+        if (m) {
+          const baseNum = Number(m[1]);
+          const unit = m[2].trim() || "1";
+          if (Number.isFinite(baseNum)) {
+            dragMode = "scrub";
+            scrubState = {
+              cardId: r.cardId,
+              tabId: r.tabId,
+              lineIndex: r.lineIndex,
+              symbol: r.symbol,
+              baseNum,
+              unit,
+              currentNum: baseNum,
+            };
+            canvas.setPointerCapture(e.pointerId);
+            return;
+          }
+        }
       }
     }
 
@@ -321,12 +420,87 @@ async function boot(): Promise<void> {
   });
 
   canvas.addEventListener("pointermove", (e) => {
-    if (dragMode === "none") return;
+    lastMouseScreen = { x: e.clientX, y: e.clientY };
     const world = screenToWorld(e.clientX, e.clientY);
+
+    if (pieMenu) {
+      const dx = e.clientX - pieMenu.screenX;
+      const dy = e.clientY - pieMenu.screenY;
+      if (Math.hypot(dx, dy) > 22) {
+        if (Math.abs(dx) > Math.abs(dy)) {
+          pieMenu.hovered = dx > 0 ? "margin" : "time";
+        } else {
+          pieMenu.hovered = dy < 0 ? "schematic" : "provenance";
+        }
+      } else {
+        pieMenu.hovered = null;
+      }
+      scheduleDraw();
+      return;
+    }
+
+    if (dragMode === "none") {
+      // Live Probe HUD when holding Alt and hovering a Card or Link!
+      if (e.altKey) {
+        const hits = engine.hitTest(world.x, world.y);
+        if (hits.length > 0) {
+          const cid = hits[0];
+          const card = doc.cards[cid];
+          const ce = snap.cards[cid];
+          if (card && ce) {
+            const symList = Object.values(ce.symbols).slice(0, 3);
+            const ensSym = symList.find((s) => s.value.kind === "ensemble");
+            probe = {
+              worldX: world.x,
+              worldY: world.y,
+              title: `Probe · ${card.name}`,
+              lines: symList.map((s) => `${s.symbol}: ${s.formatted}`),
+              ensemble:
+                ensSym && ensSym.value.kind === "ensemble"
+                  ? {
+                      min: ensSym.value.min,
+                      nominal: ensSym.value.nominal,
+                      max: ensSym.value.max,
+                      draws: ensSym.value.draws,
+                    }
+                  : undefined,
+            };
+            scheduleDraw();
+            return;
+          }
+        }
+      }
+      if (probe) {
+        probe = null;
+        scheduleDraw();
+      }
+      return;
+    }
+
     if (dragMode === "pan") {
       camera.x += e.clientX - dragStartScreen.x;
       camera.y += e.clientY - dragStartScreen.y;
       dragStartScreen = { x: e.clientX, y: e.clientY };
+      scheduleDraw();
+    } else if (dragMode === "scrub" && scrubState) {
+      const dx = e.clientX - dragStartScreen.x;
+      const stepScale = e.shiftKey ? 0.001 : 0.008;
+      const delta = dx * Math.max(1, Math.abs(scrubState.baseNum)) * stepScale;
+      const nextVal = Number((scrubState.baseNum + delta).toPrecision(4));
+      scrubState.currentNum = nextVal;
+      scrubLabel = `Scrub ${scrubState.symbol} = ${nextVal} ${scrubState.unit === "1" ? "" : scrubState.unit}`.trim();
+      snap = engine.previewEvaluate([
+        {
+          cardId: scrubState.cardId,
+          symbol: scrubState.symbol,
+          value: nextVal,
+          unit: scrubState.unit,
+        },
+      ]);
+      renderHud();
+      scheduleDraw();
+    } else if (dragMode === "wire" && draftLink) {
+      draftLink.cursorWorld = world;
       scheduleDraw();
     } else if (dragMode === "move") {
       const dx = world.x - dragStartWorld.x;
@@ -354,7 +528,66 @@ async function boot(): Promise<void> {
   });
 
   canvas.addEventListener("pointerup", () => {
-    if (dragMode === "move") {
+    if (dragMode === "scrub" && scrubState) {
+      if (Math.abs(scrubState.currentNum - scrubState.baseNum) > 1e-9) {
+        const card = doc.cards[scrubState.cardId];
+        const tab = card?.model?.tabs.find((t) => t.id === scrubState!.tabId);
+        if (tab) {
+          const nextLines = [...tab.lines];
+          const unitSuffix = scrubState.unit === "1" ? "" : ` ${scrubState.unit}`;
+          nextLines[scrubState.lineIndex] =
+            `${scrubState.symbol} = ${scrubState.currentNum}${unitSuffix}`;
+          engine.dispatch({
+            expectedRevision: engine.revision(),
+            summary: `Scrub ${scrubState.symbol}`,
+            commands: [
+              {
+                op: "patchTabLines",
+                cardId: scrubState.cardId,
+                tabId: scrubState.tabId,
+                lines: nextLines,
+              },
+            ],
+          });
+        }
+      }
+      scrubState = null;
+      scrubLabel = null;
+      refreshFromEngine();
+    } else if (dragMode === "wire" && draftLink) {
+      const hits = engine.hitTest(draftLink.cursorWorld.x, draftLink.cursorWorld.y);
+      const targetId = hits.find((id) => id !== draftLink!.fromCardId);
+      if (targetId) {
+        engine.dispatch({
+          expectedRevision: engine.revision(),
+          summary: `Link ${draftLink.fromCardId}.${draftLink.fromSymbol} -> ${targetId}`,
+          commands: [
+            {
+              op: "addLink",
+              link: {
+                id: "",
+                from: {
+                  anchor: "symbol",
+                  cardId: draftLink.fromCardId,
+                  symbol: draftLink.fromSymbol,
+                },
+                to: {
+                  anchor: "symbol",
+                  cardId: targetId,
+                  symbol: draftLink.fromSymbol,
+                },
+                kind: { type: "flow" },
+                muted: false,
+                waypoints: [],
+              },
+            },
+          ],
+        });
+        refreshFromEngine();
+      }
+      draftLink = null;
+      scheduleDraw();
+    } else if (dragMode === "move") {
       const moves = [];
       for (const [id, orig] of dragOrigBounds) {
         const cur = doc.cards[id]?.bounds;
@@ -486,9 +719,13 @@ async function boot(): Promise<void> {
       spawnInput.focus();
       return;
     }
-    if (e.key.toLowerCase() === "z") {
-      lensIdx = (lensIdx + 1) % LENSES.length;
-      renderHud();
+    if (e.key.toLowerCase() === "z" && !e.repeat) {
+      // Hold Z for Blender-style Radial Shading Pie at cursor; tap Z to cycle!
+      pieMenu = {
+        screenX: lastMouseScreen.x,
+        screenY: lastMouseScreen.y,
+        hovered: null,
+      };
       scheduleDraw();
       return;
     }
@@ -522,6 +759,17 @@ async function boot(): Promise<void> {
   });
 
   window.addEventListener("keyup", (e) => {
+    if (e.key.toLowerCase() === "z" && pieMenu) {
+      if (pieMenu.hovered) {
+        lensIdx = LENSES.indexOf(pieMenu.hovered);
+      } else {
+        lensIdx = (lensIdx + 1) % LENSES.length;
+      }
+      pieMenu = null;
+      renderHud();
+      scheduleDraw();
+      return;
+    }
     if (e.code === "Space" && blinkActive) {
       blinkActive = false;
       refreshFromEngine();
