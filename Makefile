@@ -1,4 +1,4 @@
-.PHONY: build build-wasm build-cli build-web dev serve check check-rust check-wasm check-web check-ui-smoke check-browser-fast verify clean
+.PHONY: build build-wasm build-cli build-web dev serve check check-rust check-wasm check-web check-ui-smoke check-browser-fast verify ci clean
 
 CARGO ?= cargo
 NPM ?= npm
@@ -34,6 +34,7 @@ check-rust:
 	$(CARGO) check --workspace --exclude manifold-cli --target wasm32-unknown-unknown
 
 check-wasm: build-wasm
+	wasm-pack build crates/manifold-wasm --target nodejs --out-dir ../../target/wasm-pkg-node --no-opt
 	$(NODE) crates/manifold-wasm/tests/smoke.mjs
 
 check-web: build-web
@@ -48,6 +49,11 @@ check-browser-fast: build-cli build-web
 	$(NODE) web/tests/e2e-daemon.mjs
 
 verify: check check-browser-fast
+
+# Clean-room local simulation of `.github/workflows/ci.yml` (catches stale local artifacts before push).
+ci:
+	rm -rf target/wasm-pkg-node web/src/engine/wasm web/dist
+	$(MAKE) check-rust check-wasm check-web check-browser-fast
 
 clean:
 	$(CARGO) clean
