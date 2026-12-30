@@ -1,7 +1,8 @@
 /** Progressive Blocks, Live Typed Wires, Polymorphic Variants, and Design Matrix over @manifold/foundation. */
 import * as f from "@manifold/foundation";
 import { rendererViews } from "./rendererViews.ts";
-import type { Point, RegionSession } from "./document.ts";
+import type { Page, Point, RegionSession } from "./document.ts";
+import { project } from "./worksheetProjection.ts";
 import { sameJson } from "./immutableJson.ts";
 import {
   calculate,
@@ -34,8 +35,9 @@ export type BlockPort = {
 export type BlockVariant = {
   id: string;
   name: string;
-  fidelity: "budget" | "equations";
+  fidelity: "budget" | "equations" | "linked";
   lines: string[];
+  linkedRegionId?: string;
   note?: string;
 };
 
@@ -102,6 +104,8 @@ export type EvaluatedBlock = Readonly<{
   ports: readonly EvaluatedPort[];
   gates: readonly EvaluatedGate[];
   errors: readonly string[];
+  boundSymbols: readonly string[];
+  linkedRegionId?: string;
 }>;
 
 export type EvaluatedWire = Readonly<{
@@ -119,6 +123,8 @@ export type BlockSystemEvaluation = Readonly<{
   gates: readonly EvaluatedGate[];
   passingGates: number;
   totalGates: number;
+  contextId?: string;
+  contextName?: string;
 }>;
 
 export type DesignMatrixCell = Readonly<{
@@ -131,8 +137,15 @@ export type DesignMatrixCell = Readonly<{
 export type DesignMatrixRow = Readonly<{
   key: string;
   label: string;
-  kind: "kpi" | "gate";
+  kind: "rollup" | "kpi" | "gate";
   cells: readonly DesignMatrixCell[];
+}>;
+
+export type DesignMatrixCornerSummary = Readonly<{
+  id: string;
+  name: string;
+  passingGates: number;
+  totalGates: number;
 }>;
 
 export type DesignMatrix = Readonly<{
@@ -143,6 +156,7 @@ export type DesignMatrix = Readonly<{
     passingGates: number;
     totalGates: number;
     selections: Readonly<Record<string, string>>;
+    corners?: readonly DesignMatrixCornerSummary[];
   }>[];
   rows: readonly DesignMatrixRow[];
 }>;
@@ -222,7 +236,7 @@ export function validateBlock(
   const variantIds = new Set<string>();
   for (const v of raw.variants) {
     f.assert(f.object(v), "Invalid block variant");
-    f.fields(v, ["id", "name", "fidelity", "lines", "note"]);
+    f.fields(v, ["id", "name", "fidelity", "lines", "linkedRegionId", "note"]);
     f.assert(
       typeof v.id === "string" &&
         v.id.length >= 1 &&
@@ -238,8 +252,10 @@ export function validateBlock(
       "Variant name must be 1–80 characters",
     );
     f.assert(
-      v.fidelity === "budget" || v.fidelity === "equations",
-      "Variant fidelity must be budget or equations",
+      v.fidelity === "budget" ||
+        v.fidelity === "equations" ||
+        v.fidelity === "linked",
+      "Variant fidelity must be budget, equations, or linked",
     );
     f.assert(
       Array.isArray(v.lines) &&
@@ -247,6 +263,13 @@ export function validateBlock(
         v.lines.every((l) => typeof l === "string" && l.length <= 500),
       "Variant supports up to 64 lines",
     );
+    if (v.linkedRegionId !== undefined)
+      f.assert(
+        typeof v.linkedRegionId === "string" &&
+          v.linkedRegionId.length >= 1 &&
+          v.linkedRegionId.length <= 160,
+        "linkedRegionId must be 1–160 characters",
+      );
     if (v.note !== undefined)
       f.assert(
         typeof v.note === "string" && v.note.length <= 300,
@@ -563,6 +586,45 @@ export function addBlockVariant(
   );
 }
 
+export function removeBlockPort(
+  session: RegionSession,
+  entry: SystemBlockEntry,
+  portId: string,
+  expected = session.document,
+) {
+  f.assert(
+    expected.views.get(entry.view.id) === entry.view &&
+      f.current(expected, entry.id)?.body === entry.block,
+    "System block changed; retry the edit",
+  );
+  const nextPorts = entry.block.ports.filter((p) => p.id !== portId);
+  if (nextPorts.length === entry.block.ports.length) return;
+  const incidentWires = systemWires(expected).filter(
+    ({ wire }) =>
+      (wire.fromBlock === entry.id && wire.fromPort === portId) ||
+      (wire.toBlock === entry.id && wire.toPort === portId),
+  );
+  const next: SystemBlock = { ...entry.block, ports: nextPorts };
+  validateBlock(next as unknown as f.Json);
+  session.applyCommands(
+    [
+      ...incidentWires.map((w): f.Command => ({ kind: "delete", item: w.id })),
+      {
+        kind: "revise",
+        item: entry.id,
+        revision: {
+          item: entry.id,
+          id: uid("brev"),
+          schema: CANVAS_BLOCK,
+          required: true,
+          body: next as unknown as f.Json,
+        },
+      },
+    ],
+    expected,
+  );
+}
+
 export function deleteSystemBlocks(
   session: RegionSession,
   ids: readonly string[],
@@ -734,14 +796,34 @@ function unitQuantity(unit: string): Quantity | undefined {
   }
 }
 
-/** Topologically evaluate all blocks, wired port flows, dimensional checks, and pass/fail gates. */
+/** Topologically evaluate all blocks, wired port flows, worksheet/corner bindings, dimensional checks, and pass/fail gates. */
 export function evaluateBlockSystem(
   document: f.Document,
   variantOverrides?: Readonly<Record<string, string>>,
+  options?: { page?: Page; contextId?: string },
 ): BlockSystemEvaluation {
   const blocks = systemBlocks(document);
   const wires = systemWires(document);
   const blockMap = new Map(blocks.map((b) => [b.id, b]));
+
+  const page = options?.page;
+  const contextId = page ? (options.contextId ?? page.active) : undefined;
+  const contextName =
+    page && contextId
+      ? page.contexts.find((c) => c.id === contextId)?.label
+      : undefined;
+  const ambientValues = new Map<string, Quantity>();
+  let worksheetProjection: ReturnType<typeof project> | undefined;
+  if (page && (page.regions.length > 0 || (page.models?.length ?? 0) > 0)) {
+    try {
+      worksheetProjection = project(page, contextId);
+      for (const [name, qty] of worksheetProjection.solved.values.entries()) {
+        ambientValues.set(name, qty);
+      }
+    } catch {
+      // Malformed worksheet state must not break block evaluation.
+    }
+  }
 
   // Topological order (Kahn's algorithm; cycles fall back to remaining blocks gracefully)
   const inDegree = new Map<string, number>(blocks.map((b) => [b.id, 0]));
@@ -791,6 +873,7 @@ export function evaluateBlockSystem(
 
     const injectedLines: string[] = [];
     const blockErrors: string[] = [];
+    const wiredNames = new Set<string>();
 
     for (const w of incomingWires.get(id) ?? []) {
       const srcPortVal = blockOutputs
@@ -828,10 +911,55 @@ export function evaluateBlockSystem(
         value: srcPortVal,
         formatted: display(srcPortVal),
       });
+      wiredNames.add(dstPort.name);
       injectedLines.push(`${dstPort.name} = ${display(srcPortVal)}`);
     }
 
-    const lines = [...injectedLines, ...activeVariant.lines];
+    // Bind ambient worksheet & operating-corner symbols not locally defined or wired.
+    const localNames = new Set<string>();
+    const referencedNames = new Set<string>(
+      entry.block.ports.map((p) => p.name),
+    );
+    for (const line of activeVariant.lines) {
+      const assign = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)/);
+      if (assign) localNames.add(assign[1]);
+      for (const m of line.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\b/g)) {
+        referencedNames.add(m[1]);
+      }
+    }
+    const ambientLines: string[] = [];
+    const boundSymbols: string[] = [];
+    if (ambientValues.size > 0) {
+      for (const sym of referencedNames) {
+        if (wiredNames.has(sym) || localNames.has(sym)) continue;
+        const qty = ambientValues.get(sym);
+        if (qty) {
+          ambientLines.push(`${sym} = ${display(qty)}`);
+          boundSymbols.push(sym);
+        }
+      }
+    }
+    // Level-2 linked region/model fidelity: if linkedRegionId points to a worksheet equation,
+    // make sure its symbol is available when not overridden locally.
+    if (activeVariant.linkedRegionId && worksheetProjection) {
+      const linkedStmt = worksheetProjection.statements.get(
+        activeVariant.linkedRegionId,
+      );
+      if (
+        linkedStmt &&
+        !wiredNames.has(linkedStmt.name) &&
+        !localNames.has(linkedStmt.name) &&
+        !boundSymbols.includes(linkedStmt.name)
+      ) {
+        const qty = worksheetProjection.solved.values.get(linkedStmt.name);
+        if (qty) {
+          ambientLines.push(`${linkedStmt.name} = ${display(qty)}`);
+          boundSymbols.push(linkedStmt.name);
+        }
+      }
+    }
+
+    const lines = [...ambientLines, ...injectedLines, ...activeVariant.lines];
     const sources = lines.map((text, index) => ({
       ...mathSource({ id: `${id}#${index}`, text, mathVersion: 3 }),
       x: 0,
@@ -894,6 +1022,10 @@ export function evaluateBlockSystem(
       ports: evaluatedPorts,
       gates: blockGates,
       errors: blockErrors,
+      boundSymbols,
+      ...(activeVariant.linkedRegionId
+        ? { linkedRegionId: activeVariant.linkedRegionId }
+        : {}),
     });
   }
 
@@ -914,14 +1046,20 @@ export function evaluateBlockSystem(
     gates: allGates,
     passingGates: allGates.filter((g) => g.pass).length,
     totalGates: allGates.length,
+    ...(contextId ? { contextId } : {}),
+    ...(contextName ? { contextName } : {}),
   };
 }
 
-/** Evaluate all saved Designs side-by-side against the baseline Design with % deltas and PASS/FAIL gates. */
-export function evaluateDesignMatrix(document: f.Document): DesignMatrix {
+/** Evaluate all saved Designs side-by-side against the baseline Design with system rollups, operating-corner summaries, % deltas, and PASS/FAIL gates. */
+export function evaluateDesignMatrix(
+  document: f.Document,
+  page?: Page,
+): DesignMatrix {
+  const blocks = systemBlocks(document);
   const saved = systemDesigns(document);
   const activeSelections = Object.fromEntries(
-    systemBlocks(document).map((b) => [b.id, b.block.activeVariant]),
+    blocks.map((b) => [b.id, b.block.activeVariant]),
   );
   const specs = saved.length
     ? saved.map((d) => ({
@@ -932,20 +1070,113 @@ export function evaluateDesignMatrix(document: f.Document): DesignMatrix {
     : [{ id: "active", name: "Active", selections: activeSelections }];
 
   const evals = specs.map((spec) =>
-    evaluateBlockSystem(document, spec.selections),
+    evaluateBlockSystem(document, spec.selections, page ? { page } : undefined),
   );
-  const columns = specs.map((spec, index) => ({
-    id: spec.id,
-    name: spec.name,
-    isBaseline: index === 0,
-    passingGates: evals[index].passingGates,
-    totalGates: evals[index].totalGates,
-    selections: spec.selections,
-  }));
+  const hasMultipleCorners = !!page && page.contexts.length > 1;
+  const columns = specs.map((spec, index) => {
+    const corners: DesignMatrixCornerSummary[] | undefined = hasMultipleCorners
+      ? page!.contexts.map((ctx) => {
+          const cornerEval =
+            ctx.id === page!.active
+              ? evals[index]
+              : evaluateBlockSystem(document, spec.selections, {
+                  page,
+                  contextId: ctx.id,
+                });
+          return {
+            id: ctx.id,
+            name: ctx.label,
+            passingGates: cornerEval.passingGates,
+            totalGates: cornerEval.totalGates,
+          };
+        })
+      : undefined;
+    return {
+      id: spec.id,
+      name: spec.name,
+      isBaseline: index === 0,
+      passingGates: evals[index].passingGates,
+      totalGates: evals[index].totalGates,
+      selections: spec.selections,
+      ...(corners ? { corners } : {}),
+    };
+  });
+
+  // Automatic System Rollups: sum matching output ports across >= 2 blocks with compatible dimensions
+  const outPortsByName = new Map<
+    string,
+    { blockId: string; portId: string }[]
+  >();
+  for (const b of blocks) {
+    for (const p of b.block.ports) {
+      if (p.direction === "out") {
+        const list = outPortsByName.get(p.name) ?? [];
+        list.push({ blockId: b.id, portId: p.id });
+        outPortsByName.set(p.name, list);
+      }
+    }
+  }
+
+  const rollupRows: DesignMatrixRow[] = [];
+  for (const [portName, members] of outPortsByName.entries()) {
+    const distinctBlocks = new Set(members.map((m) => m.blockId));
+    if (distinctBlocks.size < 2) continue;
+
+    // Sum per design column if at least one column resolves >= 2 compatible quantities
+    const colSums: (Quantity | undefined)[] = evals.map((ev) => {
+      let sum = 0;
+      let refQty: Quantity | undefined;
+      let count = 0;
+      for (const m of members) {
+        const qty = ev.blocks
+          .get(m.blockId)
+          ?.ports.find((p) => p.port.id === m.portId)?.value;
+        if (!qty) continue;
+        if (!refQty) {
+          refQty = qty;
+          sum = qty.value;
+          count = 1;
+        } else if (same(refQty.dimension, qty.dimension)) {
+          sum += qty.value;
+          count++;
+        } else {
+          // Incompatible dimensions across blocks -> cannot sum
+          return undefined;
+        }
+      }
+      if (!refQty || count < 2) return undefined;
+      return { value: sum, dimension: refQty.dimension };
+    });
+    if (!colSums.some(Boolean)) continue;
+
+    const baselineVal = colSums[0]?.value;
+    const cells: DesignMatrixCell[] = colSums.map((qty, index) => {
+      const num = qty?.value;
+      const deltaPct =
+        index > 0 &&
+        num !== undefined &&
+        baselineVal !== undefined &&
+        Math.abs(baselineVal) > 1e-12
+          ? Math.round(((num - baselineVal) / Math.abs(baselineVal)) * 1000) /
+            10
+          : undefined;
+      return {
+        formatted: qty ? display(qty) : "—",
+        ...(num !== undefined ? { numeric: num } : {}),
+        ...(deltaPct !== undefined ? { deltaPct } : {}),
+      };
+    });
+    rollupRows.push({
+      key: `rollup:${portName}`,
+      label: `Total ${portName}`,
+      kind: "rollup",
+      cells,
+    });
+  }
 
   // Collect all output ports across blocks as KPI rows
   const kpiKeys: { blockId: string; portId: string; label: string }[] = [];
-  for (const b of systemBlocks(document)) {
+  for (const b of blocks) {
     for (const p of b.block.ports) {
       if (p.direction === "out") {
         kpiKeys.push({
@@ -957,31 +1188,35 @@ export function evaluateDesignMatrix(document: f.Document): DesignMatrix {
     }
   }
 
-  const rows: DesignMatrixRow[] = kpiKeys.map(({ blockId, portId, label }) => {
-    const baselineVal = evals[0]?.blocks
-      .get(blockId)
-      ?.ports.find((p) => p.port.id === portId)?.value?.value;
-    const cells: DesignMatrixCell[] = evals.map((ev, index) => {
-      const port = ev.blocks
+  const kpiRows: DesignMatrixRow[] = kpiKeys.map(
+    ({ blockId, portId, label }) => {
+      const baselineVal = evals[0]?.blocks
         .get(blockId)
-        ?.ports.find((p) => p.port.id === portId);
-      const num = port?.value?.value;
-      const deltaPct =
-        index > 0 &&
-        num !== undefined &&
-        baselineVal !== undefined &&
-        Math.abs(baselineVal) > 1e-12
-          ? Math.round(((num - baselineVal) / Math.abs(baselineVal)) * 1000) /
-            10
-          : undefined;
-      return {
-        formatted: port?.formatted ?? "—",
-        ...(num !== undefined ? { numeric: num } : {}),
-        ...(deltaPct !== undefined ? { deltaPct } : {}),
-      };
-    });
-    return { key: `${blockId}:${portId}`, label, kind: "kpi", cells };
-  });
+        ?.ports.find((p) => p.port.id === portId)?.value?.value;
+      const cells: DesignMatrixCell[] = evals.map((ev, index) => {
+        const port = ev.blocks
+          .get(blockId)
+          ?.ports.find((p) => p.port.id === portId);
+        const num = port?.value?.value;
+        const deltaPct =
+          index > 0 &&
+          num !== undefined &&
+          baselineVal !== undefined &&
+          Math.abs(baselineVal) > 1e-12
+            ? Math.round(((num - baselineVal) / Math.abs(baselineVal)) * 1000) /
+              10
+            : undefined;
+        return {
+          formatted: port?.formatted ?? "—",
+          ...(num !== undefined ? { numeric: num } : {}),
+          ...(deltaPct !== undefined ? { deltaPct } : {}),
+        };
+      });
+      return { key: `${blockId}:${portId}`, label, kind: "kpi", cells };
+    },
+  );
+
+  const rows: DesignMatrixRow[] = [...rollupRows, ...kpiRows];
 
   // Collect all unique gates across all evaluated designs
   const gateKeys = new Map<

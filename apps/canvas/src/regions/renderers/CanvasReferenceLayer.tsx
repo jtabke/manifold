@@ -25,6 +25,9 @@ import {
   objectMarkups,
 } from "../objectMarkup";
 import { derivations, staleSourcesForDerivation } from "../derivations";
+import { drawings } from "../drawing";
+import { drawingGeometry } from "../drawingGeometry";
+import { systemBlocks } from "../systemBlocks";
 import {
   deleteIntentPin,
   readIntentPins,
@@ -81,6 +84,7 @@ export function CanvasReferenceLayer({
     focus?: string[],
     question?: string,
     submit?: boolean,
+    sessionKey?: string,
   ) => boolean;
 }) {
   const docId = document.document;
@@ -90,6 +94,13 @@ export function CanvasReferenceLayer({
   const entries = referenceImages(document);
   const allDerivations = derivations(document);
   const entryById = new Map(entries.map((entry) => [entry.id, entry]));
+  const blockById = new Map(
+    systemBlocks(document).map((entry) => [entry.id, entry]),
+  );
+  const drawingEntries = drawings(document);
+  const drawingGeom = drawingEntries.length
+    ? drawingGeometry(drawingEntries)
+    : undefined;
   const frameById = new Map(frames.map((frame) => [frame.id, frame]));
   const markups = objectMarkups(document);
   const markupIds = new Set<string>([
@@ -104,6 +115,18 @@ export function CanvasReferenceLayer({
         x: img.view.x + img.image.width,
         y: img.view.y + img.image.height / 2,
       };
+    }
+    const blk = blockById.get(id);
+    if (blk) {
+      return {
+        x: blk.view.x,
+        y: blk.view.y + blk.block.height / 2,
+      };
+    }
+    const drw = drawingGeom?.byId.get(id);
+    if (drw && drawingGeom) {
+      const box = drawingGeom.bounds(drw);
+      return { x: box.x + box.width, y: box.y + box.height / 2 };
     }
     const at = places[id];
     if (at) return { x: at.x, y: at.y + 20 };
@@ -155,22 +178,22 @@ export function CanvasReferenceLayer({
     at: Point,
     focusIds: readonly string[],
     derivationId?: string,
-  ) => {
+  ): string => {
     const existing = pins.find(
       (p) =>
         (derivationId && p.derivationId === derivationId) ||
         p.focusIds[0] === focusIds[0],
     );
-    setPins(
-      upsertIntentPin(docId, {
-        id: existing?.id,
-        label,
-        intent,
-        at,
-        focusIds,
-        derivationId,
-      }),
-    );
+    const updated = upsertIntentPin(docId, {
+      id: existing?.id,
+      label,
+      intent,
+      at,
+      focusIds,
+      derivationId,
+    });
+    setPins(updated);
+    return existing?.id ?? updated[0]?.id ?? docId;
   };
 
   return (
@@ -266,7 +289,7 @@ export function CanvasReferenceLayer({
                 x: entry.view.x + entry.image.width + 20,
                 y: entry.view.y,
               };
-              rememberPin(
+              const pinId = rememberPin(
                 `${entry.image.name}: ${transform.label}`,
                 transform.prompt || `Transform ${entry.image.name}`,
                 anchor,
@@ -277,6 +300,7 @@ export function CanvasReferenceLayer({
                 [...ctx.focusIds],
                 transform.prompt || undefined,
                 transform.autoSubmit,
+                `${docId}:${pinId}`.slice(0, 120),
               );
             }}
             onRetransformStale={() => {
@@ -290,14 +314,20 @@ export function CanvasReferenceLayer({
               };
               const prompt = `Upstream reference image "${entry.image.name}" or its markup changed since derivation(s) ${derivationIds.join(", ")} were recorded. Inspect the updated image and markup with look_at_canvas, update the derived targets via prepare_edit, and call recordDerivation with the existing derivation ID to refresh lineage.`;
               const focus = [...new Set([...ctx.focusIds, ...targetIds])];
-              rememberPin(
+              const pinId = rememberPin(
                 `Sync ${entry.image.name}`,
                 prompt,
                 anchor,
                 focus,
                 derivationIds[0],
               );
-              openAssistant(anchor, focus, prompt, true);
+              openAssistant(
+                anchor,
+                focus,
+                prompt,
+                true,
+                `${docId}:${pinId}`.slice(0, 120),
+              );
             }}
           />
         );
@@ -438,6 +468,7 @@ export function CanvasReferenceLayer({
                 [...pin.focusIds],
                 `Resume pinned intent "${pin.label}": ${pin.intent}`,
                 false,
+                `${docId}:${pin.id}`.slice(0, 120),
               )
             }
           >

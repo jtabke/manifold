@@ -479,8 +479,9 @@ export const definitions = {
           properties: {
             id: string,
             name: string,
-            fidelity: { enum: ["budget", "equations"] },
+            fidelity: { enum: ["budget", "equations", "linked"] },
             lines: { type: "array", maxItems: 64, items: { type: "string" } },
+            linkedRegionId: { type: "string", minLength: 1, maxLength: 160 },
             note: { type: "string", maxLength: 300 },
           },
           required: ["id", "name", "fidelity", "lines"],
@@ -492,8 +493,9 @@ export const definitions = {
         properties: {
           id: string,
           name: string,
-          fidelity: { enum: ["budget", "equations"] },
+          fidelity: { enum: ["budget", "equations", "linked"] },
           lines: { type: "array", maxItems: 64, items: { type: "string" } },
+          linkedRegionId: { type: "string", minLength: 1, maxLength: 160 },
           note: { type: "string", maxLength: 300 },
         },
         required: ["id", "name", "fidelity", "lines"],

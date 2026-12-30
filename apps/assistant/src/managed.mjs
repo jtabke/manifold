@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { assistantConfiguration, createPiFactory } from "./pi.mjs";
 import { startCompanion } from "./server.mjs";
 import { canvasSettings, CanvasSettingsError } from "./canvas-settings.mjs";
+import { sanitizeSessionKey } from "./session-store.mjs";
 
 function reply(res, status, body) {
   res.writeHead(status, {
@@ -30,6 +31,7 @@ export async function startManagedCompanion({
   configuration = assistantConfiguration,
   factory = createPiFactory,
   grantTimeoutMs = 60000,
+  sessionDir,
 }) {
   const grants = new Map();
   let configuring = 0;
@@ -74,6 +76,7 @@ export async function startManagedCompanion({
                 "thinking",
                 "permissions",
                 "apiKey",
+                "sessionKey",
               ].includes(key),
           ) ||
           (input.apiKey !== undefined &&
@@ -82,6 +85,7 @@ export async function startManagedCompanion({
           throw Error(
             "Choose a provider and model, and optionally supply an API key",
           );
+        const sessionKey = sanitizeSessionKey(input.sessionKey);
         const settings = canvasSettings({
           provider: input.provider,
           model: input.model,
@@ -104,7 +108,12 @@ export async function startManagedCompanion({
             input.provider,
             input.model,
             input.apiKey || undefined,
-            { thinking: settings.thinking, permissions: settings.permissions },
+            {
+              thinking: settings.thinking,
+              permissions: settings.permissions,
+              ...(sessionKey ? { sessionKey } : {}),
+              ...(sessionDir ? { sessionDir } : {}),
+            },
           );
         } finally {
           configuring--;

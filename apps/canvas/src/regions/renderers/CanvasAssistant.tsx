@@ -126,7 +126,12 @@ export function CanvasAssistant({
   canvas: AssistantCanvasPort;
   /** The question being worked on, or nothing. */
   onWorking?: (question: string | undefined) => void;
-  anchor: Point & { focus?: string[]; question?: string; submit?: boolean };
+  anchor: Point & {
+    focus?: string[];
+    question?: string;
+    submit?: boolean;
+    sessionKey?: string;
+  };
   session: RegionSession;
   trialPage?: Page;
   scope?: string;
@@ -141,7 +146,17 @@ export function CanvasAssistant({
   openExternalAgentSetup: (trigger: HTMLButtonElement) => void;
 }) {
   const dockTitle = useContext(AssistantDockTitle);
-  const assistant = useCanvasAssistant(session, edits, canvas);
+  const rawSessionKey = anchor.sessionKey ?? session.document.document;
+  const sessionKey = /^[A-Za-z0-9:_-]{1,120}$/.test(rawSessionKey)
+    ? rawSessionKey
+    : undefined;
+  const assistant = useCanvasAssistant(session, edits, canvas, sessionKey);
+  const connectedSessionKey = useRef(sessionKey);
+  useEffect(() => {
+    if (connectedSessionKey.current === sessionKey) return;
+    connectedSessionKey.current = sessionKey;
+    if (assistant.connection !== "offline") assistant.disconnect();
+  }, [sessionKey, assistant.connection]);
   const {
     connection,
     connect,
@@ -306,6 +321,7 @@ export function CanvasAssistant({
     permissions: assistant.permissions,
     setPermissions: assistant.setPermissions,
     activeSettings: assistant.settings,
+    sessionKey,
   });
   const readOnly = setup.permissions === "read-only";
   const directEdits = setup.permissions === "direct-edits";

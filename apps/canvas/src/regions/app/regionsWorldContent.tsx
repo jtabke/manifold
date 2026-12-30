@@ -577,6 +577,7 @@ export interface RegionsWorldContentProps {
     focus?: string[],
     question?: string,
     submit?: boolean,
+    sessionKey?: string,
   ) => boolean;
   requireIndexedEdit: () => void;
   showAnalysis: { dataset: string } | undefined;
@@ -895,6 +896,7 @@ export function RegionsWorldContent(props: RegionsWorldContentProps) {
             />
             <CanvasBlockLayer
               document={acceptedDocument}
+              page={page}
               session={session}
               selected={selected}
               zoom={zoom}

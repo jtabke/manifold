@@ -7,14 +7,34 @@ const MAX_STORED_LENGTH = 256 * 1024;
 const MAX_PROMPT_LENGTH = 10_000;
 const MAX_ANSWER_LENGTH = 24_000;
 
-export function assistantHistoryKey(document: string) {
-  return `${workspaceStorage("manifold.assistant-history.v1")}:${document}`;
+export function assistantHistoryKey(document: string, sessionKey?: string) {
+  const base = `${workspaceStorage("manifold.assistant-history.v1")}:${document}`;
+  return sessionKey && sessionKey !== document ? `${base}:${sessionKey}` : base;
+}
+
+function historyStore(): Storage | undefined {
+  try {
+    if (typeof localStorage !== "undefined") return localStorage;
+  } catch {
+    // Fallback to sessionStorage
+  }
+  try {
+    if (typeof sessionStorage !== "undefined") return sessionStorage;
+  } catch {
+    return undefined;
+  }
+  return undefined;
 }
 
 /** Restore only a readable transcript, not a Pi session or canvas authority. */
 export function readAssistantHistory(key: string): AssistantTurn[] {
   try {
-    const stored = sessionStorage.getItem(key);
+    const store = historyStore();
+    const stored =
+      store?.getItem(key) ??
+      (typeof sessionStorage !== "undefined"
+        ? sessionStorage.getItem(key)
+        : null);
     if (!stored || stored.length > MAX_STORED_LENGTH) return [];
     const rows: unknown = JSON.parse(stored);
     if (!Array.isArray(rows)) return [];
@@ -86,7 +106,7 @@ export function saveAssistantHistory(
     rows.push(row);
   }
   try {
-    sessionStorage.setItem(key, `[${rows.reverse().join(",")}]`);
+    historyStore()?.setItem(key, `[${rows.reverse().join(",")}]`);
   } catch {
     // Missing or full browser storage must not stop a chat.
   }
@@ -94,7 +114,8 @@ export function saveAssistantHistory(
 
 export function clearAssistantHistory(key: string) {
   try {
-    sessionStorage.removeItem(key);
+    historyStore()?.removeItem(key);
+    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(key);
   } catch {
     // Storage may be disabled.
   }

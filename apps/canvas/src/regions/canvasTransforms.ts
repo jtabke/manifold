@@ -112,6 +112,14 @@ export function resolveCanvasTransforms(
 
   if (hasVisual) {
     push({
+      id: "visual-to-block-diagram",
+      label: "→ System block diagram",
+      description:
+        "Turn this sketch or reference image into live wired System Blocks with variants & gates",
+      prompt: `Inspect the selected visual(s) and markup with look_at_canvas, then translate the subsystems and signal/power/thermal flows into live wired System Blocks using canvasSystem (action: addBlock, connectWire, saveDesign) with explicit typed ports, units, polymorphic variants, and pass/fail gates. ${KEEP_SOURCE_RULE}`,
+      autoSubmit: true,
+    });
+    push({
       id: "visual-to-equations",
       label: "→ Equations & gates",
       description:

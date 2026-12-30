@@ -56,6 +56,7 @@ import {
   createReferenceImage,
   prepareReferenceImageFile,
 } from "../referenceImages";
+import { createDerivation } from "../derivations";
 import { createSystemBlock, systemBlocks } from "../systemBlocks";
 import type { AcceptGoal } from "../renderers/GoalSeek";
 import type { CanvasLink } from "../renderers/LinkedProbe";
@@ -1406,6 +1407,49 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
         transform.prompt || undefined,
         transform.autoSubmit,
       );
+    },
+    onPromoteToBlock: (ids, bounds, suggestedName) => {
+      try {
+        const count = systemBlocks(session.document).length + 1;
+        const name = suggestedName || `Block ${count}`;
+        let blockId = "";
+        session.atomic((staged) => {
+          blockId = createSystemBlock(
+            staged,
+            {
+              name,
+              width: Math.max(220, Math.min(440, Math.round(bounds.width))),
+              height: Math.max(150, Math.min(320, Math.round(bounds.height))),
+              ports: [
+                { id: "in-1", name: "P_in", direction: "in", unit: "W" },
+                { id: "out-1", name: "P_out", direction: "out", unit: "W" },
+              ],
+              variants: [
+                {
+                  id: "v1",
+                  name: "Baseline",
+                  fidelity: "budget",
+                  lines: [],
+                },
+              ],
+              activeVariant: "v1",
+            },
+            { x: Math.round(bounds.x), y: Math.round(bounds.y) },
+          );
+          createDerivation(staged, {
+            sourceIds: ids,
+            targetIds: [blockId],
+            intent: `Promoted sketch to System Block "${name}"`,
+          });
+        });
+        if (blockId) {
+          setSelected(blockId);
+          setCanvasSelection([blockId]);
+          setMessage(`Promoted sketch to System Block "${name}" with lineage.`);
+        }
+      } catch (error) {
+        setMessage((error as Error).message);
+      }
     },
     point: canvasPoint,
     activate: () => {

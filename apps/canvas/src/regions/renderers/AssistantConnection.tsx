@@ -51,6 +51,7 @@ type SetupOptions = {
   permissions: AssistantPermission;
   setPermissions: (value: AssistantPermission) => void;
   activeSettings?: AssistantSettings;
+  sessionKey?: string;
 };
 
 /** Configuration stays mounted independently of whether its settings surface is visible. */
@@ -220,6 +221,7 @@ export function useAssistantSetup(
         body: JSON.stringify({
           ...preferences,
           ...(key ? { apiKey: key } : {}),
+          ...(options?.sessionKey ? { sessionKey: options.sessionKey } : {}),
         }),
       });
       const result = await response.json();

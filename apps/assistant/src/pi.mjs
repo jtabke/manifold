@@ -2,7 +2,6 @@ import {
   createAgentSession,
   createExtensionRuntime,
   ModelRuntime,
-  SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
@@ -11,6 +10,7 @@ import {
   canvasToolAllowed,
   CanvasSettingsError,
 } from "./canvas-settings.mjs";
+import { openDurableSessionManager } from "./session-store.mjs";
 
 const systemPrompt = `You are Manifold's engineering assistant, working on a live canvas.
 Use only the supplied canvas tools. Inspect current state before proposing edits; discover opaque IDs rather than guessing them.
@@ -49,7 +49,7 @@ Report unsupported operations honestly. Be concise and explain assumptions; nume
 import { canvasTools } from "./canvas-tools.mjs";
 export { canvasTools } from "./canvas-tools.mjs";
 
-/** No project discovery, extensions, skills, shell tools, file tools or persisted conversations. */
+/** No project discovery, extensions, skills, shell tools or file tools; optional durable local session by sessionKey. */
 export function sessionOptions({
   modelRuntime,
   model,
@@ -58,6 +58,8 @@ export function sessionOptions({
   thinking = "off",
   permissions = "reviewed-edits",
   dynamicTools = false,
+  sessionKey,
+  sessionDir,
 }) {
   if (!getSupportedThinkingLevels(model).includes(thinking))
     throw new CanvasSettingsError(
@@ -78,7 +80,7 @@ export function sessionOptions({
       retry: { enabled: false },
       compaction: { enabled: false },
     }),
-    sessionManager: SessionManager.inMemory(cwd),
+    sessionManager: openDurableSessionManager(sessionKey, { cwd, sessionDir }),
     resourceLoader: {
       getExtensions: () => ({
         extensions: [],
@@ -152,12 +154,14 @@ function canvasModel(modelRuntime, settings) {
   return model;
 }
 
-/** One real, ephemeral SDK session; changing its settings preserves conversation history. */
+/** One real SDK session (ephemeral by default, or durably persisted locally by sessionKey); changing settings preserves conversation history. */
 export async function createCanvasPiSession({
   modelRuntime,
   settings,
   call,
   cwd = process.cwd(),
+  sessionKey,
+  sessionDir,
 }) {
   let current = canvasSettings(settings);
   const model = canvasModel(modelRuntime, current);
@@ -179,6 +183,8 @@ export async function createCanvasPiSession({
       cwd,
       thinking: current.thinking,
       dynamicTools: true,
+      sessionKey,
+      sessionDir,
     }),
   );
   const activateTools = (settings, model) =>
@@ -237,5 +243,12 @@ export async function createPiFactory(provider, modelId, apiKey, options = {}) {
   const modelRuntime = await ModelRuntime.create();
   canvasModel(modelRuntime, settings);
   if (apiKey) await modelRuntime.setRuntimeApiKey(provider, apiKey);
-  return (call) => createCanvasPiSession({ modelRuntime, settings, call });
+  return (call) =>
+    createCanvasPiSession({
+      modelRuntime,
+      settings,
+      call,
+      sessionKey: options.sessionKey,
+      sessionDir: options.sessionDir,
+    });
 }

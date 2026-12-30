@@ -21,6 +21,7 @@ import {
   editSystemBlock,
   evaluateBlockSystem,
   evaluateDesignMatrix,
+  removeBlockPort,
   saveSystemDesign,
   systemBlocks,
   systemDesigns,
@@ -128,13 +129,27 @@ assert.equal(ev2.passingGates, 1);
 // Pin Design B (SiC)
 const designB = saveSystemDesign(session, { name: "SiC Upgrade" });
 
-// 2. Design Matrix evaluates both Designs side-by-side with % vs Baseline deltas
+// 2. Design Matrix evaluates both Designs side-by-side with automatic System Rollups & % vs Baseline deltas
 const matrix = evaluateDesignMatrix(session.document);
 assert.equal(matrix.columns.length, 2);
 const idxA = matrix.columns.findIndex((c) => c.id === designA);
 const idxB = matrix.columns.findIndex((c) => c.id === designB);
 assert.equal(matrix.columns[idxA].passingGates, 0);
 assert.equal(matrix.columns[idxB].passingGates, 1);
+
+// Automatic System Rollup row sums compatible "mass" outputs across Power Stage + Thermal Sink
+const massRollup = matrix.rows.find(
+  (r) => r.kind === "rollup" && r.label === "Total mass",
+);
+assert.ok(massRollup, "Expected automatic Total mass rollup row");
+assert.equal(massRollup.cells[idxA].formatted, "1.7 kg");
+assert.equal(massRollup.cells[idxB].formatted, "1.5 kg");
+assert.ok(
+  massRollup.cells[1].deltaPct !== undefined &&
+    massRollup.cells[1].deltaPct !== 0,
+  "Expected non-zero % delta on rollup row",
+);
+
 const qRow = matrix.rows.find((r) => r.label === "Power Stage · Q_heat");
 assert.ok(qRow);
 assert.equal(qRow.cells[idxA].formatted, "65 W");
@@ -142,6 +157,81 @@ assert.equal(qRow.cells[idxB].formatted, "40 W");
 assert.ok(
   qRow.cells[1].deltaPct !== undefined && qRow.cells[1].deltaPct !== 0,
   "Expected non-zero % delta vs baseline",
+);
+
+// 2b. Bridge to Worksheet Math, Operating Corners & Level-2 linkedRegionId fidelity
+const cornerWs = createHeadlessWorkspace();
+const cornerSession = sessionOf(cornerWs);
+const ambId = cornerSession.create({ x: 40, y: 40 });
+assert.equal(cornerSession.write(ambId, "T_amb = 25 °C").ok, true);
+const hotCornerId = cornerSession.branch({ inherit: true });
+assert.equal(cornerSession.write(ambId, "T_amb = 58 °C").ok, true);
+cornerSession.switchContext("original"); // back to Nominal 25 °C
+
+const cSinkId = createSystemBlock(
+  cornerSession,
+  {
+    name: "Thermal Node",
+    width: 260,
+    height: 170,
+    ports: [{ id: "tj", name: "T_j", direction: "out", unit: "K" }],
+    variants: [
+      {
+        id: "linked-v1",
+        name: "Linked Thermal",
+        fidelity: "linked",
+        linkedRegionId: ambId,
+        lines: ["T_j = T_amb + 75 K", "T_j <= 125 °C"],
+      },
+    ],
+    activeVariant: "linked-v1",
+  },
+  { x: 300, y: 80 },
+);
+
+// Nominal (25 C + 75 K = 100 C <= 125 C -> PASS)
+const nomEval = evaluateBlockSystem(cornerSession.document, undefined, {
+  page: cornerSession.state,
+});
+assert.equal(nomEval.passingGates, 1);
+assert.ok(nomEval.blocks.get(cSinkId).boundSymbols.includes("T_amb"));
+assert.equal(nomEval.blocks.get(cSinkId).linkedRegionId, ambId);
+
+// Hot-Ambient (58 C + 75 K = 133 C > 125 C -> FAIL)
+const hotEval = evaluateBlockSystem(cornerSession.document, undefined, {
+  page: cornerSession.state,
+  contextId: hotCornerId,
+});
+assert.equal(hotEval.passingGates, 0);
+
+// Design Matrix reports multi-corner gate summaries automatically
+const cornerMatrix = evaluateDesignMatrix(
+  cornerSession.document,
+  cornerSession.state,
+);
+assert.equal(cornerMatrix.columns[0].corners.length, 2);
+assert.equal(cornerMatrix.columns[0].corners[0].passingGates, 1);
+assert.equal(cornerMatrix.columns[0].corners[1].passingGates, 0);
+
+// removeBlockPort atomically removes port and incident wires
+const portCountBefore = systemBlocks(session.document).find(
+  (b) => b.id === powerId,
+).block.ports.length;
+removeBlockPort(
+  session,
+  systemBlocks(session.document).find((b) => b.id === powerId),
+  "m_out",
+);
+assert.equal(
+  systemBlocks(session.document).find((b) => b.id === powerId).block.ports
+    .length,
+  portCountBefore - 1,
+);
+session.undo();
+assert.equal(
+  systemBlocks(session.document).find((b) => b.id === powerId).block.ports
+    .length,
+  portCountBefore,
 );
 
 // Apply Design A restores MOSFET A live

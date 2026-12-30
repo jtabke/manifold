@@ -32,22 +32,38 @@ try {
   await page.getByRole("button", { name: "System block", exact: true }).click();
   await expect(page.locator(".sb-block")).toHaveCount(2);
 
-  // 2. Wire Subsystem 1's P_out -> Subsystem 2's P_in
+  // 2. Wire Subsystem 1's P_out -> Subsystem 2's P_in (verify wiring banner appears)
   const b1 = page.locator(".sb-block").nth(0);
   const b2 = page.locator(".sb-block").nth(1);
   await b1.locator('[data-port-id="out1"]').click();
+  await expect(page.locator(".sb-wiring-banner")).toBeVisible();
   await b2.locator('[data-port-id="in1"]').click();
+  await expect(page.locator(".sb-wiring-banner")).toHaveCount(0);
 
   await expect(page.locator(".sb-wire-pill")).toHaveCount(1);
   await expect(page.locator(".sb-wire-pill").first()).toContainText("45 W");
   assert.equal(systemWires((await readWorkspace(page)).document).length, 1);
 
-  // 3. Add a polymorphic variant on Subsystem 1 -> Design Matrix appears!
+  // 3. Inline + Port editing on Subsystem 1
+  await b1.getByRole("button", { name: "Edit block model" }).click();
+  await b1.getByLabel("New port name").fill("Q_loss");
+  await b1.getByLabel("New port direction").selectOption("out");
+  await b1.getByLabel("New port unit").fill("W");
+  await b1.getByRole("button", { name: "Add port" }).click();
+  await expect(b1.locator(".sb-port-btn", { hasText: "Q_loss" })).toBeVisible();
+
+  // 4. Add a polymorphic variant on Subsystem 1 -> Design Matrix appears with automatic Σ Total rollups!
   await b1.getByRole("button", { name: "Add block variant" }).click();
   await expect(b1.locator(".sb-variant-chip")).toHaveCount(3); // Baseline, Variant 2, + Variant
   await expect(page.locator("[data-design-matrix]")).toBeVisible();
+  await expect(
+    page.locator(".sb-rollup-row", { hasText: "Σ Total P_out" }),
+  ).toBeVisible();
+  await expect(
+    page.locator(".sb-rollup-row", { hasText: "Σ Total mass" }),
+  ).toBeVisible();
 
-  // 4. Pin Current Design into the Design Matrix & verify persistence across reload
+  // 5. Pin Current Design into the Design Matrix & verify persistence across reload
   await page
     .locator("[data-design-matrix]")
     .getByRole("button", { name: /Pin Current Design/ })

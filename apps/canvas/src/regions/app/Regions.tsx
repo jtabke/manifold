@@ -283,7 +283,12 @@ export default function Regions({
   );
   const reviewHost = useRef<HTMLDivElement>(null);
   const [assistantAnchor, setAssistantAnchor] = useState<
-    Point & { focus?: string[]; question?: string; submit?: boolean }
+    Point & {
+      focus?: string[];
+      question?: string;
+      submit?: boolean;
+      sessionKey?: string;
+    }
   >({
     x: 200,
     y: 120,
@@ -2251,10 +2256,18 @@ export default function Regions({
     focus?: string[],
     question?: string,
     submit?: boolean,
+    sessionKey?: string,
   ) => {
     if (!workspaceEdits.finish() || !setAssistantOpen(true)) return false;
     searchFocus.current = undefined;
-    setAssistantAnchor({ x: at.x, y: at.y, focus, question, submit });
+    setAssistantAnchor({
+      x: at.x,
+      y: at.y,
+      focus,
+      question,
+      submit,
+      sessionKey,
+    });
     setAssistantPoint(canvasPoint(at.x, at.y));
     setAssistantPresentation((value) => ({ ...value, minimized: false }));
     return true;

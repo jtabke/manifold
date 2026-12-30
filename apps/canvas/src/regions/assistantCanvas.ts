@@ -1019,9 +1019,13 @@ export function summarizeCanvas(
   const blockSystem =
     options.blockSystem === true || systemBlocks(session.document).length > 0
       ? (() => {
-          const ev = evaluateBlockSystem(session.document);
-          const matrix = evaluateDesignMatrix(session.document);
+          const ev = evaluateBlockSystem(session.document, undefined, {
+            page: session.state,
+          });
+          const matrix = evaluateDesignMatrix(session.document, session.state);
           return {
+            ...(ev.contextId ? { contextId: ev.contextId } : {}),
+            ...(ev.contextName ? { contextName: ev.contextName } : {}),
             blocks: systemBlocks(session.document).map((entry) => {
               const res = ev.blocks.get(entry.id);
               return {
@@ -1036,6 +1040,9 @@ export function summarizeCanvas(
                   name: v.name,
                   fidelity: v.fidelity,
                   lines: v.lines,
+                  ...(v.linkedRegionId
+                    ? { linkedRegionId: v.linkedRegionId }
+                    : {}),
                 })),
                 ports: (res?.ports ?? []).map((p) => ({
                   id: p.port.id,
@@ -1046,6 +1053,9 @@ export function summarizeCanvas(
                 })),
                 gates: res?.gates ?? [],
                 errors: res?.errors ?? [],
+                ...(res?.boundSymbols.length
+                  ? { boundSymbols: res.boundSymbols }
+                  : {}),
               };
             }),
             wires: ev.wires.map((w) => ({

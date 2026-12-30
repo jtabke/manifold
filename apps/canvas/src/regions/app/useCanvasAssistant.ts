@@ -94,6 +94,7 @@ export function useCanvasAssistant(
   session: RegionSession,
   edits: WorkspaceEdits,
   canvas: AssistantCanvasPort,
+  sessionKey?: string,
 ) {
   const canvasPort = useRef(canvas);
   canvasPort.current = canvas;
@@ -101,13 +102,19 @@ export function useCanvasAssistant(
     useState<AssistantConnectionState>("offline");
   const [submitting, setSubmitting] = useState(false);
   const submission = useRef(false);
-  // The panel is keyed by document identity, not the changing authored revision.
-  const [historyKey] = useState(() =>
-    assistantHistoryKey(session.document.document),
-  );
+  // Keyed by document identity + optional Intent Pin sessionKey so each pin resumes its own transcript.
+  const historyKey = assistantHistoryKey(session.document.document, sessionKey);
   const [turns, setTurns] = useState(() => readAssistantHistory(historyKey));
+  const previousHistoryKey = useRef(historyKey);
   const latestTurns = useRef(turns);
   latestTurns.current = turns;
+  useEffect(() => {
+    if (previousHistoryKey.current === historyKey) return;
+    previousHistoryKey.current = historyKey;
+    const restored = readAssistantHistory(historyKey);
+    latestTurns.current = restored;
+    setTurns(restored);
+  }, [historyKey]);
   const latest = turns.at(-1);
   const latestId = latest?.id;
   const endedAt = latest?.endedAt;

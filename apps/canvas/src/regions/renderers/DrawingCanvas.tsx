@@ -995,11 +995,17 @@ function DrawingToolbar({
   drawing: d,
   onChooseTool,
   onTransform,
+  onPromoteToBlock,
   hand,
 }: {
   drawing: Controller;
   onChooseTool: () => void;
   onTransform?: (ids: string[], at: Point, transform: CanvasTransform) => void;
+  onPromoteToBlock?: (
+    ids: string[],
+    bounds: { x: number; y: number; width: number; height: number },
+    suggestedName?: string,
+  ) => void;
   hand: boolean;
 }) {
   const shapeTools = tools.filter(([tool]) =>
@@ -1170,6 +1176,31 @@ function DrawingToolbar({
           <WandSparkles size={16} />
           <span>Regularize</span>
         </button>
+        {onPromoteToBlock && (
+          <button
+            type="button"
+            aria-label="Promote selection to System Block"
+            hidden={!d.selection.size}
+            disabled={!d.selection.size}
+            title="Convert selected sketch marks into a live System Block with recorded derivation lineage"
+            onClick={() => {
+              const ids = [...d.selection];
+              const bounds = d.displayed.selectionBounds(d.selection);
+              if (!ids.length || !bounds) return;
+              const textMark = ids
+                .map((id) => d.displayed.byId.get(id))
+                .find((entry) => entry?.mark.kind === "text");
+              const suggestedName = textMark?.mark.text
+                ?.split("\n")[0]
+                ?.trim()
+                ?.slice(0, 60);
+              onPromoteToBlock(ids, bounds, suggestedName || undefined);
+            }}
+          >
+            <Boxes size={16} />
+            <span>To Block</span>
+          </button>
+        )}
         {onTransform && d.transformContext && (
           <TransformMenu
             transforms={d.transformContext.suggestedTransforms}
@@ -1218,6 +1249,11 @@ type DrawingActions = Omit<Parameters<typeof useDrawingCanvas>[6], "ids"> & {
     ids: string[],
     at: Point,
     transform: CanvasTransform,
+  ) => void;
+  onPromoteToBlock?: (
+    ids: string[],
+    bounds: { x: number; y: number; width: number; height: number },
+    suggestedName?: string,
   ) => void;
   point: (x: number, y: number) => Point;
   activate: () => boolean;
@@ -1372,6 +1408,13 @@ export const DrawingCanvas = memo(function DrawingCanvas({
                   selectedIds,
                   at,
                   transform,
+                )
+              }
+              onPromoteToBlock={(selectedIds, bounds, suggestedName) =>
+                actions.current.onPromoteToBlock?.(
+                  selectedIds,
+                  bounds,
+                  suggestedName,
                 )
               }
               hand={hand}

@@ -1,14 +1,21 @@
-import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import {
   BookmarkPlus,
   GripVertical,
+  Link2,
   Plus,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import type * as f from "@manifold/foundation";
-import type { Point, RegionSession } from "../document";
+import type { Page, Point, RegionSession } from "../document";
 import { useLayoutGesture } from "../interaction/useLayoutGesture";
 import {
   addBlockVariant,
@@ -19,9 +26,11 @@ import {
   editSystemBlock,
   evaluateBlockSystem,
   evaluateDesignMatrix,
+  removeBlockPort,
   saveSystemDesign,
   systemBlocks,
   systemDesigns,
+  type BlockPort,
   type EvaluatedBlock,
   type SystemBlockEntry,
 } from "../systemBlocks";
@@ -37,8 +46,12 @@ function SystemBlockCard({
   onSelect,
   onMoveResize,
   onSelectVariant,
+  onRenameVariant,
+  onDeleteVariant,
   onUpdateLines,
   onAddVariant,
+  onAddPort,
+  onRemovePort,
   onPortClick,
   onTransform,
   onDelete,
@@ -52,8 +65,12 @@ function SystemBlockCard({
   onSelect: () => void;
   onMoveResize: (next: { at: Point; width: number; height: number }) => void;
   onSelectVariant: (variantId: string) => void;
+  onRenameVariant: (variantId: string, name: string) => void;
+  onDeleteVariant: (variantId: string) => void;
   onUpdateLines: (lines: string[]) => void;
   onAddVariant: () => void;
+  onAddPort: (port: BlockPort) => void;
+  onRemovePort: (portId: string) => void;
   onPortClick: (portId: string, direction: "in" | "out") => void;
   onTransform: () => void;
   onDelete: () => void;
@@ -63,6 +80,13 @@ function SystemBlockCard({
     block.variants.find((v) => v.id === block.activeVariant) ??
     block.variants[0];
   const [expanded, setExpanded] = useState(false);
+  const [renamingVariantId, setRenamingVariantId] = useState<string | null>(
+    null,
+  );
+  const [renameText, setRenameText] = useState("");
+  const [portName, setPortName] = useState("");
+  const [portDir, setPortDir] = useState<"in" | "out">("out");
+  const [portUnit, setPortUnit] = useState("");
 
   const layout = useLayoutGesture({
     geometry: {
@@ -139,7 +163,11 @@ function SystemBlockCard({
           {block.name}
         </span>
         <span className="sb-block-fidelity">
-          {activeVariant.fidelity === "budget" ? "Budget" : "Modeled"}
+          {activeVariant.fidelity === "linked"
+            ? "Linked"
+            : activeVariant.fidelity === "budget"
+              ? "Budget"
+              : "Modeled"}
         </span>
         <button
           type="button"
@@ -171,18 +199,75 @@ function SystemBlockCard({
       </header>
 
       <div className="sb-variants" role="tablist" aria-label="Block variants">
-        {block.variants.map((variant) => (
-          <button
-            key={variant.id}
-            type="button"
-            role="tab"
-            aria-selected={variant.id === block.activeVariant}
-            className={`sb-variant-chip${variant.id === block.activeVariant ? " is-active" : ""}`}
-            onClick={() => onSelectVariant(variant.id)}
-          >
-            {variant.name}
-          </button>
-        ))}
+        {block.variants.map((variant) => {
+          const isActive = variant.id === block.activeVariant;
+          if (renamingVariantId === variant.id) {
+            const commitRename = () => {
+              const trimmed = renameText.trim();
+              if (trimmed && trimmed !== variant.name) {
+                onRenameVariant(variant.id, trimmed);
+              }
+              setRenamingVariantId(null);
+            };
+            return (
+              <input
+                key={variant.id}
+                type="text"
+                className="sb-variant-input"
+                aria-label="Rename block variant"
+                value={renameText}
+                autoFocus
+                onPointerDown={(e) => e.stopPropagation()}
+                onChange={(e) => setRenameText(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") commitRename();
+                  if (e.key === "Escape") setRenamingVariantId(null);
+                }}
+              />
+            );
+          }
+          return (
+            <span
+              key={variant.id}
+              className={`sb-variant-chip${isActive ? " is-active" : ""}`}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                className="sb-variant-tab-btn"
+                title={
+                  isActive
+                    ? "Double-click to rename variant"
+                    : `Switch to ${variant.name}`
+                }
+                onClick={() => onSelectVariant(variant.id)}
+                onDoubleClick={() => {
+                  setRenamingVariantId(variant.id);
+                  setRenameText(variant.name);
+                }}
+              >
+                {variant.name}
+              </button>
+              {isActive && block.variants.length > 1 && (
+                <button
+                  type="button"
+                  className="sb-variant-del"
+                  aria-label={`Delete variant ${variant.name}`}
+                  title="Delete variant"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteVariant(variant.id);
+                  }}
+                >
+                  <X size={9} />
+                </button>
+              )}
+            </span>
+          );
+        })}
         <button
           type="button"
           className="sb-variant-chip"
@@ -194,26 +279,61 @@ function SystemBlockCard({
         </button>
       </div>
 
+      {evaluated &&
+        (evaluated.boundSymbols.length > 0 || evaluated.linkedRegionId) && (
+          <div className="sb-bound-bar">
+            {evaluated.boundSymbols.length > 0 && (
+              <span
+                className="sb-bound-badge"
+                title={`Bound from worksheet / operating corner: ${evaluated.boundSymbols.join(", ")}`}
+              >
+                ↪ {evaluated.boundSymbols.slice(0, 3).join(", ")}
+                {evaluated.boundSymbols.length > 3 ? "…" : ""}
+              </span>
+            )}
+            {evaluated.linkedRegionId && (
+              <span
+                className="sb-bound-badge"
+                title={`Linked Level-2 model/region: ${evaluated.linkedRegionId}`}
+              >
+                <Link2 size={10} /> Linked model
+              </span>
+            )}
+          </div>
+        )}
+
       <div className="sb-ports-grid">
         <div className="sb-port-col">
           {inPorts.map(({ port, formatted }) => {
             const canDrop = !!wiringFrom && wiringFrom.blockId !== entry.id;
             return (
-              <button
-                key={port.id}
-                type="button"
-                className={`sb-port-btn${canDrop ? " is-wiring" : ""}`}
-                data-port-id={port.id}
-                title={
-                  canDrop
-                    ? `Connect wire to ${port.name} (${port.unit})`
-                    : `Input port ${port.name} (${port.unit})`
-                }
-                onClick={() => onPortClick(port.id, "in")}
-              >
-                <span>→ {port.name}</span>
-                <span className="sb-port-val">{formatted}</span>
-              </button>
+              <div key={port.id} className="sb-port-row">
+                <button
+                  type="button"
+                  className={`sb-port-btn${canDrop ? " is-wiring" : ""}`}
+                  data-port-id={port.id}
+                  title={
+                    canDrop
+                      ? `Connect wire to ${port.name} (${port.unit})`
+                      : `Input port ${port.name} (${port.unit})`
+                  }
+                  onClick={() => onPortClick(port.id, "in")}
+                >
+                  <span>→ {port.name}</span>
+                  <span className="sb-port-val">{formatted}</span>
+                </button>
+                {expanded && (
+                  <button
+                    type="button"
+                    className="sb-port-del"
+                    aria-label={`Remove port ${port.name}`}
+                    title={`Remove port ${port.name}`}
+                    onClick={() => onRemovePort(port.id)}
+                  >
+                    <X size={10} />
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
@@ -222,17 +342,29 @@ function SystemBlockCard({
             const isSource =
               wiringFrom?.blockId === entry.id && wiringFrom.portId === port.id;
             return (
-              <button
-                key={port.id}
-                type="button"
-                className={`sb-port-btn${isSource ? " is-wiring" : ""}`}
-                data-port-id={port.id}
-                title={`Click to wire output ${port.name} (${port.unit})`}
-                onClick={() => onPortClick(port.id, "out")}
-              >
-                <span>{port.name} →</span>
-                <span className="sb-port-val">{formatted}</span>
-              </button>
+              <div key={port.id} className="sb-port-row">
+                <button
+                  type="button"
+                  className={`sb-port-btn${isSource ? " is-wiring" : ""}`}
+                  data-port-id={port.id}
+                  title={`Click to wire output ${port.name} (${port.unit})`}
+                  onClick={() => onPortClick(port.id, "out")}
+                >
+                  <span>{port.name} →</span>
+                  <span className="sb-port-val">{formatted}</span>
+                </button>
+                {expanded && (
+                  <button
+                    type="button"
+                    className="sb-port-del"
+                    aria-label={`Remove port ${port.name}`}
+                    title={`Remove port ${port.name}`}
+                    onClick={() => onRemovePort(port.id)}
+                  >
+                    <X size={10} />
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
@@ -257,6 +389,48 @@ function SystemBlockCard({
             }
             placeholder="e.g. P_out = 500 W&#10;T_j = 58 °C + Q_heat * 1.2 K/W&#10;T_j <= 125 °C"
           />
+          <form
+            className="sb-add-port-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const cleanName = portName.trim();
+              if (!cleanName) return;
+              onAddPort({
+                id: `${portDir}-${cleanName}-${crypto.randomUUID().slice(0, 4)}`,
+                name: cleanName,
+                direction: portDir,
+                unit: portUnit.trim() || "1",
+              });
+              setPortName("");
+              setPortUnit("");
+            }}
+          >
+            <input
+              type="text"
+              aria-label="New port name"
+              placeholder="Port name (e.g. mass)"
+              value={portName}
+              onChange={(e) => setPortName(e.target.value)}
+            />
+            <select
+              aria-label="New port direction"
+              value={portDir}
+              onChange={(e) => setPortDir(e.target.value as "in" | "out")}
+            >
+              <option value="in">in</option>
+              <option value="out">out</option>
+            </select>
+            <input
+              type="text"
+              aria-label="New port unit"
+              placeholder="Unit (kg)"
+              value={portUnit}
+              onChange={(e) => setPortUnit(e.target.value)}
+            />
+            <button type="submit" aria-label="Add port">
+              + Port
+            </button>
+          </form>
         </div>
       )}
 
@@ -279,6 +453,7 @@ function SystemBlockCard({
 /** Interactive layer for Progressive System Blocks, Live Typed Wires, and the Design Matrix. */
 export function CanvasBlockLayer({
   document,
+  page,
   session,
   selected,
   zoom,
@@ -288,6 +463,7 @@ export function CanvasBlockLayer({
   openAssistant,
 }: {
   document: f.Document;
+  page: Page;
   session: RegionSession;
   selected: string | undefined;
   zoom: number;
@@ -308,13 +484,23 @@ export function CanvasBlockLayer({
     portId: string;
   } | null>(null);
 
+  useEffect(() => {
+    if (!wiringFrom) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setWiringFrom(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [wiringFrom]);
+
   const evaluation = useMemo(
-    () => (blocks.length ? evaluateBlockSystem(document) : null),
-    [document, blocks.length],
+    () =>
+      blocks.length ? evaluateBlockSystem(document, undefined, { page }) : null,
+    [document, page, blocks.length],
   );
   const matrix = useMemo(
-    () => (blocks.length ? evaluateDesignMatrix(document) : null),
-    [document, blocks.length],
+    () => (blocks.length ? evaluateDesignMatrix(document, page) : null),
+    [document, page, blocks.length],
   );
 
   if (!blocks.length) return null;
@@ -342,8 +528,38 @@ export function CanvasBlockLayer({
   const showMatrix =
     designs.length >= 1 || blocks.some((b) => b.block.variants.length > 1);
 
+  const wiringSourceEntry = wiringFrom
+    ? blockById.get(wiringFrom.blockId)
+    : undefined;
+  const wiringSourcePort = wiringSourceEntry?.block.ports.find(
+    (p) => p.id === wiringFrom?.portId,
+  );
+
   return (
     <>
+      {wiringSourceEntry && wiringSourcePort && (
+        <div
+          className="sb-wiring-banner"
+          role="status"
+          style={{
+            left: wiringSourceEntry.view.x,
+            top: Math.max(8, wiringSourceEntry.view.y - 34),
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <span>
+            Wiring <strong>{wiringSourceEntry.block.name}</strong>.
+            {wiringSourcePort.name} → click an input port
+          </span>
+          <button
+            type="button"
+            aria-label="Cancel wiring"
+            onClick={() => setWiringFrom(null)}
+          >
+            <X size={11} />
+          </button>
+        </div>
+      )}
       <svg className="sb-wires-svg" aria-hidden="true">
         {(evaluation?.wires ?? []).map((w) => {
           const p1 = portAnchor(w.wire.fromBlock, w.wire.fromPort, "out");
@@ -417,11 +633,45 @@ export function CanvasBlockLayer({
               setMessage((error as Error).message);
             }
           }}
+          onRenameVariant={(variantId, name) => {
+            try {
+              const variants = entry.block.variants.map((v) =>
+                v.id === variantId ? { ...v, name } : v,
+              );
+              editSystemBlock(session, entry, { block: { variants } });
+            } catch (error) {
+              setMessage((error as Error).message);
+            }
+          }}
+          onDeleteVariant={(variantId) => {
+            try {
+              if (entry.block.variants.length <= 1) return;
+              const variants = entry.block.variants.filter(
+                (v) => v.id !== variantId,
+              );
+              const nextActive =
+                entry.block.activeVariant === variantId
+                  ? variants[0].id
+                  : entry.block.activeVariant;
+              editSystemBlock(session, entry, {
+                block: { variants, activeVariant: nextActive },
+              });
+            } catch (error) {
+              setMessage((error as Error).message);
+            }
+          }}
           onUpdateLines={(lines) => {
             try {
               const variants = entry.block.variants.map((v) =>
                 v.id === entry.block.activeVariant
-                  ? { ...v, fidelity: "equations" as const, lines }
+                  ? {
+                      ...v,
+                      fidelity:
+                        v.fidelity === "linked"
+                          ? ("linked" as const)
+                          : ("equations" as const),
+                      lines,
+                    }
                   : v,
               );
               editSystemBlock(session, entry, { block: { variants } });
@@ -441,7 +691,26 @@ export function CanvasBlockLayer({
                 name: `Variant ${idx}`,
                 fidelity: active.fidelity,
                 lines: [...active.lines],
+                ...(active.linkedRegionId
+                  ? { linkedRegionId: active.linkedRegionId }
+                  : {}),
               });
+            } catch (error) {
+              setMessage((error as Error).message);
+            }
+          }}
+          onAddPort={(port) => {
+            try {
+              editSystemBlock(session, entry, {
+                block: { ports: [...entry.block.ports, port] },
+              });
+            } catch (error) {
+              setMessage((error as Error).message);
+            }
+          }}
+          onRemovePort={(portId) => {
+            try {
+              removeBlockPort(session, entry, portId);
             } catch (error) {
               setMessage((error as Error).message);
             }
@@ -521,6 +790,19 @@ export function CanvasBlockLayer({
                           ({col.passingGates}/{col.totalGates})
                         </small>
                       </div>
+                      {col.corners && col.corners.length > 1 && (
+                        <div className="sb-corner-badges">
+                          {col.corners.map((c) => (
+                            <span
+                              key={c.id}
+                              className={`sb-corner-pill${c.passingGates < c.totalGates ? " is-fail" : ""}`}
+                              title={`${c.name}: ${c.passingGates}/${c.totalGates} gates passing`}
+                            >
+                              {c.name}: {c.passingGates}/{c.totalGates}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {saved && (
                         <button
                           type="button"
@@ -537,8 +819,15 @@ export function CanvasBlockLayer({
             </thead>
             <tbody>
               {matrix.rows.map((row) => (
-                <tr key={row.key}>
-                  <td>{row.label}</td>
+                <tr
+                  key={row.key}
+                  className={
+                    row.kind === "rollup" ? "sb-rollup-row" : undefined
+                  }
+                >
+                  <td>
+                    {row.kind === "rollup" ? `Σ ${row.label}` : row.label}
+                  </td>
                   {row.cells.map((cell, idx) => (
                     <td key={idx}>
                       {row.kind === "gate" && cell.pass !== undefined ? (
