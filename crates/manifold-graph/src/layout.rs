@@ -42,6 +42,7 @@ fn layout_subgraph(
     sizes: &BTreeMap<String, (f64, f64)>,
     gap_x: f64,
     gap_y: f64,
+    fold_long_chains: bool,
 ) -> (BTreeMap<String, (f64, f64)>, f64, f64) {
     let id_set: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
     let mut adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -197,8 +198,8 @@ fn layout_subgraph(
     let total_w = (cur_x - gap_x).max(0.0);
 
     // Fold skinny linear chains (aspect > 2.2:1 with >= 3 layers) into a balanced 2-row grid
-    // so subsystems like Thermal (1x4) become clean 2x2 architectural blocks.
-    if layers.len() >= 3 && total_h > 0.0 && total_w / total_h > 2.2 {
+    // for internal subsystem blocks (disabled for macro-subsystem layout so pipelines flow L->R).
+    if fold_long_chains && layers.len() >= 3 && total_h > 0.0 && total_w / total_h > 2.2 {
         let cols = layers.len().div_ceil(2);
         let mut folded: BTreeMap<String, (f64, f64)> = BTreeMap::new();
         let mut row0_h: f64 = 0.0;
@@ -314,12 +315,14 @@ pub fn compute_auto_layout(doc: &Document, selected_ids: Option<&[CardId]>) -> V
 
     let mut final_pos: BTreeMap<String, (f64, f64)> = BTreeMap::new();
 
-    if !is_subset && by_sub.len() >= 2 {
+    let tagged_sub_count = by_sub.keys().filter(|k| k.as_str() != "_ungrouped").count();
+    if !is_subset && tagged_sub_count >= 2 {
         // 1. Lay out each subsystem internally
         let mut sub_layouts: BTreeMap<String, BTreeMap<String, (f64, f64)>> = BTreeMap::new();
         let mut sub_sizes: BTreeMap<String, (f64, f64)> = BTreeMap::new();
         for (tag, ids) in &by_sub {
-            let (pos, w, h) = layout_subgraph(ids, &flow_edges, &sizes, CARD_GAP_X, CARD_GAP_Y);
+            let (pos, w, h) =
+                layout_subgraph(ids, &flow_edges, &sizes, CARD_GAP_X, CARD_GAP_Y, true);
             sub_layouts.insert(tag.clone(), pos);
             sub_sizes.insert(tag.clone(), (w, h));
         }
@@ -348,6 +351,7 @@ pub fn compute_auto_layout(doc: &Document, selected_ids: Option<&[CardId]>) -> V
             &sub_sizes,
             SUBSYSTEM_GAP_X,
             SUBSYSTEM_GAP_Y,
+            false,
         );
 
         let origin_x = 60.0;
@@ -360,7 +364,7 @@ pub fn compute_auto_layout(doc: &Document, selected_ids: Option<&[CardId]>) -> V
         }
     } else {
         let (local_map, _, _) =
-            layout_subgraph(&target_ids, &flow_edges, &sizes, CARD_GAP_X, CARD_GAP_Y);
+            layout_subgraph(&target_ids, &flow_edges, &sizes, CARD_GAP_X, CARD_GAP_Y, true);
         let ox = if is_subset && anchor_x.is_finite() {
             anchor_x.round()
         } else {

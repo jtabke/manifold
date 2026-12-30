@@ -163,31 +163,34 @@ export function initDaemonSync(state: AppState): void {
     state.refresh();
   };
 
-  let syncingToDaemon = false;
+  // Sequential FIFO queue guarantees rapid local dispatches/undo/redo NEVER drop or race!
+  let syncChain: Promise<void> = Promise.resolve();
+  const enqueueSync = (fn: () => Promise<void>) => {
+    syncChain = syncChain.then(fn, fn);
+  };
   state.daemonBridge = {
     onDispatch(batch: CommandBatch) {
-      if (syncingToDaemon) return;
-      syncingToDaemon = true;
-      void fetch(`${daemonUrl}/api/dispatch`, {
-        method: "POST",
-        headers: authHeaders(true),
-        body: JSON.stringify(batch),
-      })
-        .then(async (r) => {
-          if (r.status === 409) {
-            state.showToast("Workspace updated externally — resyncing");
-            await syncArchiveFromDaemon();
-          }
-        })
-        .finally(() => {
-          syncingToDaemon = false;
+      enqueueSync(async () => {
+        const r = await fetch(`${daemonUrl}/api/dispatch`, {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify(batch),
         });
+        if (r.status === 409) {
+          state.showToast("Workspace updated externally — resyncing");
+          await syncArchiveFromDaemon();
+        }
+      });
     },
     onUndo() {
-      void fetch(`${daemonUrl}/api/undo`, { method: "POST", headers: authHeaders() });
+      enqueueSync(async () => {
+        await fetch(`${daemonUrl}/api/undo`, { method: "POST", headers: authHeaders() });
+      });
     },
     onRedo() {
-      void fetch(`${daemonUrl}/api/redo`, { method: "POST", headers: authHeaders() });
+      enqueueSync(async () => {
+        await fetch(`${daemonUrl}/api/redo`, { method: "POST", headers: authHeaders() });
+      });
     },
     async runPluginCard(cardId: string) {
       state.showToast(`Running compute plugin for ${state.doc.cards[cardId]?.name ?? cardId}…`);
@@ -301,6 +304,12 @@ export function initDaemonSync(state: AppState): void {
   void syncArchiveFromDaemon();
   const wsUrl = `${daemonUrl.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(daemonToken)}`;
   const ws = new WebSocket(wsUrl);
+  ws.onclose = () => {
+    daemonBeaconLabel.textContent = "Offline";
+  };
+  ws.onerror = () => {
+    daemonBeaconLabel.textContent = "Offline";
+  };
   ws.onmessage = (ev) => {
     try {
       const msg = JSON.parse(String(ev.data));

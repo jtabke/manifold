@@ -377,9 +377,17 @@ pub fn pareto_explore(
     case_ids: Option<&[CaseId]>,
     objective_symbol: Option<&str>,
 ) -> ParetoResult {
+    pareto_explore_with_plugins(doc, case_ids, objective_symbol, &PluginResultStore::default())
+}
+
+pub fn pareto_explore_with_plugins(
+    doc: &Document,
+    case_ids: Option<&[CaseId]>,
+    objective_symbol: Option<&str>,
+    plugins: &PluginResultStore,
+) -> ParetoResult {
     let active = case_ids.unwrap_or(&doc.active_cases);
-    let plugins = PluginResultStore::default();
-    let base_eval = evaluate_core(doc, active, None, &plugins, 0, 1);
+    let base_eval = evaluate_core(doc, active, None, plugins, 0, 1);
 
     // 0. Discover available domain-agnostic objectives (all `rollup: sum` symbols first, then common evaluated symbols)
     let mut rollup_syms: Vec<String> = Vec::new();
@@ -446,7 +454,7 @@ pub fn pareto_explore(
         });
         let mut probe_cases = active.to_vec();
         probe_cases.push(probe_id);
-        let ev = evaluate_core(&temp_doc, &probe_cases, None, &plugins, 0, 1);
+        let ev = evaluate_core(&temp_doc, &probe_cases, None, plugins, 0, 1);
 
         let mut worst_margin = f64::INFINITY;
         for ce in ev.snapshot.cards.values() {
@@ -524,8 +532,20 @@ pub fn pareto_explore(
         }) {
             let m = worst_g.margin_pct.unwrap_or(0.0);
             if !worst_g.pass || m < 15.0 {
-                if let Some(sym) = ce.symbols.keys().next() {
-                    binding_targets.push((cid.clone(), sym.clone(), m));
+                let gate_sym = manifold_math::parse_statement(&worst_g.raw)
+                    .ok()
+                    .and_then(|stmt| {
+                        if ce.symbols.contains_key(&stmt.name) {
+                            Some(stmt.name)
+                        } else {
+                            manifold_math::references(&stmt.expression)
+                                .into_iter()
+                                .find(|s| ce.symbols.contains_key(s))
+                        }
+                    })
+                    .or_else(|| ce.symbols.keys().next().cloned());
+                if let Some(sym) = gate_sym {
+                    binding_targets.push((cid.clone(), sym, m));
                 }
             }
         }

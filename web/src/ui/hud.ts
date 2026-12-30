@@ -300,7 +300,9 @@ export function initHud(state: AppState): HudController {
     for (const c of state.doc.cases.slice(0, 3)) casePillsEl.appendChild(makeCaseBtn(c));
     btnCaseMore.classList.toggle("hidden", state.doc.cases.length <= 3);
     if (state.doc.cases.length > 3) {
-      btnCaseMore.textContent = `+${state.doc.cases.length - 3} ▾`;
+      btnCaseMore.innerHTML = `+${state.doc.cases.length - 3}`;
+      btnCaseMore.style.width = "auto";
+      btnCaseMore.style.padding = "0 7px";
       for (const c of state.doc.cases) casePopover.appendChild(makeCaseBtn(c));
     }
 
@@ -309,7 +311,8 @@ export function initHud(state: AppState): HudController {
       for (const t of card.tags) tags.add(t);
     }
     btnFilter.classList.toggle("hidden", tags.size === 0);
-    btnFilter.textContent = state.activeTag ? `Filter: ${state.activeTag} ▾` : "Filter ▾";
+    const filterLabel = document.getElementById("btn-filter-label");
+    if (filterLabel) filterLabel.textContent = state.activeTag ? `Filter: ${state.activeTag}` : "Filter";
     tagPillsEl.innerHTML = "";
     for (const t of ["All", ...Array.from(tags).sort()]) {
       const btn = document.createElement("button");

@@ -536,26 +536,54 @@ async fn post_run_plugin(
         )
     })?;
 
-    let (hash, resp, cache_hit) = {
-        let mut cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
-        run_plugin_cached(
-            &entry.program,
-            &entry.args,
-            &plugin_id,
-            &corner,
-            &inputs,
-            timeout_ms,
-            &mut cache,
-        )
+    // Check cache first without blocking Tokio workers; execute subprocess in spawn_blocking!
+    let cached_hit = {
+        let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let h = manifold_eval::plugin_input_hash(&plugin_id, &corner, &inputs);
+        cache.get(&h).cloned().map(|resp| (h, resp))
+    };
+
+    let (hash, resp, cache_hit) = if let Some((h, resp)) = cached_hit {
+        (h, resp, true)
+    } else {
+        let prog = entry.program.clone();
+        let args = entry.args.clone();
+        let pid = plugin_id.clone();
+        let crn = corner.clone();
+        let inp = inputs.clone();
+        let (h, resp) = tokio::task::spawn_blocking(move || {
+            let mut local_cache = PluginResultStore::new();
+            run_plugin_cached(&prog, &args, &pid, &crn, &inp, timeout_ms, &mut local_cache)
+                .map(|(h, r, _)| (h, r))
+        })
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": "plugin_join_error", "message": e.to_string() })),
+            )
+        })?
         .map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "code": "plugin_exec_error", "message": e })),
             )
-        })?
+        })?;
+        state
+            .plugin_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(h.clone(), resp.clone());
+        (h, resp, false)
     };
 
-    broadcast_state(&state, &doc_clone);
+    // Re-read latest document AFTER plugin execution so we never broadcast a stale revision!
+    let latest_doc = {
+        let eng = state.engine.lock().unwrap_or_else(|e| e.into_inner());
+        eng.document().clone()
+    };
+    let _ = doc_clone;
+    broadcast_state(&state, &latest_doc);
     Ok(Json(json!({
         "pluginId": plugin_id,
         "inputHash": hash,
@@ -597,9 +625,15 @@ async fn handle_socket(socket: WebSocket, state: Arc<DaemonState>) {
 
     let mut rx = state.tx.subscribe();
     let send_task = tokio::spawn(async move {
-        while let Ok(msg) = rx.recv().await {
-            if sender.send(Message::Text(msg.into())).await.is_err() {
-                break;
+        loop {
+            match rx.recv().await {
+                Ok(msg) => {
+                    if sender.send(Message::Text(msg.into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
             }
         }
     });

@@ -60,7 +60,6 @@ export interface AppState {
   activeTool: ToolMode;
   showMinimap: boolean;
   outlinerTab: "tree" | "cases";
-  failingGateCursor: number;
   proposalIndex: number;
   cachedCaseStatusRev: number;
   cachedCaseStatus: Map<string, { passing: number; total: number }>;
@@ -145,7 +144,6 @@ export function createAppState(
     activeTool: "select",
     showMinimap: false,
     outlinerTab: "tree",
-    failingGateCursor: 0,
     proposalIndex: 0,
     cachedCaseStatusRev: -1,
     cachedCaseStatus: new Map(),

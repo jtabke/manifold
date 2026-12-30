@@ -93,7 +93,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       `\n## Failing Constraints\n${failing || "None"}`,
       `\n## Shadow-Price Drivers (Top Leverage)\n${drivers || "None"}`,
       `\n## Current Pareto Frontier (${res.evaluatedCount} evaluated)\n${frontier}`,
-      `\n## Goal\nUse \`manifold mcp\` (\`explore { action: "pareto" }\` and \`prepare_edit\`) to propose a frontier-breaking topology or Case overlay that improves margin without exceeding mass budget.`,
+      `\n## Goal\nUse \`manifold mcp\` (\`explore { action: "pareto" }\` and \`prepare_edit\`) to propose a frontier-breaking topology or Case overlay that improves margin without exceeding the ${res.objectiveSymbol} budget.`,
     ].join("\n");
   }
 
@@ -139,7 +139,9 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
           <div class="pareto-title">Pareto Trade Explorer</div>
           <div class="pareto-sub">${res.evaluatedCount} configs · minimize <select id="pareto-obj" class="pareto-obj-select">${objOpts}</select></div>
         </div>
-        <button id="pareto-close" class="micro-btn" title="Close">✕</button>
+        <button id="pareto-close" class="hud-btn icon-btn" title="Close" aria-label="Close">
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
       </div>
       <div class="pareto-chart-wrap">
         <svg class="pareto-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">

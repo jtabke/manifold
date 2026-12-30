@@ -25,7 +25,7 @@ use manifold_units::{
 };
 use sha2::{Digest, Sha256};
 
-pub use explore::{pareto_explore, sensitivity, solve_for, sweep};
+pub use explore::{pareto_explore, pareto_explore_with_plugins, sensitivity, solve_for, sweep};
 
 const ENSEMBLE_DRAWS: usize = 16;
 
@@ -71,14 +71,11 @@ pub fn resolve_plugin_card_inputs(
 ) -> Result<ResolvedPluginCard, String> {
     let active = case_ids.unwrap_or(&doc.active_cases);
     let overlay = merge_cases(doc, active);
-    let case_key = if active.is_empty() {
-        "nominal".to_string()
-    } else {
-        active.join("+")
-    };
+    let case_key = active.join("+");
     let card = doc
         .cards
         .get(card_id)
+        .or_else(|| overlay.added_cards.iter().find(|c| c.id == card_id))
         .ok_or_else(|| format!("Card '{card_id}' not found."))?;
     let (_, tab) = active_tab_for_card(card, &overlay)
         .ok_or_else(|| format!("Card '{card_id}' has no active model tab."))?;
@@ -109,13 +106,19 @@ pub fn resolve_plugin_card_inputs(
         }
     }
 
-    // 2. Incoming Flow Links (aggregated identically to evaluate_card)
+    // 2. Incoming Flow Links (aggregated identically to eval_single_card, respecting Case links & muted cards)
     let mut bus_buckets: BTreeMap<String, Vec<Quantity>> = BTreeMap::new();
-    for link in doc.links.values() {
+    let eff_links = doc.links.values().chain(overlay.added_links.iter());
+    for link in eff_links {
         if link.muted || !matches!(link.kind, LinkKind::Flow { .. }) || link.to.card_id() != card_id {
             continue;
         }
         let from_cid = link.from.card_id();
+        if overlay.muted_cards.contains(from_cid)
+            || doc.cards.get(from_cid).map(|c| c.muted).unwrap_or(false)
+        {
+            continue;
+        }
         let LinkAnchor::Symbol { symbol: src_sym, .. } = &link.from else {
             continue;
         };
@@ -128,6 +131,18 @@ pub fn resolve_plugin_card_inputs(
             .get(from_cid)
             .and_then(|m| m.get(src_sym))
         {
+            if let Some(expected_u) = card
+                .model
+                .as_ref()
+                .and_then(|m| m.symbols.get(dst_sym))
+                .and_then(|s| s.unit.as_deref())
+            {
+                if let Some((dst_dim, dst_abs)) = parse_unit_dim(expected_u) {
+                    if !q.dimension.same(dst_dim) || q.absolute != dst_abs {
+                        continue;
+                    }
+                }
+            }
             bus_buckets.entry(dst_sym.to_string()).or_default().push(q);
         }
     }
@@ -634,19 +649,41 @@ fn evaluate_sequence(
             let span = (max - min).max(1e-12);
             ce.telemetry.sparkline = trace.iter().map(|v| (v - min) / span).collect();
         }
-        // Compute cumulative net energy (E_net_Wh) if `P_net` exists across phases
+        // Preserve worst-case gate failures across all phases in the Sequence
+        for (_, ev) in &all_steps {
+            if let Some(prev_ce) = ev.snapshot.cards.get(cid) {
+                for (g_idx, pg) in prev_ce.gates.iter().enumerate() {
+                    if let Some(lg) = ce.gates.get_mut(g_idx) {
+                        if !pg.pass && lg.pass {
+                            *lg = pg.clone();
+                        } else if pg.pass == lg.pass {
+                            if let (Some(pm), Some(lm)) = (pg.margin_pct, lg.margin_pct) {
+                                if pm < lm {
+                                    *lg = pg.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Compute cumulative net energy (E_net) only when `P_net` is actually Power
         let mut energy_j = 0.0;
         let mut has_p_net = false;
         for (dur_s, ev) in &all_steps {
             if let Some(p) = ev.raw_card_values.get(cid).and_then(|m| m.get("P_net")) {
-                energy_j += p.value * dur_s;
-                has_p_net = true;
+                if p.dimension.same(Dimension::POWER) {
+                    energy_j += p.value * dur_s;
+                    has_p_net = true;
+                }
             }
         }
         if let Some(p) = last.raw_card_values.get(cid).and_then(|m| m.get("P_net")) {
-            let last_dur = steps.last().map(|s| s.duration_s).unwrap_or(0.0);
-            energy_j += p.value * last_dur;
-            has_p_net = true;
+            if p.dimension.same(Dimension::POWER) {
+                let last_dur = steps.last().map(|s| s.duration_s).unwrap_or(0.0);
+                energy_j += p.value * last_dur;
+                has_p_net = true;
+            }
         }
         if has_p_net {
             let q_e = Quantity::new(energy_j, Dimension::ENERGY);
@@ -1374,12 +1411,10 @@ fn eval_single_card(
                     absolute,
                 } = val
                 {
-                    if let Ok(q) = Quantity::from_unit(*value, unit) {
-                        let q = Quantity {
-                            value: if *absolute { *value } else { q.value },
-                            dimension: q.dimension,
-                            absolute: *absolute || q.absolute,
-                        };
+                    if let Ok(mut q) = Quantity::from_unit(*value, unit) {
+                        if *absolute {
+                            q.absolute = true;
+                        }
                         overrides.insert(sym.clone(), q);
                     }
                 }

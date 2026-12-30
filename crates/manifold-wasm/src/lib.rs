@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 
 use manifold_eval::{
     evaluate_active, evaluate_compare_matrix, evaluate_document_with_plugins,
-    evaluate_with_overrides, pareto_explore, prepare_edit, sensitivity, solve_for, sweep,
-    PluginResultStore,
+    evaluate_with_overrides, prepare_edit, sensitivity, solve_for, sweep, PluginResultStore,
 };
 use manifold_graph::GraphEngine;
 use manifold_protocol::{
@@ -274,10 +273,11 @@ impl WasmEngine {
             }
             _ => None,
         };
-        let res = pareto_explore(
+        let res = manifold_eval::pareto_explore_with_plugins(
             self.graph.document(),
             parsed.as_deref(),
             objective_symbol.as_deref(),
+            &self.plugins,
         );
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }

@@ -281,7 +281,8 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "impact": { "required": ["cardId"] },
                 "sensitivity": { "required": ["cardId", "symbol"], "optional": ["caseIds"] },
                 "sweep": { "required": ["cardId", "symbol", "min", "max"], "optional": ["unit", "steps", "caseIds", "outputs"] },
-                "solve_for": { "required": ["cardId", "gateLineIndex", "inputCardId", "inputSymbol", "min", "max"], "optional": ["unit", "caseIds"] }
+                "solve_for": { "required": ["cardId", "gateLineIndex", "inputCardId", "inputSymbol", "min", "max"], "optional": ["unit", "caseIds"] },
+                "pareto": { "optional": ["symbol", "caseIds"] }
             },
             "registeredPlugins": ctx.plugin_registry.ids()
         }),
@@ -292,25 +293,25 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
             "commands": {
                 "addCard": { "card": "Card", "alias?": "string (referenced as @alias in later commands)" },
                 "moveCards": { "moves": [{ "cardId": "id", "x": 0, "y": 0, "width?": 280, "height?": 140 }] },
-                "updateCard": { "cardId": "id", "name?": "str", "parentId?": "id|null" },
+                "updateCard": { "cardId": "id", "patch": { "name?": "str", "parentId?": "id|null" } },
                 "deleteCards": { "cardIds": ["id"] },
                 "setActiveTab": { "cardId": "id", "tabId": "id" },
-                "upsertTab": { "cardId": "id", "tab": "ModelTab" },
+                "upsertTab": { "cardId": "id", "tab": "Tab", "activate": true },
                 "patchTabLines": { "cardId": "id", "tabId": "id", "lines": ["x = 10 kW"] },
                 "removeTab": { "cardId": "id", "tabId": "id" },
                 "setSymbolMeta": { "cardId": "id", "symbol": "sym", "meta": "SymbolMeta" },
                 "setMuted": { "cardId": "id", "muted": true },
-                "setTags": { "cardId": "id", "tags": ["power"] },
-                "setPlanes": { "cardId": "id", "planes": "PlaneState[]" },
+                "setTags": { "cardId": "id", "tags": ["subsystem"] },
+                "setPlanes": { "cardId": "id", "planes": "PlaneState[3]" },
                 "setCount": { "cardId": "id", "count": 4, "activeCount?": 3 },
-                "addLink": { "link": "Link" },
+                "addLink": { "link": "Link", "alias?": "string" },
                 "setLinkMuted": { "linkId": "id", "muted": true },
                 "deleteLinks": { "linkIds": ["id"] },
                 "upsertCase": { "case": "Case" },
                 "setActiveCases": { "caseIds": ["nominal"] },
                 "adoptCase": { "caseId": "id" },
                 "deleteCase": { "caseId": "id" },
-                "attachMarkup": { "cardId": "id", "stroke": "InkStroke" },
+                "attachMarkup": { "cardId": "id", "strokes": ["MarkupStroke"] },
                 "clearMarkup": { "cardId": "id" }
             },
             "registeredPlugins": ctx.plugin_registry.ids()
@@ -590,7 +591,12 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                 }
                 "pareto" => {
                     let obj = args.get("symbol").and_then(JsonValue::as_str);
-                    let res = manifold_eval::pareto_explore(ctx.engine.document(), case_ids.as_deref(), obj);
+                    let res = manifold_eval::pareto_explore_with_plugins(
+                        ctx.engine.document(),
+                        case_ids.as_deref(),
+                        obj,
+                        &ctx.plugin_cache,
+                    );
                     Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
                 }
                 "solve_for" => {
