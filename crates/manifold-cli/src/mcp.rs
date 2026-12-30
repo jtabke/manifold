@@ -87,7 +87,7 @@ pub fn mcp_tools_list() -> JsonValue {
     json!([
         {
             "name": "capabilities",
-            "description": "Get authoritative Manifold v2 Card+Link+Case schemas and JSON examples by topic.",
+            "description": "Get authoritative Manifold Card+Link+Case schemas and JSON examples by topic.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -186,7 +186,7 @@ pub fn handle_mcp_request(req: &JsonValue, ctx: &mut McpContext) -> Option<JsonV
             "result": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "manifold-v2", "version": env!("CARGO_PKG_VERSION") }
+                "serverInfo": { "name": "manifold", "version": env!("CARGO_PKG_VERSION") }
             }
         })),
         "ping" => Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} })),

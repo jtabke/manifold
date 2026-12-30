@@ -1,4 +1,4 @@
-name: Manifold v2 CI
+name: Manifold CI
 
 on:
   push:

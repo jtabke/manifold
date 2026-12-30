@@ -1,4 +1,4 @@
-# Manifold v2 Repository Guidance
+# Manifold Repository Guidance
 
 ## Architecture Invariants
 

@@ -22,7 +22,7 @@ use crate::storage::{load_existing, write_file_atomic};
 #[command(
     name = "manifold",
     version,
-    about = "Manifold v2 — Rust-native spatial engineering engine, MCP server, and compute plugin host"
+    about = "Manifold — Rust-native spatial engineering engine, MCP server, and compute plugin host"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -31,7 +31,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Create a new `.manifold` v2 archive workspace.
+    /// Create a new `.manifold` archive workspace.
     Init {
         file: PathBuf,
         #[arg(long, default_value = "manifold-workspace")]

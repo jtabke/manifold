@@ -87,7 +87,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       )
       .join("\n");
     return [
-      `# Manifold v2 Trade-Space Brief (${state.doc.id})`,
+      `# Manifold Trade-Space Brief (${state.doc.id})`,
       `Objective: minimize ${res.objectiveSymbol} (${res.objectiveUnit || "scalar"}) vs. maximize worst gate margin.`,
       `Baseline: ${res.baseline.objectiveFormatted}, ${res.baseline.passingGates}/${res.baseline.totalGates} gates, worst margin ${res.baseline.worstMarginPct}%.`,
       `\n## Failing Constraints\n${failing || "None"}`,
