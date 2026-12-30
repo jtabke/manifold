@@ -1,5 +1,5 @@
 import { EngineClient } from "../engine/client.ts";
-import { DEFAULT_PLANES, seedLunarBase } from "../engine/lunarStarter.ts";
+import { DEFAULT_PLANES, seedFullOutpost, seedLunarBase } from "../engine/lunarStarter.ts";
 import type { Rect } from "../engine/generated/index.ts";
 import { escapeHtml, LENSES, type AppState, type ToolMode } from "../state.ts";
 import type { ShadingLens } from "../viewport/renderer.ts";
@@ -22,6 +22,7 @@ export function initHud(state: AppState): HudController {
   const fileMenu = document.getElementById("file-menu")!;
   const btnNew = document.getElementById("btn-new") as HTMLButtonElement;
   const btnDemo = document.getElementById("btn-demo") as HTMLButtonElement;
+  const btnOutpost = document.getElementById("btn-outpost") as HTMLButtonElement;
   const btnMenuHelp = document.getElementById("btn-menu-help") as HTMLButtonElement;
   const casePillsEl = document.getElementById("case-pills")!;
   const btnCaseMore = document.getElementById("btn-case-more") as HTMLButtonElement;
@@ -582,6 +583,18 @@ export function initHud(state: AppState): HudController {
     state.closeAllPopovers();
     state.engine = await EngineClient.create("lunar-south-pole");
     seedLunarBase(state.engine);
+    state.selectedCardIds.clear();
+    state.selectedLinkId = null;
+    state.impact = null;
+    state.activeTag = null;
+    state.cachedCaseStatusRev = -1;
+    state.refresh();
+    state.fitCameraToCards();
+  };
+  btnOutpost.onclick = async () => {
+    state.closeAllPopovers();
+    state.engine = await EngineClient.create("lunar-outpost-22");
+    seedFullOutpost(state.engine);
     state.selectedCardIds.clear();
     state.selectedLinkId = null;
     state.impact = null;

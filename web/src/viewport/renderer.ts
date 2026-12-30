@@ -55,8 +55,10 @@ export interface HitRegion {
     | "inHandle"
     | "resize"
     | "link"
-    | "plot";
+    | "plot"
+    | "subsystem";
   cardId: string;
+  subsystemTag?: string;
   tabId?: string;
   linkId?: string;
   lineIndex?: number;
@@ -199,11 +201,39 @@ export function renderCanvas(
   const downstreamSet = new Set(state.impact?.downstream ?? []);
   const focusId = state.impact?.focusCardId ?? null;
 
-  // 1. Bezier Links
+  // Semantic Zoom LOD:
+  // LOD 0 (zoom >= 0.56): Full equations & tabs
+  // LOD 1 (0.32 <= zoom < 0.56): Swiss Architectural Plates (title + primary KPI + gate strip)
+  // LOD 2 (zoom < 0.32): System-of-Systems Constellation (bold Subsystem Hulls + bundled inter-subsystem flows)
+  const lod: 0 | 1 | 2 = camera.zoom < 0.32 ? 2 : camera.zoom < 0.56 ? 1 : 0;
+  const hulls = computeSubsystemHulls(doc, snap, state.cardPlots);
+  const hullByTag = new Map(hulls.map((h) => [h.tag, h]));
+
+  // 0. Architectural Subsystem Hulls (background layer)
+  if (hulls.length >= 2) {
+    for (const hull of hulls) {
+      drawSubsystemHull(ctx, hull, {
+        theme,
+        zoom: camera.zoom,
+        lod,
+        dimmed: state.activeTag !== null && state.activeTag !== hull.tag,
+        hitRegions,
+      });
+    }
+  }
+
+  // 1. Bezier Links (with semantic LOD decluttering & inter-subsystem bundling at LOD 2)
   for (const link of Object.values(doc.links)) {
     const fromCard = doc.cards[link.from.cardId];
     const toCard = doc.cards[link.to.cardId];
     if (!fromCard || !toCard) continue;
+
+    const fromTag = fromCard.tags[0] ?? null;
+    const toTag = toCard.tags[0] ?? null;
+    const isCrossSubsystem = Boolean(hulls.length >= 2 && fromTag && toTag && fromTag !== toTag);
+
+    // At LOD 2, cross-subsystem links are drawn as clean bundled highways below.
+    if (lod === 2 && isCrossSubsystem) continue;
 
     const fromH = computeCardHeight(fromCard, snap.cards[fromCard.id], state.cardPlots.has(fromCard.id));
     const toH = computeCardHeight(toCard, snap.cards[toCard.id], state.cardPlots.has(toCard.id));
@@ -241,7 +271,10 @@ export function renderCanvas(
       !cardHasTag(toCard, state.activeTag);
 
     ctx.save();
-    ctx.globalAlpha = dimByFocus || dimByTag ? 0.14 : link.muted ? 0.32 : 0.96;
+    let baseAlpha = 0.96;
+    if (lod === 2) baseAlpha = 0.14;
+    else if (lod === 1 && !isCrossSubsystem && !isHighlighted) baseAlpha = 0.32;
+    ctx.globalAlpha = dimByFocus || dimByTag ? 0.12 : link.muted ? 0.28 : baseAlpha;
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.bezierCurveTo(cp1.x, cp1.y, cp2.x, cp2.y, end.x, end.y);
@@ -251,59 +284,67 @@ export function renderCanvas(
     else if (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle") {
       stroke = theme.failFg;
     } else if (focusId && (toCard.id === focusId || upstreamSet.has(fromCard.id))) {
-      stroke = "#f59e0b";
+      stroke = theme.amberFg;
     } else if (focusId && (fromCard.id === focusId || downstreamSet.has(toCard.id))) {
+      stroke = theme.accent;
+    } else if (lod === 1 && isCrossSubsystem) {
       stroke = theme.accent;
     }
 
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = isLinkSelected ? 2.6 : isHighlighted ? 2.0 : 1.4;
+    const screenW = isLinkSelected ? 2.6 : isHighlighted ? 2.0 : lod === 1 && isCrossSubsystem ? 1.8 : 1.4;
+    ctx.lineWidth = lod === 0 ? screenW : screenW / camera.zoom;
     if (link.muted) ctx.setLineDash([5, 4]);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.fillStyle = stroke;
-    ctx.beginPath();
-    ctx.arc(start.x, start.y, 2.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(end.x, end.y);
-    ctx.lineTo(end.x - 6.5, end.y - 3.3);
-    ctx.lineTo(end.x - 6.5, end.y + 3.3);
-    ctx.closePath();
-    ctx.fill();
+    if (lod === 0 || isHighlighted || (lod === 1 && isCrossSubsystem)) {
+      const arrowScale = lod === 0 ? 1 : 1 / camera.zoom;
+      ctx.fillStyle = stroke;
+      ctx.beginPath();
+      ctx.arc(start.x, start.y, 2.8 * arrowScale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(end.x, end.y);
+      ctx.lineTo(end.x - 6.5 * arrowScale, end.y - 3.3 * arrowScale);
+      ctx.lineTo(end.x - 6.5 * arrowScale, end.y + 3.3 * arrowScale);
+      ctx.closePath();
+      ctx.fill();
+    }
 
-    const label = le && le.formatted && le.formatted !== "—" ? compactValueText(le.formatted) : "·";
-    ctx.font = FONT_MONO_BOLD;
-    const tw = ctx.measureText(label).width;
-    const pw = Math.max(24, tw + 12);
-    const ph = 18;
-    const px = midpoint.x - pw / 2;
-    const py = midpoint.y - ph / 2;
-    roundRect(ctx, px, py, pw, ph, 9);
-    ctx.fillStyle = isLinkSelected
-      ? theme.ink
-      : le?.status === "unit-mismatch"
-        ? theme.failBg
-        : theme.linkPillBg;
-    ctx.fill();
-    ctx.strokeStyle = isLinkSelected ? theme.ink : theme.cardBorder;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = isLinkSelected
-      ? theme.cardBg
-      : le?.status === "unit-mismatch"
-        ? theme.failFg
-        : theme.ink;
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, px + 6, py + ph / 2 + 0.5);
+    if (lod === 0 || isLinkSelected) {
+      const label = le && le.formatted && le.formatted !== "—" ? compactValueText(le.formatted) : "·";
+      ctx.font = FONT_MONO_BOLD;
+      const tw = ctx.measureText(label).width;
+      const pw = Math.max(24, tw + 12);
+      const ph = 18;
+      const px = midpoint.x - pw / 2;
+      const py = midpoint.y - ph / 2;
+      roundRect(ctx, px, py, pw, ph, 9);
+      ctx.fillStyle = isLinkSelected
+        ? theme.ink
+        : le?.status === "unit-mismatch"
+          ? theme.failBg
+          : theme.linkPillBg;
+      ctx.fill();
+      ctx.strokeStyle = isLinkSelected ? theme.ink : theme.cardBorder;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = isLinkSelected
+        ? theme.cardBg
+        : le?.status === "unit-mismatch"
+          ? theme.failFg
+          : theme.ink;
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, px + 6, py + ph / 2 + 0.5);
 
-    hitRegions.push({
-      kind: "link",
-      cardId: fromCard.id,
-      linkId: link.id,
-      rect: { x: px - 4, y: py - 4, width: pw + 8, height: ph + 8 },
-    });
+      hitRegions.push({
+        kind: "link",
+        cardId: fromCard.id,
+        linkId: link.id,
+        rect: { x: px - 4, y: py - 4, width: pw + 8, height: ph + 8 },
+      });
+    }
     ctx.restore();
   }
 
@@ -358,23 +399,42 @@ export function renderCanvas(
       if (ov !== undefined) effectiveActiveCount = ov;
     }
 
-    drawCard(ctx, card, ce, baseCe, {
-      theme,
-      isSelected,
-      isHovered,
-      isUpstream,
-      isDownstream,
-      isProposalAffected: state.proposalCardIds.has(card.id),
-      effectiveActiveCount,
-      plot: state.cardPlots.get(card.id),
-      lens: state.lens,
-      blinkActive: state.blinkActive,
-      blinkChanged,
-      globalPlanes: state.globalPlanes,
-      imageCache: state.imageCache,
-      hitRegions,
-    });
+    if (lod === 0) {
+      drawCard(ctx, card, ce, baseCe, {
+        theme,
+        isSelected,
+        isHovered,
+        isUpstream,
+        isDownstream,
+        isProposalAffected: state.proposalCardIds.has(card.id),
+        effectiveActiveCount,
+        plot: state.cardPlots.get(card.id),
+        lens: state.lens,
+        blinkActive: state.blinkActive,
+        blinkChanged,
+        globalPlanes: state.globalPlanes,
+        imageCache: state.imageCache,
+        hitRegions,
+      });
+    } else {
+      drawCardSemanticPlate(ctx, card, ce, {
+        theme,
+        zoom: camera.zoom,
+        lod,
+        isSelected,
+        isUpstream,
+        isDownstream,
+        effectiveActiveCount,
+        hasPlot: state.cardPlots.has(card.id),
+        hitRegions,
+      });
+    }
     ctx.restore();
+  }
+
+  // 2b. Bundled Inter-Subsystem Flow Highways at LOD 2 (drawn cleanly above dimmed silhouettes)
+  if (lod === 2 && hulls.length >= 2) {
+    drawSubsystemFlowBundles(ctx, doc, hullByTag, linkEvalMap, theme, camera.zoom);
   }
 
   if (state.marquee) {
@@ -1149,4 +1209,386 @@ function drawEquationText(
 
 function cardHasTag(card: Card | undefined, tag: string): boolean {
   return Boolean(card && card.tags.includes(tag));
+}
+
+interface SubsystemHull {
+  tag: string;
+  label: string;
+  cardIds: string[];
+  rect: Rect;
+  passing: number;
+  failing: number;
+}
+
+function computeSubsystemHulls(
+  doc: Document,
+  snap: EvaluatedSnapshot,
+  cardPlots: Map<string, CardPlotData>,
+): SubsystemHull[] {
+  const byTag = new Map<string, Card[]>();
+  for (const card of Object.values(doc.cards)) {
+    const tag = card.tags[0];
+    if (!tag) continue;
+    const list = byTag.get(tag) ?? [];
+    list.push(card);
+    byTag.set(tag, list);
+  }
+  const hulls: SubsystemHull[] = [];
+  for (const [tag, cards] of byTag.entries()) {
+    if (cards.length < 2) continue;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let passing = 0;
+    let failing = 0;
+    for (const c of cards) {
+      const ch = computeCardHeight(c, snap.cards[c.id], cardPlots.has(c.id));
+      minX = Math.min(minX, c.bounds.x);
+      minY = Math.min(minY, c.bounds.y);
+      maxX = Math.max(maxX, c.bounds.x + c.bounds.width);
+      maxY = Math.max(maxY, c.bounds.y + ch);
+      const ce = snap.cards[c.id];
+      if (ce) {
+        for (const g of ce.gates) {
+          if (g.pass) passing++;
+          else failing++;
+        }
+      }
+    }
+    const padX = 28;
+    const padTop = 26;
+    const padBottom = 26;
+    hulls.push({
+      tag,
+      label: tag.toUpperCase(),
+      cardIds: cards.map((c) => c.id),
+      rect: {
+        x: minX - padX,
+        y: minY - padTop,
+        width: maxX - minX + padX * 2,
+        height: maxY - minY + padTop + padBottom,
+      },
+      passing,
+      failing,
+    });
+  }
+  return hulls;
+}
+
+function drawSubsystemHull(
+  ctx: CanvasRenderingContext2D,
+  hull: SubsystemHull,
+  opts: {
+    theme: ThemePalette;
+    zoom: number;
+    lod: 0 | 1 | 2;
+    dimmed: boolean;
+    hitRegions: HitRegion[];
+  },
+): void {
+  const { theme: t, zoom, lod } = opts;
+  const r = hull.rect;
+  const hasFail = hull.failing > 0;
+  const radius = Math.min(28, 14 / zoom);
+
+  ctx.save();
+  if (opts.dimmed) ctx.globalAlpha = 0.2;
+
+  roundRect(ctx, r.x, r.y, r.width, r.height, radius);
+  ctx.fillStyle = lod === 2 ? t.cardHeaderBg : t.cardBg;
+  ctx.globalAlpha *= lod === 2 ? 0.55 : lod === 1 ? 0.28 : 0.14;
+  ctx.fill();
+
+  ctx.globalAlpha = opts.dimmed ? 0.2 : 1;
+  ctx.strokeStyle = hasFail ? t.failFg : lod === 2 ? t.cardBorder : t.divider;
+  ctx.lineWidth = (lod === 2 ? 1.8 : 1.1) / zoom;
+  if (lod === 0) ctx.setLineDash([6 / zoom, 5 / zoom]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Screen-space readable subsystem header placed cleanly ABOVE top edge (Figma-Section style — zero card overlap at any zoom)
+  const fontPx = (lod === 2 ? 14 : 11.5) / zoom;
+  const headerY = r.y - 16 / zoom;
+  const headerX = r.x + 6 / zoom;
+
+  ctx.font = `700 ${fontPx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.fillStyle = hasFail ? t.failFg : lod === 2 ? t.ink : t.inkMuted;
+  ctx.textBaseline = "middle";
+  const titleText = `${hull.label}  ·  ${hull.cardIds.length}`;
+  ctx.fillText(titleText, headerX, headerY);
+
+  // Aggregate gate status pill on right of hull header (LOD 1 & 2)
+  if (lod >= 1 && hull.passing + hull.failing > 0) {
+    const badgeText = hasFail
+      ? `✕ ${hull.failing} FAIL`
+      : `✓ ${hull.passing}/${hull.passing} PASS`;
+    const bFontPx = 10.5 / zoom;
+    ctx.font = `600 ${bFontPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+    const bw = ctx.measureText(badgeText).width + 14 / zoom;
+    const bh = 19 / zoom;
+    const bx = r.x + r.width - 4 / zoom - bw;
+    const by = headerY - bh / 2;
+    roundRect(ctx, bx, by, bw, bh, 5 / zoom);
+    ctx.fillStyle = hasFail ? t.failBg : t.passBg;
+    ctx.fill();
+    ctx.fillStyle = hasFail ? t.failFg : t.passFg;
+    ctx.fillText(badgeText, bx + 7 / zoom, headerY + 0.5 / zoom);
+  }
+
+  // Clickable header / hull region to zoom into subsystem
+  opts.hitRegions.push({
+    kind: "subsystem",
+    cardId: hull.cardIds[0],
+    subsystemTag: hull.tag,
+    rect: lod === 2 ? r : { x: r.x, y: r.y - 28 / zoom, width: r.width, height: 32 / zoom },
+  });
+
+  ctx.restore();
+}
+
+function drawSubsystemFlowBundles(
+  ctx: CanvasRenderingContext2D,
+  doc: Document,
+  hullByTag: Map<string, SubsystemHull>,
+  linkEvalMap: Map<string, LinkEval>,
+  theme: ThemePalette,
+  zoom: number,
+): void {
+  const bundles = new Map<
+    string,
+    { fromTag: string; toTag: string; count: number; hasError: boolean; sampleLabel: string | null }
+  >();
+  for (const link of Object.values(doc.links)) {
+    const fc = doc.cards[link.from.cardId];
+    const tc = doc.cards[link.to.cardId];
+    const ft = fc?.tags[0];
+    const tt = tc?.tags[0];
+    if (!ft || !tt || ft === tt) continue;
+    if (!hullByTag.has(ft) || !hullByTag.has(tt)) continue;
+    const key = `${ft}->${tt}`;
+    const entry = bundles.get(key) ?? {
+      fromTag: ft,
+      toTag: tt,
+      count: 0,
+      hasError: false,
+      sampleLabel: null,
+    };
+    entry.count++;
+    const le = linkEvalMap.get(link.id);
+    if (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle") {
+      entry.hasError = true;
+    }
+    if (!entry.sampleLabel && le?.formatted && le.formatted !== "—") {
+      entry.sampleLabel = compactValueText(le.formatted);
+    }
+    bundles.set(key, entry);
+  }
+
+  for (const b of bundles.values()) {
+    const fromHull = hullByTag.get(b.fromTag)!;
+    const toHull = hullByTag.get(b.toTag)!;
+    const fc = {
+      x: fromHull.rect.x + fromHull.rect.width / 2,
+      y: fromHull.rect.y + fromHull.rect.height / 2,
+    };
+    const tc = {
+      x: toHull.rect.x + toHull.rect.width / 2,
+      y: toHull.rect.y + toHull.rect.height / 2,
+    };
+    const dx = tc.x - fc.x;
+    const dy = tc.y - fc.y;
+    // Anchor on the facing edge of each subsystem hull
+    let start: Point2D;
+    let end: Point2D;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      start = {
+        x: dx >= 0 ? fromHull.rect.x + fromHull.rect.width : fromHull.rect.x,
+        y: fc.y,
+      };
+      end = {
+        x: dx >= 0 ? toHull.rect.x : toHull.rect.x + toHull.rect.width,
+        y: tc.y,
+      };
+    } else {
+      start = {
+        x: fc.x,
+        y: dy >= 0 ? fromHull.rect.y + fromHull.rect.height : fromHull.rect.y,
+      };
+      end = {
+        x: tc.x,
+        y: dy >= 0 ? toHull.rect.y : toHull.rect.y + toHull.rect.height,
+      };
+    }
+
+    const midX = (start.x + end.x) / 2;
+    const midY = (start.y + end.y) / 2;
+    // Gently arch long-span cross-subsystem bundles so they route cleanly around intermediate hulls
+    const span = Math.hypot(end.x - start.x, end.y - start.y);
+    const archY = span > 550 ? (fc.y <= tc.y ? -220 : 220) : 0;
+    const cp1 =
+      Math.abs(dx) >= Math.abs(dy)
+        ? { x: midX, y: start.y + archY }
+        : { x: start.x, y: midY };
+    const cp2 =
+      Math.abs(dx) >= Math.abs(dy)
+        ? { x: midX, y: end.y + archY }
+        : { x: end.x, y: midY };
+    const labelPt = {
+      x: 0.125 * start.x + 0.375 * cp1.x + 0.375 * cp2.x + 0.125 * end.x,
+      y: 0.125 * start.y + 0.375 * cp1.y + 0.375 * cp2.y + 0.125 * end.y,
+    };
+
+    const stroke = b.hasError ? theme.failFg : theme.accent;
+    ctx.save();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.min(4.2, 2.0 + b.count * 0.45) / zoom;
+    ctx.globalAlpha = 0.88;
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    ctx.bezierCurveTo(cp1.x, cp1.y, cp2.x, cp2.y, end.x, end.y);
+    ctx.stroke();
+
+    // Directional arrowhead
+    const ang = Math.atan2(end.y - cp2.y, end.x - cp2.x);
+    const al = 9 / zoom;
+    ctx.fillStyle = stroke;
+    ctx.beginPath();
+    ctx.moveTo(end.x, end.y);
+    ctx.lineTo(end.x - al * Math.cos(ang - 0.42), end.y - al * Math.sin(ang - 0.42));
+    ctx.lineTo(end.x - al * Math.cos(ang + 0.42), end.y - al * Math.sin(ang + 0.42));
+    ctx.closePath();
+    ctx.fill();
+
+    // Screen-space readable flow-count pill
+    const text = b.count === 1 && b.sampleLabel ? b.sampleLabel : `${b.count} flows`;
+    const fontPx = 10.5 / zoom;
+    ctx.font = `600 ${fontPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+    const tw = ctx.measureText(text).width;
+    const pw = tw + 14 / zoom;
+    const ph = 20 / zoom;
+    const px = labelPt.x - pw / 2;
+    const py = labelPt.y - ph / 2;
+    roundRect(ctx, px, py, pw, ph, 10 / zoom);
+    ctx.fillStyle = theme.linkPillBg;
+    ctx.fill();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.2 / zoom;
+    ctx.stroke();
+    ctx.fillStyle = theme.ink;
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, px + 7 / zoom, labelPt.y + 0.5 / zoom);
+    ctx.restore();
+  }
+}
+
+function drawCardSemanticPlate(
+  ctx: CanvasRenderingContext2D,
+  card: Card,
+  ce: CardEval | undefined,
+  opts: {
+    theme: ThemePalette;
+    zoom: number;
+    lod: 1 | 2;
+    isSelected: boolean;
+    isUpstream: boolean;
+    isDownstream: boolean;
+    effectiveActiveCount: number;
+    hasPlot: boolean;
+    hitRegions: HitRegion[];
+  },
+): void {
+  const { theme: t, zoom, lod } = opts;
+  const x = card.bounds.x;
+  const y = card.bounds.y;
+  const w = card.bounds.width;
+  const h = computeCardHeight(card, ce, opts.hasPlot);
+  const hasFail = ce ? ce.gates.some((g) => !g.pass) : false;
+  const hasPass = ce ? ce.gates.length > 0 && !hasFail : false;
+  const R = 9;
+
+  ctx.save();
+  roundRect(ctx, x, y, w, h, R);
+  ctx.fillStyle = t.cardBg;
+  ctx.globalAlpha *= lod === 2 ? 0.72 : 0.96;
+  ctx.fill();
+
+  // Bottom status bar (instant pass/fail scannability across 25+ cards)
+  if (hasFail || hasPass) {
+    ctx.save();
+    roundRect(ctx, x, y, w, h, R);
+    ctx.clip();
+    const barH = (lod === 2 ? 5 : 3.5) / zoom;
+    ctx.fillStyle = hasFail ? t.failFg : t.passFg;
+    ctx.fillRect(x, y + h - barH, w, barH);
+    ctx.restore();
+  }
+
+  let border = t.cardBorder;
+  let lw = 1.1 / zoom;
+  if (opts.isSelected) {
+    border = t.cardSelectedBorder;
+    lw = 2.0 / zoom;
+  } else if (hasFail) {
+    border = t.failFg;
+    lw = 1.6 / zoom;
+  } else if (opts.isUpstream) {
+    border = t.amberFg;
+    lw = 1.5 / zoom;
+  } else if (opts.isDownstream) {
+    border = t.accent;
+    lw = 1.5 / zoom;
+  }
+  roundRect(ctx, x, y, w, h, R);
+  ctx.strokeStyle = border;
+  ctx.lineWidth = lw;
+  ctx.stroke();
+
+  if (lod === 1) {
+    // Architectural Plate: crisp screen-space readable title + primary KPI + gate summary
+    const titlePx = Math.min(24, 12.5 / zoom);
+    ctx.font = `600 ${titlePx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.fillStyle = t.ink;
+    ctx.textBaseline = "top";
+    const padX = 14;
+    const padY = 14;
+    ctx.fillText(truncateToWidth(ctx, card.name, w - padX * 2), x + padX, y + padY);
+
+    // Primary output KPI (first evaluated symbol value)
+    const firstSym = ce ? Object.entries(ce.symbols)[0] : undefined;
+    if (firstSym) {
+      const kpiPx = Math.min(22, 11.5 / zoom);
+      ctx.font = `600 ${kpiPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+      ctx.fillStyle = t.inkMuted;
+      ctx.textBaseline = "bottom";
+      const kpiText = compactValueText(firstSym[1].formatted);
+      ctx.fillText(truncateToWidth(ctx, kpiText, w * 0.56), x + padX, y + h - 18);
+    }
+
+    // Gate summary badge on bottom-right
+    if (hasFail || hasPass) {
+      const badgePx = Math.min(20, 10.5 / zoom);
+      ctx.font = `700 ${badgePx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+      const failCnt = ce?.gates.filter((g) => !g.pass).length ?? 0;
+      const gText = hasFail ? `✕ ${failCnt} FAIL` : `✓ PASS`;
+      ctx.fillStyle = hasFail ? t.failFg : t.passFg;
+      ctx.textBaseline = "bottom";
+      const gw = ctx.measureText(gText).width;
+      ctx.fillText(gText, x + w - padX - gw, y + h - 18);
+    }
+  } else {
+    // LOD 2: quiet minimal silhouette with crisp title centered when space allows
+    const titlePx = Math.min(30, 9.5 / zoom);
+    ctx.font = `600 ${titlePx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.fillStyle = hasFail ? t.failFg : t.inkMuted;
+    ctx.textBaseline = "middle";
+    ctx.fillText(truncateToWidth(ctx, card.name, w - 20), x + 10, y + h * 0.48);
+  }
+
+  opts.hitRegions.push({
+    kind: "title",
+    cardId: card.id,
+    rect: { x, y, width: w, height: h },
+  });
+  ctx.restore();
 }

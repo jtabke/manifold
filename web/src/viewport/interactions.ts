@@ -529,6 +529,13 @@ export function initInteractions(state: AppState, hud: HudController): void {
     const world = state.screenToWorld(e.clientX, e.clientY);
     for (const r of state.hitRegions) {
       if (!pointInRect(world.x, world.y, r.rect)) continue;
+      if (r.kind === "subsystem" && r.subsystemTag) {
+        const ids = Object.values(state.doc.cards)
+          .filter((c) => c.tags[0] === r.subsystemTag)
+          .map((c) => c.id);
+        if (ids.length > 0) state.fitCameraToCards(ids);
+        return;
+      }
       if (r.kind === "title") {
         const card = state.doc.cards[r.cardId];
         if (card) {

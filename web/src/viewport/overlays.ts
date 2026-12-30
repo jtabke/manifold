@@ -333,6 +333,7 @@ export function drawMinimap(
   ctx.strokeStyle = t.cardBorder;
   ctx.lineWidth = 1;
   ctx.stroke();
+  ctx.clip();
 
   for (const c of cards) {
     const ce = snap.cards[c.id];

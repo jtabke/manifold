@@ -1,6 +1,6 @@
 import "./style.css";
 import { EngineClient } from "./engine/client.ts";
-import { seedLunarBase } from "./engine/lunarStarter.ts";
+import { seedFullOutpost, seedLunarBase } from "./engine/lunarStarter.ts";
 import { createAppState, LENSES } from "./state.ts";
 import { initDaemonSync } from "./ui/daemonSync.ts";
 import { initHud, type HudController } from "./ui/hud.ts";
@@ -115,6 +115,23 @@ async function boot(): Promise<void> {
       hud.renderHud();
     },
     getTheme: () => state.theme,
+    loadOutpost: async () => {
+      state.engine = await EngineClient.create("lunar-outpost-22");
+      seedFullOutpost(state.engine);
+      state.selectedCardIds.clear();
+      state.cachedCaseStatusRev = -1;
+      state.refresh();
+      state.fitCameraToCards();
+    },
+    setZoom: (z: number, centerWorld?: { x: number; y: number }) => {
+      state.camera.zoom = z;
+      if (centerWorld) {
+        state.camera.x = canvas.clientWidth / 2 - centerWorld.x * z;
+        state.camera.y = canvas.clientHeight / 2 - centerWorld.y * z;
+      }
+      hud.renderHud();
+      state.scheduleDraw();
+    },
   };
 
   state.refresh();
