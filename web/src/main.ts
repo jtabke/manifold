@@ -80,7 +80,7 @@ async function boot(): Promise<void> {
   let probe: ProbeHudState | null = null;
   let scrubLabel: string | null = null;
   let lastMouseScreen = { x: 400, y: 300 };
-  let activeProposal: Proposal | null = null;
+  const proposalQueue = new Map<string, Proposal>();
   let toastTimer: number | null = null;
 
   let dragMode: "none" | "pan" | "move" | "grab" | "resize" | "marquee" | "ink" | "scrub" | "wire" =
@@ -1284,56 +1284,153 @@ async function boot(): Promise<void> {
     refreshFromEngine();
   };
 
-  // Optional live `manifoldd` WebSocket Proposal Diff overlay (`?daemon=http://127.0.0.1:7742`)
-  const daemonUrl = new URLSearchParams(window.location.search).get("daemon");
+  // Optional live `manifoldd` bidirectional sync + WebSocket Proposal Diff overlay
+  // (`?daemon=http://127.0.0.1:7742&token=<bearer>`)
+  const urlParams = new URLSearchParams(window.location.search);
+  const daemonUrl = urlParams.get("daemon");
+  const daemonToken = urlParams.get("token") ?? "";
   if (daemonUrl) {
+    const authHeaders = (jsonBody = false): Record<string, string> => {
+      const h: Record<string, string> = {};
+      if (daemonToken) h["Authorization"] = `Bearer ${daemonToken}`;
+      if (jsonBody) h["Content-Type"] = "application/json";
+      return h;
+    };
+
+    const formatProposalDiff = (p: Proposal): string => {
+      const d = p.diff;
+      const parts: string[] = [];
+      if (d.addedCards.length) parts.push(`+${d.addedCards.length} card${d.addedCards.length > 1 ? "s" : ""}`);
+      if (d.updatedCards.length) parts.push(`~${d.updatedCards.length} updated`);
+      if (d.removedCards.length) parts.push(`-${d.removedCards.length} removed`);
+      if (d.addedLinks.length) parts.push(`+${d.addedLinks.length} link${d.addedLinks.length > 1 ? "s" : ""}`);
+      if (d.removedLinks.length) parts.push(`-${d.removedLinks.length} link${d.removedLinks.length > 1 ? "s" : ""}`);
+      const sem = d.semanticChanges
+        .slice(0, 3)
+        .map((c) => ("symbol" in c ? `${c.symbol}: ${c.before ?? "∅"} → ${c.after ?? "∅"}` : ""))
+        .filter(Boolean);
+      const gates = p.gateDeltas
+        .slice(0, 2)
+        .map((g) => `${g.beforePass == null ? "NEW" : g.beforePass ? "PASS" : "FAIL"}→${g.afterPass == null ? "DEL" : g.afterPass ? "PASS" : "FAIL"}`);
+      const qPrefix = proposalQueue.size > 1 ? `[1/${proposalQueue.size}] ` : "";
+      const detail = [...parts, ...sem, ...gates].join(" · ");
+      return `${qPrefix}Proposal: ${p.batch.summary ?? p.proposalId}${detail ? ` — ${detail}` : ""}`;
+    };
+
+    const renderProposalBar = () => {
+      const first = proposalQueue.values().next().value as Proposal | undefined;
+      if (!first) {
+        proposalBar.classList.add("hidden");
+        return;
+      }
+      proposalSummary.textContent = formatProposalDiff(first);
+      proposalBar.classList.remove("hidden");
+    };
+
     const syncArchiveFromDaemon = async () => {
-      const res = await fetch(`${daemonUrl}/api/archive`);
+      const res = await fetch(`${daemonUrl}/api/archive`, { headers: authHeaders() });
       if (!res.ok) return;
       const bytes = new Uint8Array(await res.arrayBuffer());
       engine.loadArchive(bytes);
       refreshFromEngine();
     };
-    const showProposal = (p: Proposal) => {
-      activeProposal = p;
-      proposalSummary.textContent = `Proposal: ${p.batch.summary ?? p.proposalId} (${p.gateDeltas.length} gate deltas)`;
-      proposalBar.classList.remove("hidden");
+
+    // Bidirectional sync: mirror browser `engine.dispatch`, `undo`, `redo` to `manifoldd`.
+    let syncingToDaemon = false;
+    const rawDispatch = engine.dispatch.bind(engine);
+    engine.dispatch = (batch) => {
+      const res = rawDispatch(batch);
+      if (!syncingToDaemon) {
+        syncingToDaemon = true;
+        void fetch(`${daemonUrl}/api/dispatch`, {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify(batch),
+        })
+          .then(async (r) => {
+            if (r.status === 409) {
+              showToast("Workspace updated externally — resyncing");
+              await syncArchiveFromDaemon();
+            }
+          })
+          .finally(() => {
+            syncingToDaemon = false;
+          });
+      }
+      return res;
     };
+    const rawUndo = engine.undo.bind(engine);
+    engine.undo = () => {
+      const changed = rawUndo();
+      if (changed) {
+        void fetch(`${daemonUrl}/api/undo`, { method: "POST", headers: authHeaders() });
+      }
+      return changed;
+    };
+    const rawRedo = engine.redo.bind(engine);
+    engine.redo = () => {
+      const changed = rawRedo();
+      if (changed) {
+        void fetch(`${daemonUrl}/api/redo`, { method: "POST", headers: authHeaders() });
+      }
+      return changed;
+    };
+
     void syncArchiveFromDaemon();
-    const wsUrl = daemonUrl.replace(/^http/, "ws") + "/ws";
+    const wsUrl = `${daemonUrl.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(daemonToken)}`;
     const ws = new WebSocket(wsUrl);
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(String(ev.data));
         if (msg.type === "state") {
-          void syncArchiveFromDaemon();
+          if (Array.isArray(msg.proposals)) {
+            proposalQueue.clear();
+            for (const p of msg.proposals as Proposal[]) proposalQueue.set(p.proposalId, p);
+            renderProposalBar();
+          }
+          if (typeof msg.revision !== "number" || msg.revision !== engine.revision()) {
+            void syncArchiveFromDaemon();
+          }
         } else if (msg.type === "proposal" && msg.proposal) {
-          showProposal(msg.proposal as Proposal);
-        } else if (msg.type === "proposalDismissed") {
-          activeProposal = null;
-          proposalBar.classList.add("hidden");
+          const p = msg.proposal as Proposal;
+          proposalQueue.set(p.proposalId, p);
+          renderProposalBar();
+        } else if (msg.type === "proposalDismissed" && typeof msg.proposalId === "string") {
+          proposalQueue.delete(msg.proposalId);
+          renderProposalBar();
         }
       } catch {
         /* ignore malformed ws frame */
       }
     };
     btnApplyProposal.onclick = async () => {
-      if (!activeProposal) return;
-      const res = await fetch(`${daemonUrl}/api/proposals/${activeProposal.proposalId}/apply`, {
+      const active = proposalQueue.values().next().value as Proposal | undefined;
+      if (!active) return;
+      const res = await fetch(`${daemonUrl}/api/proposals/${active.proposalId}/apply`, {
         method: "POST",
+        headers: authHeaders(),
       });
       if (res.ok) {
-        activeProposal = null;
-        proposalBar.classList.add("hidden");
+        proposalQueue.delete(active.proposalId);
+        renderProposalBar();
         await syncArchiveFromDaemon();
         showToast("Proposal applied");
+      } else if (res.status === 409) {
+        const err = await res.json().catch(() => ({}));
+        showToast(`Proposal stale (rev ${err.expectedRevision ?? "?"} vs ${err.currentRevision ?? "?"}) — Dismiss to clear`);
+      } else {
+        showToast(`Apply failed (HTTP ${res.status})`);
       }
     };
     btnDismissProposal.onclick = async () => {
-      if (!activeProposal) return;
-      await fetch(`${daemonUrl}/api/proposals/${activeProposal.proposalId}/dismiss`, { method: "POST" });
-      activeProposal = null;
-      proposalBar.classList.add("hidden");
+      const active = proposalQueue.values().next().value as Proposal | undefined;
+      if (!active) return;
+      await fetch(`${daemonUrl}/api/proposals/${active.proposalId}/dismiss`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      proposalQueue.delete(active.proposalId);
+      renderProposalBar();
     };
   }
 

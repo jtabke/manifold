@@ -1,17 +1,57 @@
-//! Out-of-process Compute Plugin host (JSON-RPC 2.0 over stdio) with timeout & content-hash caching.
+//! Out-of-process Compute Plugin host (JSON-RPC 2.0 over stdio) with human-owned registry,
+//! bounded stdout/stderr, clamped timeouts, and content-hash caching.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use manifold_eval::{plugin_input_hash, PluginResultStore};
 use manifold_protocol::{ComputePluginManifest, PluginEvalRequest, PluginEvalResponse, Value};
 use manifold_units::Quantity;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
 
-/// Execute a trusted local plugin command (`describe` or `evaluate`) over JSON-RPC 2.0 stdio
-/// with strict timeout enforcement and SI unit verification on every returned output.
+const MAX_PLUGIN_STDOUT_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_PLUGIN_STDERR_BYTES: u64 = 64 * 1024;
+const MIN_TIMEOUT_MS: u32 = 100;
+const MAX_TIMEOUT_MS: u32 = 60_000;
+
+/// Human-configured entry in a local plugin allowlist registry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredPlugin {
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// Human-owned allowlist mapping `pluginId -> { program, args }`.
+/// MCP agents can ONLY invoke plugins registered here (never arbitrary `program`/`args`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PluginRegistry {
+    pub plugins: BTreeMap<String, RegisteredPlugin>,
+}
+
+impl PluginRegistry {
+    pub fn load_file(path: &Path) -> Result<Self, String> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| format!("Failed reading plugin registry '{}': {e}", path.display()))?;
+        serde_json::from_str(&raw)
+            .map_err(|e| format!("Invalid plugin registry JSON '{}': {e}", path.display()))
+    }
+
+    pub fn get(&self, plugin_id: &str) -> Option<&RegisteredPlugin> {
+        self.plugins.get(plugin_id)
+    }
+
+    pub fn ids(&self) -> Vec<&str> {
+        self.plugins.keys().map(String::as_str).collect()
+    }
+}
+
+/// Execute a trusted local plugin command (`describe`) over JSON-RPC 2.0 stdio.
 pub fn describe_plugin(program: &str, args: &[String]) -> Result<ComputePluginManifest, String> {
     let resp = call_jsonrpc_stdio(program, args, "describe", json!({}), 5_000)?;
     serde_json::from_value(resp).map_err(|e| format!("Invalid plugin manifest: {e}"))
@@ -26,6 +66,7 @@ pub fn run_plugin_cached(
     timeout_ms: u32,
     cache: &mut PluginResultStore,
 ) -> Result<(String, PluginEvalResponse, bool), String> {
+    let clamped_timeout = timeout_ms.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
     let hash = plugin_input_hash(plugin_id, corner, inputs);
     if let Some(hit) = cache.get(&hash) {
         return Ok((hash, hit.clone(), true));
@@ -49,10 +90,10 @@ pub fn run_plugin_cached(
     let req = PluginEvalRequest {
         inputs: wire_inputs,
         corner: corner.to_string(),
-        timeout_ms,
+        timeout_ms: clamped_timeout,
     };
     let params = serde_json::to_value(&req).map_err(|e| e.to_string())?;
-    let raw = call_jsonrpc_stdio(program, args, "evaluate", params, timeout_ms)?;
+    let raw = call_jsonrpc_stdio(program, args, "evaluate", params, clamped_timeout)?;
     let parsed: PluginEvalResponse =
         serde_json::from_value(raw).map_err(|e| format!("Invalid plugin eval response: {e}"))?;
 
@@ -76,6 +117,7 @@ fn call_jsonrpc_stdio(
     params: JsonValue,
     timeout_ms: u32,
 ) -> Result<JsonValue, String> {
+    let clamped_timeout = timeout_ms.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
     let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::piped())
@@ -100,23 +142,38 @@ fn call_jsonrpc_stdio(
         .stdout
         .take()
         .ok_or_else(|| "Failed to capture plugin stdout".to_string())?;
+    let stderr = child.stderr.take();
+
+    // Drain stderr concurrently (capped at 64 KiB) so noisy plugins never deadlock on full pipe!
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(err) = stderr {
+            let _ = err.take(MAX_PLUGIN_STDERR_BYTES).read_to_end(&mut buf);
+        }
+        String::from_utf8_lossy(&buf).trim().to_string()
+    });
 
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
+        let mut reader = BufReader::new(stdout.take(MAX_PLUGIN_STDOUT_BYTES));
         let mut line = String::new();
         let res = reader.read_line(&mut line).map(|_| line);
         let _ = tx.send(res);
     });
 
-    let deadline = Duration::from_millis(timeout_ms.max(100) as u64);
+    let deadline = Duration::from_millis(clamped_timeout as u64);
     let started = Instant::now();
     let line = match rx.recv_timeout(deadline) {
         Ok(Ok(l)) if !l.trim().is_empty() => l,
         Ok(Ok(_)) => {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Plugin exited without returning a JSON-RPC response.".to_string());
+            let err_tail = stderr_handle.join().unwrap_or_default();
+            return Err(if err_tail.is_empty() {
+                "Plugin exited without returning a JSON-RPC response.".to_string()
+            } else {
+                format!("Plugin exited without returning a JSON-RPC response. stderr: {err_tail}")
+            });
         }
         Ok(Err(e)) => {
             let _ = child.kill();
@@ -133,7 +190,22 @@ fn call_jsonrpc_stdio(
         }
     };
 
-    let _ = child.wait();
+    // Bounded 200 ms grace wait after receiving response so hung shutdowns never block the host.
+    let grace_deadline = Instant::now() + Duration::from_millis(200);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < grace_deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+
     let envelope: JsonValue =
         serde_json::from_str(&line).map_err(|e| format!("Invalid JSON-RPC from plugin: {e}"))?;
     if let Some(err) = envelope.get("error") {

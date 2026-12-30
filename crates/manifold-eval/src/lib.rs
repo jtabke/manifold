@@ -129,6 +129,15 @@ pub fn evaluate_with_overrides(
 /// Stage a `CommandBatch` against `engine` without mutating it, returning a `Proposal`
 /// with structural + semantic diffs, gate deltas, and validation issues.
 pub fn prepare_edit(engine: &GraphEngine, batch: &CommandBatch) -> Proposal {
+    prepare_edit_with_plugins(engine, batch, &PluginResultStore::default())
+}
+
+/// Stage a `CommandBatch` using cached compute plugin results.
+pub fn prepare_edit_with_plugins(
+    engine: &GraphEngine,
+    batch: &CommandBatch,
+    plugins: &PluginResultStore,
+) -> Proposal {
     let base_revision = engine.revision();
     let proposal_id = compute_proposal_id(base_revision, batch);
 
@@ -154,9 +163,8 @@ pub fn prepare_edit(engine: &GraphEngine, batch: &CommandBatch) -> Proposal {
         }
     };
 
-    let empty_plugins = PluginResultStore::default();
-    let before = evaluate_active(engine.document(), None, &empty_plugins);
-    let after = evaluate_active(&candidate_doc, None, &empty_plugins);
+    let before = evaluate_active(engine.document(), None, plugins);
+    let after = evaluate_active(&candidate_doc, None, plugins);
 
     for (cid, c_after) in &after.cards {
         let c_before = before.cards.get(cid);

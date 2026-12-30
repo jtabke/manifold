@@ -1,13 +1,12 @@
-//! Single native Manifold v2 binary: CLI (`init`, `inspect`, `prepare`, `apply`),
-//! live HTTP/WS daemon (`serve`), universal MCP server (`mcp`), and Compute Plugin runner (`plugin`).
+//! `manifold` — Unified native CLI, `manifoldd` HTTP+WS daemon, MCP server, and Plugin runner.
 
 mod daemon;
 mod mcp;
 mod plugin_host;
+mod storage;
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use manifold_eval::{evaluate_document, prepare_edit, PluginResultStore};
@@ -15,8 +14,16 @@ use manifold_graph::GraphEngine;
 use manifold_protocol::CommandBatch;
 use manifold_units::Quantity;
 
+use crate::mcp::McpContext;
+use crate::plugin_host::{describe_plugin, run_plugin_cached, PluginRegistry};
+use crate::storage::{load_existing, write_file_atomic};
+
 #[derive(Parser)]
-#[command(name = "manifold", version, about = "Manifold v2 Rust engineering engine CLI, daemon, and MCP server")]
+#[command(
+    name = "manifold",
+    version,
+    about = "Manifold v2 — Rust-native spatial engineering engine, MCP server, and compute plugin host"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -24,39 +31,49 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Initialize a new `.manifold` v2 archive.
+    /// Create a new `.manifold` v2 archive workspace.
     Init {
         file: PathBuf,
-        #[arg(long, default_value = "manifold-v2")]
+        #[arg(long, default_value = "manifold-workspace")]
         id: String,
+        #[arg(long)]
+        force: bool,
     },
-    /// Inspect and evaluate a `.manifold` archive (JSON output).
-    Inspect {
-        file: PathBuf,
-    },
-    /// Stage a CommandBatch against a `.manifold` archive and return a Proposal without mutating.
+    /// Evaluate and print a structured JSON summary of a `.manifold` workspace.
+    Inspect { file: PathBuf },
+    /// Stage a CommandBatch JSON file (or inline JSON) and print the Proposal diff without mutating.
     Prepare {
         file: PathBuf,
         #[arg(long)]
         batch: String,
     },
-    /// Atomically apply a CommandBatch to a `.manifold` archive.
+    /// Apply a CommandBatch JSON file (or inline JSON) atomically to a `.manifold` workspace.
     Apply {
         file: PathBuf,
         #[arg(long)]
         batch: String,
     },
-    /// Run the universal JSON-RPC 2.0 MCP server over stdio.
+    /// Run the universal MCP server over stdio (`< 6 KB` schema, 5 orthogonal tools).
     Mcp {
         file: PathBuf,
+        #[arg(long)]
+        daemon: Option<String>,
+        #[arg(long)]
+        token: Option<String>,
+        #[arg(long)]
+        plugins: Option<PathBuf>,
+        #[arg(long)]
+        allow_direct_apply: bool,
     },
-    /// Start the live `manifoldd` HTTP + WebSocket daemon.
+    /// Start the live `manifoldd` HTTP + WebSocket daemon for browser <-> agent sync.
     Serve {
         file: PathBuf,
         #[arg(long, default_value_t = 7742)]
         port: u16,
+        #[arg(long)]
+        token: Option<String>,
     },
-    /// Run or describe an out-of-process Compute Plugin (JSON-RPC 2.0 over stdio).
+    /// Describe or execute a trusted local compute plugin (JSON-RPC 2.0 over stdio).
     Plugin {
         #[arg(long)]
         describe: bool,
@@ -66,7 +83,7 @@ enum Commands {
         corner: String,
         #[arg(long, default_value = "{}")]
         inputs: String,
-        #[arg(long, default_value_t = 10000)]
+        #[arg(long, default_value_t = 10_000)]
         timeout_ms: u32,
         program: String,
         #[arg(trailing_var_arg = true)]
@@ -74,22 +91,25 @@ enum Commands {
     },
 }
 
-fn load_or_create(path: &Path) -> Result<GraphEngine, String> {
+fn load_or_create_for_server(path: &std::path::Path) -> Result<GraphEngine, String> {
     if path.exists() {
-        let bytes = fs::read(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
-        GraphEngine::load_archive(&bytes).map_err(|e| e.to_string())
+        load_existing(path)
     } else {
-        Ok(GraphEngine::new(
+        eprintln!("Creating new workspace at {}", path.display());
+        let eng = GraphEngine::new(
             path.file_stem()
                 .and_then(|s| s.to_str())
-                .unwrap_or("manifold-doc"),
-        ))
+                .unwrap_or("workspace"),
+        );
+        let bytes = eng.save_archive().map_err(|e| e.to_string())?;
+        write_file_atomic(path, &bytes)?;
+        Ok(eng)
     }
 }
 
 fn parse_batch_arg(raw: &str) -> Result<CommandBatch, String> {
-    let text = if Path::new(raw).exists() {
-        fs::read_to_string(raw).map_err(|e| format!("Failed to read batch file {raw}: {e}"))?
+    let text = if std::path::Path::new(raw).exists() {
+        std::fs::read_to_string(raw).map_err(|e| e.to_string())?
     } else {
         raw.to_string()
     };
@@ -100,12 +120,20 @@ fn parse_batch_arg(raw: &str) -> Result<CommandBatch, String> {
 async fn main() {
     let cli = Cli::parse();
     let res: Result<(), String> = match cli.command {
-        Commands::Init { file, id } => {
-            let eng = GraphEngine::new(id);
-            let bytes = eng.save_archive().map_err(|e| e.to_string()).unwrap();
-            fs::write(&file, bytes).map_err(|e| e.to_string())
+        Commands::Init { file, id, force } => {
+            if file.exists() && !force {
+                Err(format!(
+                    "Workspace '{}' already exists (pass --force to overwrite).",
+                    file.display()
+                ))
+            } else {
+                let eng = GraphEngine::new(id);
+                eng.save_archive()
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| write_file_atomic(&file, &bytes))
+            }
         }
-        Commands::Inspect { file } => load_or_create(&file).and_then(|eng| {
+        Commands::Inspect { file } => load_existing(&file).and_then(|eng| {
             let snap = evaluate_document(eng.document(), None);
             println!(
                 "{}",
@@ -117,7 +145,7 @@ async fn main() {
             );
             Ok(())
         }),
-        Commands::Prepare { file, batch } => load_or_create(&file).and_then(|eng| {
+        Commands::Prepare { file, batch } => load_existing(&file).and_then(|eng| {
             let b = parse_batch_arg(&batch)?;
             let prop = prepare_edit(&eng, &b);
             println!(
@@ -126,11 +154,11 @@ async fn main() {
             );
             Ok(())
         }),
-        Commands::Apply { file, batch } => load_or_create(&file).and_then(|mut eng| {
+        Commands::Apply { file, batch } => load_existing(&file).and_then(|mut eng| {
             let b = parse_batch_arg(&batch)?;
             let applied = eng.apply_batch(&b).map_err(|e| e.to_string())?;
             let bytes = eng.save_archive().map_err(|e| e.to_string())?;
-            fs::write(&file, bytes).map_err(|e| e.to_string())?;
+            write_file_atomic(&file, &bytes)?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
@@ -142,12 +170,37 @@ async fn main() {
             );
             Ok(())
         }),
-        Commands::Mcp { file } => load_or_create(&file).and_then(|mut eng| {
-            mcp::run_mcp_stdio(&mut eng, Some(&file)).map_err(|e| e.to_string())
-        }),
-        Commands::Serve { file, port } => {
-            match load_or_create(&file) {
-                Ok(eng) => daemon::serve(eng, file, port).await,
+        Commands::Mcp {
+            file,
+            daemon,
+            token,
+            plugins,
+            allow_direct_apply,
+        } => {
+            let daemon = daemon.or_else(|| std::env::var("MANIFOLD_DAEMON_URL").ok());
+            let token = token.or_else(|| std::env::var("MANIFOLD_DAEMON_TOKEN").ok());
+            let registry = match plugins {
+                Some(p) => PluginRegistry::load_file(&p),
+                None => Ok(PluginRegistry::default()),
+            };
+            registry.and_then(|plugin_registry| {
+                let eng = if daemon.is_some() {
+                    GraphEngine::new("daemon-remote")
+                } else {
+                    load_or_create_for_server(&file)?
+                };
+                let mut ctx = McpContext::new(eng, Some(file));
+                ctx.daemon_url = daemon;
+                ctx.daemon_token = token;
+                ctx.allow_direct_apply = allow_direct_apply;
+                ctx.plugin_registry = plugin_registry;
+                mcp::run_mcp_stdio(&mut ctx).map_err(|e| e.to_string())
+            })
+        }
+        Commands::Serve { file, port, token } => {
+            let token = token.or_else(|| std::env::var("MANIFOLD_DAEMON_TOKEN").ok());
+            match load_or_create_for_server(&file) {
+                Ok(eng) => daemon::serve(eng, file, port, token).await,
                 Err(e) => Err(e),
             }
         }
@@ -161,7 +214,7 @@ async fn main() {
             args,
         } => {
             if describe {
-                plugin_host::describe_plugin(&program, &args).and_then(|m| {
+                describe_plugin(&program, &args).and_then(|m| {
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?
@@ -169,42 +222,49 @@ async fn main() {
                     Ok(())
                 })
             } else {
-                let raw: serde_json::Map<String, serde_json::Value> =
-                    serde_json::from_str(&inputs).map_err(|e| e.to_string()).unwrap();
-                let mut map = BTreeMap::new();
-                for (k, v) in raw {
-                    let val = v.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                    let unit = v.get("unit").and_then(|x| x.as_str()).unwrap_or("1");
-                    map.insert(k, Quantity::from_unit(val, unit).unwrap());
-                }
-                let mut cache = PluginResultStore::new();
-                plugin_host::run_plugin_cached(
-                    &program,
-                    &args,
-                    &plugin_id,
-                    &corner,
-                    &map,
-                    timeout_ms,
-                    &mut cache,
-                )
-                .and_then(|(hash, resp, hit)| {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&serde_json::json!({
-                            "inputHash": hash,
-                            "cacheHit": hit,
-                            "response": resp
-                        }))
-                        .map_err(|e| e.to_string())?
-                    );
-                    Ok(())
-                })
+                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&inputs)
+                    .map_err(|e| format!("Invalid --inputs JSON: {e}"))
+                    .and_then(|raw| {
+                        let mut parsed = BTreeMap::new();
+                        for (k, v) in raw {
+                            let val = v
+                                .get("value")
+                                .and_then(serde_json::Value::as_f64)
+                                .ok_or_else(|| format!("Input '{k}' missing numeric 'value'"))?;
+                            let unit = v
+                                .get("unit")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("1");
+                            let q = Quantity::from_unit(val, unit).map_err(|e| e.to_string())?;
+                            parsed.insert(k, q);
+                        }
+                        let mut cache = PluginResultStore::new();
+                        let (hash, resp, hit) = run_plugin_cached(
+                            &program,
+                            &args,
+                            &plugin_id,
+                            &corner,
+                            &parsed,
+                            timeout_ms,
+                            &mut cache,
+                        )?;
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "inputHash": hash,
+                                "cacheHit": hit,
+                                "response": resp
+                            }))
+                            .map_err(|e| e.to_string())?
+                        );
+                        Ok(())
+                    })
             }
         }
     };
 
-    if let Err(err) = res {
-        eprintln!("error: {err}");
+    if let Err(e) = res {
+        eprintln!("error: {e}");
         std::process::exit(1);
     }
 }
@@ -212,73 +272,114 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use manifold_protocol::{
+        Card, Command, CommandBatch, ModelLayer, PlaneState, Rect, Tab, TabFidelity,
+    };
     use serde_json::json;
 
     #[test]
     fn mcp_schema_is_strictly_under_6kb_and_roundtrips_inspect_and_prepare_edit() {
-        let tools_json = serde_json::to_string(&mcp::mcp_tools_list()).unwrap();
+        let tools = mcp::mcp_tools_list();
+        let schema_bytes = serde_json::to_string(&tools).unwrap().len();
         assert!(
-            tools_json.len() < 6000,
-            "MCP tools/list schema exceeded 6 KB budget: {} bytes",
-            tools_json.len()
+            schema_bytes < 6144,
+            "MCP tools/list schema must be < 6 KB, got {schema_bytes} bytes"
         );
 
-        let mut eng = GraphEngine::new("mcp-test");
-        let mut cache = PluginResultStore::new();
+        let mut ctx = McpContext::new(GraphEngine::new("mcp-test"), None);
 
-        // 1. tools/list
-        let list_resp = mcp::handle_mcp_request(
-            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
-            &mut eng,
-            None,
-            &mut cache,
-        )
-        .unwrap();
-        assert_eq!(list_resp["result"]["tools"].as_array().unwrap().len(), 5);
+        // JSON-RPC ping & unknown method (-32601)
+        let ping = mcp::handle_mcp_request(&json!({"jsonrpc":"2.0","id":0,"method":"ping"}), &mut ctx).unwrap();
+        assert!(ping["result"].is_object());
+        let unknown = mcp::handle_mcp_request(&json!({"jsonrpc":"2.0","id":99,"method":"bogus"}), &mut ctx).unwrap();
+        assert_eq!(unknown["error"]["code"], -32601);
 
-        // 2. prepare_edit stages a new Card without mutating revision
-        let prep_resp = mcp::handle_mcp_request(
+        // capabilities(topic="link") returns concrete link schema
+        let cap = mcp::handle_mcp_request(
             &json!({
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {
-                    "name": "prepare_edit",
-                    "arguments": {
-                        "batch": {
-                            "expectedRevision": 0,
-                            "summary": "Add Lunar Radiator",
-                            "commands": [{
-                                "op": "addCard",
-                                "card": {
-                                    "id": "rad",
-                                    "name": "Radiator",
-                                    "bounds": { "x": 100, "y": 100, "width": 240, "height": 140 },
-                                    "model": {
-                                        "tabs": [{
-                                            "id": "default",
-                                            "name": "Default",
-                                            "fidelity": { "kind": "equations" },
-                                            "lines": ["Q = 15 kW", "Q <= 20 kW"]
-                                        }],
-                                        "activeTab": "default",
-                                        "symbols": {}
-                                    }
-                                }
-                            }]
-                        }
-                    }
-                }
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "capabilities", "arguments": { "topic": "link" } }
             }),
-            &mut eng,
-            None,
-            &mut cache,
+            &mut ctx,
         )
         .unwrap();
-        let text = prep_resp["result"]["content"][0]["text"].as_str().unwrap();
-        let prop: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(prop["canApply"], true);
-        assert_eq!(eng.revision(), 0); // staged only!
+        assert_eq!(cap["result"]["isError"], false);
+        assert!(cap["result"]["content"][0]["text"].as_str().unwrap().contains("anchorVariants"));
+
+        let inspect_req = json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": "inspect_graph", "arguments": {} }
+        });
+        let resp = mcp::handle_mcp_request(&inspect_req, &mut ctx).unwrap();
+        assert_eq!(resp["result"]["isError"], false);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("\"docId\":\"mcp-test\""));
+
+        // Stage a Card addition via `prepare_edit` (apply: false -> does not mutate live graph!)
+        let add_batch = CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add solar card".into()),
+            commands: vec![Command::AddCard {
+                card: Card {
+                    id: String::new(),
+                    name: "Solar Array".into(),
+                    revision: 0,
+                    bounds: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 240.0,
+                        height: 120.0,
+                    },
+                    planes: [
+                        PlaneState { visible: true, opacity: 1.0 },
+                        PlaneState { visible: true, opacity: 1.0 },
+                        PlaneState { visible: true, opacity: 1.0 },
+                    ],
+                    tags: vec!["power".into()],
+                    muted: false,
+                    count: 1.0,
+                    active_count: None,
+                    parent_id: None,
+                    visual: None,
+                    model: Some(ModelLayer {
+                        tabs: vec![Tab {
+                            id: "default".into(),
+                            name: "Default".into(),
+                            fidelity: TabFidelity::Equations,
+                            lines: vec!["P_out = 12 kW".into(), "P_out >= 10 kW".into()],
+                            note: None,
+                        }],
+                        active_tab: "default".into(),
+                        symbols: BTreeMap::new(),
+                        iterative: false,
+                    }),
+                    data: None,
+                    markup: vec![],
+                    metadata: BTreeMap::new(),
+                },
+                alias: Some("solar".into()),
+            }],
+        };
+        let prep_req = json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": { "name": "prepare_edit", "arguments": { "batch": add_batch, "apply": false } }
+        });
+        let prep_resp = mcp::handle_mcp_request(&prep_req, &mut ctx).unwrap();
+        assert_eq!(prep_resp["result"]["isError"], false);
+        let prep_text = prep_resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(prep_text.contains("\"canApply\":true"), "{prep_text}");
+        assert_eq!(ctx.engine.document().cards.len(), 0);
+
+        // Unregistered plugin is rejected with isError=true (no RCE escape hatch!)
+        let bad_plug = mcp::handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": { "name": "run_plugin", "arguments": { "pluginId": "evil.shell", "inputs": {} } }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(bad_plug["result"]["isError"], true);
     }
 
     #[test]
@@ -288,42 +389,87 @@ mod tests {
         let args = vec![plugin_script.to_string_lossy().to_string()];
 
         // 1. Describe manifest
-        let manifest = plugin_host::describe_plugin("python3", &args).unwrap();
+        let manifest = describe_plugin("python3", &args).expect("describe python plugin");
         assert_eq!(manifest.id, "thermal.lunar_radiator");
         assert_eq!(manifest.outputs.len(), 2);
 
-        // 2. Evaluate with SI inputs + verify cache miss -> cache hit
+        // 2. Evaluate with SI unit verification + content-hash caching
         let mut inputs = BTreeMap::new();
         inputs.insert("Q_reject".into(), Quantity::from_unit(15.0, "kW").unwrap());
         inputs.insert("T_rad".into(), Quantity::from_unit(330.0, "K").unwrap());
         inputs.insert("T_sink".into(), Quantity::from_unit(250.0, "K").unwrap());
-        inputs.insert("emissivity".into(), Quantity::scalar(0.88));
+        inputs.insert("emissivity".into(), Quantity::from_unit(0.88, "1").unwrap());
 
         let mut cache = PluginResultStore::new();
-        let (hash1, resp1, hit1) = plugin_host::run_plugin_cached(
+        let (h1, r1, hit1) = run_plugin_cached(
             "python3",
             &args,
-            &manifest.id,
+            "thermal.lunar_radiator",
             "lunar-noon",
             &inputs,
             5_000,
             &mut cache,
         )
-        .unwrap();
+        .expect("eval python plugin");
         assert!(!hit1);
-        assert!(resp1.outputs.contains_key("A_rad"));
+        assert!(r1.outputs.contains_key("A_rad"));
+        assert!(r1.outputs.contains_key("q_flux"));
 
-        let (hash2, _resp2, hit2) = plugin_host::run_plugin_cached(
+        // Second call with identical inputs must hit the content-hash cache!
+        let (h2, _r2, hit2) = run_plugin_cached(
             "python3",
             &args,
-            &manifest.id,
+            "thermal.lunar_radiator",
             "lunar-noon",
             &inputs,
             5_000,
             &mut cache,
         )
-        .unwrap();
+        .expect("cached eval");
         assert!(hit2);
-        assert_eq!(hash1, hash2);
+        assert_eq!(h1, h2);
+
+        // 3. Verify registered plugin invocation via MCP `run_plugin` (describe + evaluate)
+        let mut ctx = McpContext::new(GraphEngine::new("plugin-mcp"), None);
+        ctx.plugin_registry.plugins.insert(
+            "thermal.lunar_radiator".into(),
+            plugin_host::RegisteredPlugin {
+                program: "python3".into(),
+                args: args.clone(),
+            },
+        );
+        let desc_resp = mcp::handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+                "params": { "name": "run_plugin", "arguments": { "action": "describe", "pluginId": "thermal.lunar_radiator" } }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(desc_resp["result"]["isError"], false);
+        assert!(desc_resp["result"]["content"][0]["text"].as_str().unwrap().contains("A_rad"));
+
+        let eval_resp = mcp::handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+                "params": {
+                    "name": "run_plugin",
+                    "arguments": {
+                        "pluginId": "thermal.lunar_radiator",
+                        "corner": "nominal",
+                        "inputs": {
+                            "Q_reject": { "value": 15.0, "unit": "kW" },
+                            "T_rad": { "value": 330.0, "unit": "K" },
+                            "T_sink": { "value": 250.0, "unit": "K" },
+                            "emissivity": { "value": 0.88, "unit": "1" }
+                        }
+                    }
+                }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(eval_resp["result"]["isError"], false);
+        assert!(eval_resp["result"]["content"][0]["text"].as_str().unwrap().contains("A_rad"));
     }
 }

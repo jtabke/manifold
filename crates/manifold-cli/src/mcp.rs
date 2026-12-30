@@ -1,26 +1,86 @@
 //! Universal MCP Server (`manifold mcp`) over JSON-RPC 2.0 stdio.
-//! Exposes 5 orthogonal tools with total `tools/list` schema strictly < 6 KB.
+//! Exposes 5 orthogonal tools with total `tools/list` schema strictly < 6 KB,
+//! full JSON-RPC 2.0 compliance, live `manifoldd` proposal routing, and registry-gated plugins.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use manifold_eval::{
-    evaluate_document, prepare_edit, sensitivity, solve_for, sweep, PluginResultStore,
+    evaluate_document_with_plugins, prepare_edit_with_plugins, sensitivity, solve_for, sweep,
+    PluginResultStore,
 };
 use manifold_graph::GraphEngine;
 use manifold_protocol::CommandBatch;
 use manifold_units::Quantity;
 use serde_json::{json, Value as JsonValue};
 
-use crate::plugin_host::run_plugin_cached;
+use crate::plugin_host::{describe_plugin, run_plugin_cached, PluginRegistry};
+use crate::storage::{file_fingerprint, load_existing, local_http_request, write_file_atomic};
+
+pub struct McpContext {
+    pub engine: GraphEngine,
+    pub file_path: Option<PathBuf>,
+    pub last_fingerprint: Option<(SystemTime, u64)>,
+    pub daemon_url: Option<String>,
+    pub daemon_token: Option<String>,
+    pub allow_direct_apply: bool,
+    pub plugin_registry: PluginRegistry,
+    pub plugin_cache: PluginResultStore,
+}
+
+impl McpContext {
+    pub fn new(engine: GraphEngine, file_path: Option<PathBuf>) -> Self {
+        let last_fingerprint = file_path.as_deref().and_then(file_fingerprint);
+        Self {
+            engine,
+            file_path,
+            last_fingerprint,
+            daemon_url: None,
+            daemon_token: None,
+            allow_direct_apply: false,
+            plugin_registry: PluginRegistry::default(),
+            plugin_cache: PluginResultStore::new(),
+        }
+    }
+
+    fn sync_from_source(&mut self) -> Result<Vec<JsonValue>, String> {
+        if let Some(url) = self.daemon_url.clone() {
+            let (status, bytes) =
+                local_http_request(&url, "GET", "/api/archive", self.daemon_token.as_deref(), None)?;
+            if status != 200 {
+                return Err(format!("manifoldd GET /api/archive returned HTTP {status}"));
+            }
+            self.engine = GraphEngine::load_archive(&bytes).map_err(|e| e.to_string())?;
+            let (st2, state_bytes) =
+                local_http_request(&url, "GET", "/api/state", self.daemon_token.as_deref(), None)?;
+            if st2 == 200 {
+                if let Ok(v) = serde_json::from_slice::<JsonValue>(&state_bytes) {
+                    if let Some(arr) = v.get("proposals").and_then(JsonValue::as_array) {
+                        return Ok(arr.clone());
+                    }
+                }
+            }
+            return Ok(Vec::new());
+        }
+        if let Some(path) = self.file_path.as_deref() {
+            let fp = file_fingerprint(path);
+            if fp.is_some() && fp != self.last_fingerprint {
+                self.engine = load_existing(path)?;
+                self.last_fingerprint = fp;
+            }
+        }
+        Ok(Vec::new())
+    }
+}
 
 /// Compact 5-tool MCP manifest strictly under the 6 KB schema budget.
 pub fn mcp_tools_list() -> JsonValue {
     json!([
         {
             "name": "capabilities",
-            "description": "Discover Manifold v2 Card+Link+Case command schemas and topics.",
+            "description": "Get authoritative Manifold v2 Card+Link+Case schemas and JSON examples by topic.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -30,30 +90,43 @@ pub fn mcp_tools_list() -> JsonValue {
         },
         {
             "name": "inspect_graph",
-            "description": "Return bounded summary of Cards, Links, Cases, gates, Compare Matrix, and stale links.",
+            "description": "Inspect Cards, Links, Cases, gates, equations, and optional Compare Matrix or assets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "cardIds": { "type": "array", "items": { "type": "string" } },
                     "caseIds": { "type": "array", "items": { "type": "string" } },
-                    "tag": { "type": "string" }
+                    "tag": { "type": "string" },
+                    "include": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": ["summary", "equations", "links", "cases", "compareMatrix", "assets"] }
+                    }
                 }
             }
         },
         {
             "name": "prepare_edit",
-            "description": "Stage an atomic CommandBatch and return Proposal diff, semantic changes, gate deltas, and issues without mutating live state.",
+            "description": "Stage a CommandBatch and return Proposal diff, semantic changes, gate deltas, and issues. Routes to live manifoldd when connected.",
             "inputSchema": {
                 "type": "object",
                 "required": ["batch"],
                 "properties": {
-                    "batch": { "type": "object" },
-                    "apply": { "type": "boolean", "description": "Optional: apply immediately only in explicit direct-edit mode." }
+                    "batch": {
+                        "type": "object",
+                        "required": ["expectedRevision", "commands"],
+                        "properties": {
+                            "expectedRevision": { "type": "integer" },
+                            "summary": { "type": "string" },
+                            "commands": { "type": "array", "items": { "type": "object" } }
+                        }
+                    },
+                    "apply": { "type": "boolean", "description": "Apply directly only in standalone or --allow-direct-apply mode." }
                 }
             }
         },
         {
             "name": "explore",
-            "description": "Run sub-millisecond Rust physics queries: impact_graph, sensitivity, sweep, or solve_for.",
+            "description": "Run Rust physics queries: impact, sensitivity, sweep, or solve_for (with optional unit & caseIds).",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
@@ -66,19 +139,21 @@ pub fn mcp_tools_list() -> JsonValue {
                     "inputSymbol": { "type": "string" },
                     "min": { "type": "number" },
                     "max": { "type": "number" },
-                    "steps": { "type": "integer" }
+                    "unit": { "type": "string" },
+                    "steps": { "type": "integer" },
+                    "caseIds": { "type": "array", "items": { "type": "string" } },
+                    "outputs": { "type": "array", "items": { "type": "string" } }
                 }
             }
         },
         {
             "name": "run_plugin",
-            "description": "Run a trusted local compute plugin (JSON-RPC stdio) with SI unit checks and content-hash caching.",
+            "description": "Describe or evaluate a human-registered local compute plugin with SI checks and content-hash caching.",
             "inputSchema": {
                 "type": "object",
-                "required": ["program", "pluginId", "inputs"],
+                "required": ["pluginId"],
                 "properties": {
-                    "program": { "type": "string" },
-                    "args": { "type": "array", "items": { "type": "string" } },
+                    "action": { "type": "string", "enum": ["describe", "evaluate"] },
                     "pluginId": { "type": "string" },
                     "corner": { "type": "string" },
                     "inputs": { "type": "object" },
@@ -89,151 +164,404 @@ pub fn mcp_tools_list() -> JsonValue {
     ])
 }
 
-pub fn handle_mcp_request(
-    req: &JsonValue,
-    engine: &mut GraphEngine,
-    file_path: Option<&Path>,
-    plugin_cache: &mut PluginResultStore,
-) -> Option<JsonValue> {
-    let id = req.get("id")?.clone();
+pub fn handle_mcp_request(req: &JsonValue, ctx: &mut McpContext) -> Option<JsonValue> {
     let method = req.get("method").and_then(JsonValue::as_str).unwrap_or("");
+    if method.starts_with("notifications/") {
+        return None;
+    }
+    let id = req.get("id")?.clone();
     let params = req.get("params").cloned().unwrap_or(json!({}));
 
-    let result = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": "2024-11-05",
-            "capabilities": { "tools": {} },
-            "serverInfo": { "name": "manifold-v2", "version": env!("CARGO_PKG_VERSION") }
+    match method {
+        "initialize" => Some(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "manifold-v2", "version": env!("CARGO_PKG_VERSION") }
+            }
         })),
-        "tools/list" => Ok(json!({ "tools": mcp_tools_list() })),
+        "ping" => Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
+        "tools/list" => Some(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "tools": mcp_tools_list() }
+        })),
         "tools/call" => {
             let name = params.get("name").and_then(JsonValue::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            call_tool(name, &args, engine, file_path, plugin_cache).map(|val| {
-                json!({
-                    "content": [{ "type": "text", "text": serde_json::to_string(&val).unwrap_or_default() }]
-                })
-            })
+            let tool_res = match call_tool(name, &args, ctx) {
+                Ok((val, is_err)) => json!({
+                    "content": [{ "type": "text", "text": serde_json::to_string(&val).unwrap_or_default() }],
+                    "isError": is_err
+                }),
+                Err(msg) => json!({
+                    "content": [{ "type": "text", "text": msg }],
+                    "isError": true
+                }),
+            };
+            Some(json!({ "jsonrpc": "2.0", "id": id, "result": tool_res }))
         }
-        _ => Err(format!("Unsupported MCP method: {method}")),
-    };
-
-    Some(match result {
-        Ok(res) => json!({ "jsonrpc": "2.0", "id": id, "result": res }),
-        Err(msg) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": msg } }),
-    })
+        _ => Some(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32601, "message": format!("Method not found: {method}") }
+        })),
+    }
 }
 
-fn call_tool(
-    name: &str,
-    args: &JsonValue,
-    engine: &mut GraphEngine,
-    file_path: Option<&Path>,
-    plugin_cache: &mut PluginResultStore,
-) -> Result<JsonValue, String> {
+fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
+    match topic {
+        "card" => json!({
+            "topic": "card",
+            "example": {
+                "op": "addCard",
+                "alias": "reactor",
+                "card": {
+                    "id": "", "name": "Reactor", "revision": 0,
+                    "bounds": { "x": 100, "y": 100, "width": 280, "height": 140 },
+                    "planes": [
+                        { "visible": true, "opacity": 1.0 },
+                        { "visible": true, "opacity": 1.0 },
+                        { "visible": true, "opacity": 1.0 }
+                    ],
+                    "tags": ["power"], "muted": false, "count": 1.0,
+                    "model": {
+                        "tabs": [{ "id": "default", "name": "Default", "fidelity": { "kind": "equations" }, "lines": ["P = 10 ± 0.5 kW", "P >= 8 kW"] }],
+                        "activeTab": "default", "symbols": {}, "iterative": false
+                    },
+                    "markup": [], "metadata": {}
+                }
+            },
+            "symbolMeta": { "lock": "free|sacred|bound", "rollup": "mass|power|cost|volume", "busOp": "sum|max|min", "scaleBy": "activeCount|count|none" },
+            "uncertaintySyntax": "x = 10 ± 0.5 kW or x = 25 mOhm ± 10%"
+        }),
+        "link" => json!({
+            "topic": "link",
+            "example": {
+                "op": "addLink",
+                "link": {
+                    "id": "",
+                    "from": { "anchor": "symbol", "cardId": "@reactor", "symbol": "P" },
+                    "to": { "anchor": "symbol", "cardId": "@bus", "symbol": "P_in" },
+                    "kind": { "type": "flow" },
+                    "muted": false,
+                    "waypoints": []
+                }
+            },
+            "anchorVariants": ["symbol (cardId, symbol)", "card (cardId)", "region (cardId, rect)"],
+            "kindVariants": ["flow", "provenance (pinnedRevision)"]
+        }),
+        "case" => json!({
+            "topic": "case",
+            "example": {
+                "op": "upsertCase",
+                "case": {
+                    "id": "night", "name": "336h Night", "status": "draft",
+                    "kind": { "mode": "overlay" },
+                    "overrides": [{ "cardId": "c1", "symbol": "T_sink", "expr": "120 K" }],
+                    "tabSelections": {}, "mutedCards": [], "activeCounts": {},
+                    "addedCards": [], "addedLinks": []
+                }
+            },
+            "statusValues": ["draft", "proposed", "adopted", "archived"],
+            "kindVariants": ["overlay", "sequence (steps: [{ caseId, durationS, label }])"]
+        }),
+        "explore" => json!({
+            "topic": "explore",
+            "actions": {
+                "impact": { "required": ["cardId"] },
+                "sensitivity": { "required": ["cardId", "symbol"], "optional": ["caseIds"] },
+                "sweep": { "required": ["cardId", "symbol", "min", "max"], "optional": ["unit", "steps", "caseIds", "outputs"] },
+                "solve_for": { "required": ["cardId", "gateLineIndex", "inputCardId", "inputSymbol", "min", "max"], "optional": ["unit", "caseIds"] }
+            },
+            "registeredPlugins": ctx.plugin_registry.ids()
+        }),
+        _ => json!({
+            "primitives": ["Card", "Link", "Case"],
+            "topic": "commands",
+            "batchEnvelope": { "expectedRevision": 0, "summary": "Short human description", "commands": [] },
+            "commands": {
+                "addCard": { "card": "Card", "alias?": "string (referenced as @alias in later commands)" },
+                "moveCards": { "moves": [{ "cardId": "id", "x": 0, "y": 0, "width?": 280, "height?": 140 }] },
+                "updateCard": { "cardId": "id", "name?": "str", "parentId?": "id|null" },
+                "deleteCards": { "cardIds": ["id"] },
+                "setActiveTab": { "cardId": "id", "tabId": "id" },
+                "upsertTab": { "cardId": "id", "tab": "ModelTab" },
+                "patchTabLines": { "cardId": "id", "tabId": "id", "lines": ["x = 10 kW"] },
+                "removeTab": { "cardId": "id", "tabId": "id" },
+                "setSymbolMeta": { "cardId": "id", "symbol": "sym", "meta": "SymbolMeta" },
+                "setMuted": { "cardId": "id", "muted": true },
+                "setTags": { "cardId": "id", "tags": ["power"] },
+                "setPlanes": { "cardId": "id", "planes": "PlaneState[]" },
+                "setCount": { "cardId": "id", "count": 4, "activeCount?": 3 },
+                "addLink": { "link": "Link" },
+                "setLinkMuted": { "linkId": "id", "muted": true },
+                "deleteLinks": { "linkIds": ["id"] },
+                "upsertCase": { "case": "Case" },
+                "setActiveCases": { "caseIds": ["nominal"] },
+                "adoptCase": { "caseId": "id" },
+                "deleteCase": { "caseId": "id" },
+                "attachMarkup": { "cardId": "id", "stroke": "InkStroke" },
+                "clearMarkup": { "cardId": "id" }
+            },
+            "registeredPlugins": ctx.plugin_registry.ids()
+        }),
+    }
+}
+
+fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(JsonValue, bool), String> {
     match name {
         "capabilities" => {
             let topic = args.get("topic").and_then(JsonValue::as_str).unwrap_or("commands");
-            Ok(json!({
-                "primitives": ["Card", "Link", "Case"],
-                "topic": topic,
-                "commands": [
-                    "addCard", "moveCards", "updateCard", "deleteCards",
-                    "setActiveTab", "upsertTab", "patchTabLines", "removeTab",
-                    "setSymbolMeta", "setMuted", "setTags", "setPlanes", "setCount",
-                    "addLink", "setLinkMuted", "deleteLinks",
-                    "upsertCase", "setActiveCases", "adoptCase", "deleteCase",
-                    "attachMarkup", "clearMarkup"
-                ],
-                "uncertaintySyntax": "x = 10 ± 0.5 kW or x = 25 mOhm ± 10%"
-            }))
+            Ok((capabilities_for_topic(topic, ctx), false))
         }
         "inspect_graph" => {
+            let pending_proposals = ctx.sync_from_source()?;
             let case_ids: Option<Vec<String>> = args
                 .get("caseIds")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let card_filter: Option<HashSet<String>> = args
+                .get("cardIds")
+                .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
+                .map(|v| v.into_iter().collect());
             let tag = args.get("tag").and_then(JsonValue::as_str);
-            let doc = engine.document();
-            let snap = evaluate_document(doc, case_ids.as_deref());
+            let include_vec: Vec<String> = args
+                .get("include")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_else(|| vec!["summary".into(), "links".into()]);
+            let include: HashSet<&str> = include_vec.iter().map(String::as_str).collect();
+            let detail_cards = card_filter.is_some() || include.contains("equations");
+
+            let doc = ctx.engine.document();
+            let snap = evaluate_document_with_plugins(doc, case_ids.as_deref(), &ctx.plugin_cache);
             let cards: Vec<JsonValue> = doc
                 .cards
                 .values()
+                .filter(|c| card_filter.as_ref().is_none_or(|f| f.contains(&c.id)))
                 .filter(|c| tag.is_none_or(|t| c.tags.iter().any(|x| x == t)))
                 .map(|c| {
                     let ce = snap.cards.get(&c.id);
-                    json!({
+                    let mut obj = json!({
                         "id": c.id,
                         "name": c.name,
                         "tags": c.tags,
                         "muted": c.muted,
                         "count": c.count,
+                        "activeCount": c.active_count,
+                        "parentId": c.parent_id,
+                        "bounds": c.bounds,
+                        "status": ce.map(|e| &e.status),
                         "activeTab": ce.and_then(|e| e.active_tab.clone()),
                         "symbols": ce.map(|e| e.symbols.iter().map(|(k, v)| (k, &v.formatted)).collect::<BTreeMap<_, _>>()),
                         "gates": ce.map(|e| &e.gates),
-                    })
+                        "errors": ce.map(|e| &e.errors),
+                    });
+                    if detail_cards {
+                        if let Some(map) = obj.as_object_mut() {
+                            if let Some(model) = &c.model {
+                                map.insert("tabs".into(), serde_json::to_value(&model.tabs).unwrap_or(json!([])));
+                                map.insert("symbolMeta".into(), serde_json::to_value(&model.symbols).unwrap_or(json!({})));
+                            }
+                            map.insert("planes".into(), serde_json::to_value(c.planes).unwrap_or(json!([])));
+                        }
+                    }
+                    obj
                 })
                 .collect();
-            Ok(json!({
+
+            let mut out = json!({
                 "docId": doc.id,
                 "revision": doc.revision,
                 "activeCases": snap.active_cases,
                 "passingGates": snap.passing_gates,
                 "totalGates": snap.total_gates,
+                "caseErrors": snap.case_errors,
                 "cards": cards,
-                "links": snap.links,
-                "cases": doc.cases.iter().map(|c| json!({"id": c.id, "name": c.name, "status": c.status})).collect::<Vec<_>>(),
-                "compareMatrix": snap.compare_matrix,
-                "staleLinks": snap.stale_links
-            }))
+                "staleLinks": snap.stale_links,
+            });
+            let map = out.as_object_mut().unwrap();
+            if include.contains("links") {
+                let eval_by_id: BTreeMap<&str, _> =
+                    snap.links.iter().map(|l| (l.link_id.as_str(), l)).collect();
+                let links: Vec<JsonValue> = doc
+                    .links
+                    .values()
+                    .map(|l| {
+                        let ev = eval_by_id.get(l.id.as_str());
+                        json!({
+                            "id": l.id,
+                            "from": l.from,
+                            "to": l.to,
+                            "kind": l.kind,
+                            "muted": l.muted,
+                            "status": ev.map(|e| &e.status),
+                            "formatted": ev.map(|e| e.formatted.as_str()),
+                            "message": ev.and_then(|e| e.message.as_deref()),
+                        })
+                    })
+                    .collect();
+                map.insert("links".into(), json!(links));
+            }
+            if include.contains("cases") {
+                map.insert("cases".into(), serde_json::to_value(&doc.cases).unwrap_or(json!([])));
+            } else {
+                map.insert(
+                    "cases".into(),
+                    json!(doc.cases.iter().map(|c| json!({"id": c.id, "name": c.name, "status": c.status})).collect::<Vec<_>>()),
+                );
+            }
+            if include.contains("compareMatrix") {
+                map.insert(
+                    "compareMatrix".into(),
+                    serde_json::to_value(&snap.compare_matrix).unwrap_or(json!(null)),
+                );
+            }
+            if include.contains("assets") {
+                map.insert(
+                    "assets".into(),
+                    serde_json::to_value(&doc.assets).unwrap_or(json!({})),
+                );
+            }
+            if !pending_proposals.is_empty() {
+                map.insert("pendingProposals".into(), json!(pending_proposals));
+            }
+            Ok((out, false))
         }
         "prepare_edit" => {
+            let _ = ctx.sync_from_source()?;
             let batch_val = args
                 .get("batch")
                 .ok_or_else(|| "Missing required 'batch' argument.".to_string())?;
             let batch: CommandBatch = serde_json::from_value(batch_val.clone())
                 .map_err(|e| format!("Invalid CommandBatch: {e}"))?;
-            let proposal = prepare_edit(engine, &batch);
             let apply_now = args.get("apply").and_then(JsonValue::as_bool).unwrap_or(false);
-            if apply_now && proposal.can_apply {
-                engine
+
+            // Live `manifoldd` mode: route proposals to daemon so the human sees them in Chromium!
+            if let Some(url) = ctx.daemon_url.clone() {
+                if apply_now && !ctx.allow_direct_apply {
+                    return Ok((
+                        json!({
+                            "error": "Direct apply is disabled in daemon mode; omit apply=true to stage a Proposal for human review in the browser.",
+                            "currentRevision": ctx.engine.revision()
+                        }),
+                        true,
+                    ));
+                }
+                let body = serde_json::to_vec(&batch).map_err(|e| e.to_string())?;
+                let endpoint = if apply_now { "/api/dispatch" } else { "/api/proposals" };
+                let (status, resp_bytes) = local_http_request(
+                    &url,
+                    "POST",
+                    endpoint,
+                    ctx.daemon_token.as_deref(),
+                    Some(&body),
+                )?;
+                let mut val: JsonValue = serde_json::from_slice(&resp_bytes)
+                    .unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&resp_bytes) }));
+                let ok = (200..300).contains(&status)
+                    && val.get("canApply").and_then(JsonValue::as_bool).unwrap_or(true);
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("stagedInDaemon".into(), json!(!apply_now && ok));
+                    obj.insert("applied".into(), json!(apply_now && ok));
+                    obj.insert("currentRevision".into(), json!(ctx.engine.revision()));
+                }
+                return Ok((val, !ok));
+            }
+
+            let proposal = prepare_edit_with_plugins(&ctx.engine, &batch, &ctx.plugin_cache);
+            let mut applied = false;
+            if apply_now {
+                if !proposal.can_apply {
+                    let mut val = serde_json::to_value(&proposal).map_err(|e| e.to_string())?;
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("applied".into(), json!(false));
+                        obj.insert("currentRevision".into(), json!(ctx.engine.revision()));
+                    }
+                    return Ok((val, true));
+                }
+                ctx.engine
                     .apply_batch(&batch)
                     .map_err(|e| format!("Apply failed: {e}"))?;
-                if let Some(p) = file_path {
-                    let bytes = engine.save_archive().map_err(|e| e.to_string())?;
-                    std::fs::write(p, bytes).map_err(|e| e.to_string())?;
+                if let Some(p) = ctx.file_path.as_deref() {
+                    let bytes = ctx.engine.save_archive().map_err(|e| {
+                        ctx.engine.undo();
+                        e.to_string()
+                    })?;
+                    if let Err(e) = write_file_atomic(p, &bytes) {
+                        ctx.engine.undo();
+                        return Err(e);
+                    }
+                    ctx.last_fingerprint = file_fingerprint(p);
                 }
+                applied = true;
             }
-            serde_json::to_value(&proposal).map_err(|e| e.to_string())
+            let mut val = serde_json::to_value(&proposal).map_err(|e| e.to_string())?;
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("applied".into(), json!(applied));
+                obj.insert("currentRevision".into(), json!(ctx.engine.revision()));
+            }
+            Ok((val, !proposal.can_apply))
         }
         "explore" => {
+            let _ = ctx.sync_from_source()?;
             let action = args.get("action").and_then(JsonValue::as_str).unwrap_or("");
             let card_id = args.get("cardId").and_then(JsonValue::as_str).unwrap_or("");
             let symbol = args.get("symbol").and_then(JsonValue::as_str).unwrap_or("");
-            match action {
-                "impact" => {
-                    serde_json::to_value(engine.impact_graph(card_id)).map_err(|e| e.to_string())
+            let case_ids: Option<Vec<String>> = args
+                .get("caseIds")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let unit_opt = args.get("unit").and_then(JsonValue::as_str);
+            let convert_bound = |raw: f64| -> Result<f64, String> {
+                match unit_opt {
+                    Some(u) if !u.trim().is_empty() => {
+                        let q = Quantity::from_unit(raw, u).map_err(|e| e.to_string())?;
+                        Ok(if q.absolute { q.value - 273.15 } else { q.value })
+                    }
+                    _ => Ok(raw),
                 }
-                "sensitivity" => serde_json::to_value(sensitivity(
-                    engine.document(),
-                    card_id,
-                    symbol,
-                    None,
-                ))
-                .map_err(|e| e.to_string()),
+            };
+            match action {
+                "impact" => Ok((
+                    serde_json::to_value(ctx.engine.impact_graph(card_id))
+                        .map_err(|e| e.to_string())?,
+                    false,
+                )),
+                "sensitivity" => Ok((
+                    serde_json::to_value(sensitivity(
+                        ctx.engine.document(),
+                        card_id,
+                        symbol,
+                        case_ids.as_deref(),
+                    ))
+                    .map_err(|e| e.to_string())?,
+                    false,
+                )),
                 "sweep" => {
-                    let min = args.get("min").and_then(JsonValue::as_f64).unwrap_or(0.0);
-                    let max = args.get("max").and_then(JsonValue::as_f64).unwrap_or(100.0);
-                    let steps = args.get("steps").and_then(JsonValue::as_u64).unwrap_or(11) as usize;
-                    serde_json::to_value(sweep(
-                        engine.document(),
+                    let min = convert_bound(args.get("min").and_then(JsonValue::as_f64).unwrap_or(0.0))?;
+                    let max = convert_bound(args.get("max").and_then(JsonValue::as_f64).unwrap_or(100.0))?;
+                    let steps = args.get("steps").and_then(JsonValue::as_u64).unwrap_or(11).clamp(2, 200) as usize;
+                    let mut res = sweep(
+                        ctx.engine.document(),
                         card_id,
                         symbol,
                         min,
                         max,
                         steps,
-                        None,
-                    ))
-                    .map_err(|e| e.to_string())
+                        case_ids.as_deref(),
+                    );
+                    if let Some(outputs) = args
+                        .get("outputs")
+                        .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
+                    {
+                        let keep: HashSet<String> = outputs.into_iter().collect();
+                        res.series.retain(|k, _| {
+                            keep.contains(k)
+                                || k.split('.').next_back().is_some_and(|s| keep.contains(s))
+                        });
+                    }
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
                 }
                 "solve_for" => {
                     let gate_line = args
@@ -248,36 +576,43 @@ fn call_tool(
                         .get("inputSymbol")
                         .and_then(JsonValue::as_str)
                         .unwrap_or(symbol);
-                    let min = args.get("min").and_then(JsonValue::as_f64).unwrap_or(0.0);
-                    let max = args.get("max").and_then(JsonValue::as_f64).unwrap_or(100.0);
-                    serde_json::to_value(solve_for(
-                        engine.document(),
+                    let min = convert_bound(args.get("min").and_then(JsonValue::as_f64).unwrap_or(0.0))?;
+                    let max = convert_bound(args.get("max").and_then(JsonValue::as_f64).unwrap_or(100.0))?;
+                    let res = solve_for(
+                        ctx.engine.document(),
                         card_id,
                         gate_line,
                         in_card,
                         in_sym,
                         min,
                         max,
-                        None,
-                    ))
-                    .map_err(|e| e.to_string())
+                        case_ids.as_deref(),
+                    );
+                    let is_err = !res.converged;
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, is_err))
                 }
                 _ => Err(format!("Unsupported explore action: {action}")),
             }
         }
         "run_plugin" => {
-            let program = args
-                .get("program")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| "Missing 'program'".to_string())?;
-            let prog_args: Vec<String> = args
-                .get("args")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
             let plugin_id = args
                 .get("pluginId")
                 .and_then(JsonValue::as_str)
                 .ok_or_else(|| "Missing 'pluginId'".to_string())?;
+            let entry = ctx.plugin_registry.get(plugin_id).cloned().ok_or_else(|| {
+                format!(
+                    "Plugin '{plugin_id}' is not registered in the human-configured plugin registry. Registered plugins: {:?}",
+                    ctx.plugin_registry.ids()
+                )
+            })?;
+            let action = args
+                .get("action")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("evaluate");
+            if action == "describe" {
+                let manifest = describe_plugin(&entry.program, &entry.args)?;
+                return Ok((serde_json::to_value(manifest).map_err(|e| e.to_string())?, false));
+            }
             let corner = args
                 .get("corner")
                 .and_then(JsonValue::as_str)
@@ -285,7 +620,8 @@ fn call_tool(
             let timeout_ms = args
                 .get("timeoutMs")
                 .and_then(JsonValue::as_u64)
-                .unwrap_or(10_000) as u32;
+                .unwrap_or(10_000)
+                .min(60_000) as u32;
             let raw_inputs = args
                 .get("inputs")
                 .and_then(JsonValue::as_object)
@@ -296,48 +632,70 @@ fn call_tool(
                     .get("value")
                     .and_then(JsonValue::as_f64)
                     .ok_or_else(|| format!("Input '{k}' missing numeric 'value'"))?;
-                let unit = v
-                    .get("unit")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("1");
+                let unit = v.get("unit").and_then(JsonValue::as_str).unwrap_or("1");
                 let q = Quantity::from_unit(val, unit).map_err(|e| e.to_string())?;
                 inputs.insert(k.clone(), q);
             }
             let (hash, resp, cache_hit) = run_plugin_cached(
-                program,
-                &prog_args,
+                &entry.program,
+                &entry.args,
                 plugin_id,
                 corner,
                 &inputs,
                 timeout_ms,
-                plugin_cache,
+                &mut ctx.plugin_cache,
             )?;
-            Ok(json!({
-                "inputHash": hash,
-                "cacheHit": cache_hit,
-                "response": resp
-            }))
+            Ok((
+                json!({
+                    "inputHash": hash,
+                    "cacheHit": cache_hit,
+                    "response": resp
+                }),
+                false,
+            ))
         }
         _ => Err(format!("Unknown tool: {name}")),
     }
 }
 
-pub fn run_mcp_stdio(engine: &mut GraphEngine, file_path: Option<&Path>) -> io::Result<()> {
+pub fn run_mcp_stdio(ctx: &mut McpContext) -> io::Result<()> {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
-    let mut plugin_cache = PluginResultStore::new();
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
-        let Ok(req) = serde_json::from_str::<JsonValue>(&line) else {
-            continue;
+        let req = match serde_json::from_str::<JsonValue>(&line) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_resp = json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32700, "message": format!("Parse error: {e}") }
+                });
+                writeln!(stdout, "{}", serde_json::to_string(&err_resp).unwrap())?;
+                stdout.flush()?;
+                continue;
+            }
         };
-        if let Some(resp) = handle_mcp_request(&req, engine, file_path, &mut plugin_cache) {
+        if let Some(resp) = handle_mcp_request(&req, ctx) {
             writeln!(stdout, "{}", serde_json::to_string(&resp).unwrap())?;
             stdout.flush()?;
         }
     }
     Ok(())
+}
+
+/// Convenience helper for unit tests calling `handle_mcp_request` with a bare engine.
+#[allow(dead_code)]
+pub fn handle_mcp_request_simple(
+    req: &JsonValue,
+    engine: &mut GraphEngine,
+    file_path: Option<&Path>,
+) -> Option<JsonValue> {
+    let mut ctx = McpContext::new(engine.clone(), file_path.map(Path::to_path_buf));
+    let out = handle_mcp_request(req, &mut ctx);
+    *engine = ctx.engine;
+    out
 }

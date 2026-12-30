@@ -42,6 +42,7 @@ def block(
                 line = raw_line.strip()
                 if not line:
                     continue
+                req = None
                 try:
                     req = json.loads(line)
                     req_id = req.get("id")

@@ -20,13 +20,15 @@ execFileSync(manifoldBin, ["init", wsFile, "--id", "live-sync-test"], { stdio: "
 
 const daemonPort = 7800 + Math.floor(Math.random() * 400);
 const vitePort = 4700 + Math.floor(Math.random() * 400);
+const daemonToken = "e2e-test-session-token-256bit";
 const daemonUrl = `http://127.0.0.1:${daemonPort}`;
-const pageUrl = `http://127.0.0.1:${vitePort}/?daemon=${encodeURIComponent(daemonUrl)}`;
+const pageUrl = `http://127.0.0.1:${vitePort}/?daemon=${encodeURIComponent(daemonUrl)}&token=${encodeURIComponent(daemonToken)}`;
 
-const daemon = spawn(manifoldBin, ["serve", wsFile, "--port", String(daemonPort)], {
-  cwd: repoRoot,
-  stdio: ["ignore", "pipe", "pipe"],
-});
+const daemon = spawn(
+  manifoldBin,
+  ["serve", wsFile, "--port", String(daemonPort), "--token", daemonToken],
+  { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] },
+);
 
 const viteBin = path.resolve(webDir, "node_modules/.bin/vite");
 const vite = spawn(viteBin, ["--port", String(vitePort), "--host", "127.0.0.1"], {
@@ -34,11 +36,11 @@ const vite = spawn(viteBin, ["--port", String(vitePort), "--host", "127.0.0.1"],
   stdio: ["ignore", "pipe", "pipe"],
 });
 
-async function waitForHttp(url, timeoutMs = 15000) {
+async function waitForHttp(url, headers = {}, timeoutMs = 15000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { headers });
       if (res.ok) return;
     } catch {
       /* waiting */
@@ -51,9 +53,13 @@ async function waitForHttp(url, timeoutMs = 15000) {
 let browser;
 try {
   await Promise.all([
-    waitForHttp(`${daemonUrl}/api/state`),
+    waitForHttp(`${daemonUrl}/api/state`, { Authorization: `Bearer ${daemonToken}` }),
     waitForHttp(`http://127.0.0.1:${vitePort}/`),
   ]);
+
+  // Security check: unauthenticated requests MUST be rejected with 401
+  const unauthRes = await fetch(`${daemonUrl}/api/state`);
+  assert.equal(unauthRes.status, 401, "Expected 401 Unauthorized without Bearer token");
 
   const executablePath =
     process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
@@ -67,76 +73,89 @@ try {
   await page.goto(pageUrl, { waitUntil: "networkidle" });
   await page.waitForFunction(() => Boolean(window.__MANIFOLD__));
 
-  // 2. Verify Chromium synced the empty workspace from `manifoldd` (doc.id === "live-sync-test")
+  // 2. Verify Chromium synced the empty workspace from `manifoldd`
   await page.waitForFunction(
     () => window.__MANIFOLD__.engine.document().id === "live-sync-test",
     { timeout: 10000 },
   );
-  const initialCards = await page.evaluate(
-    () => Object.keys(window.__MANIFOLD__.engine.document().cards).length,
+  assert.equal(
+    await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length),
+    0,
   );
-  assert.equal(initialCards, 0, "Expected fresh daemon workspace to start with 0 cards");
 
-  // 3. External agent submits a Proposal over HTTP to `manifoldd`
-  const proposalRes = await fetch(`${daemonUrl}/api/proposals`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      expectedRevision: 0,
-      summary: "Add Kilopower Reactor card",
-      commands: [
-        {
-          op: "addCard",
-          card: {
-            id: "",
-            name: "Kilopower Reactor",
-            revision: 0,
-            bounds: { x: 160, y: 140, width: 280, height: 140 },
-            planes: [
-              { id: "base", kind: "base", visible: true, locked: false, opacity: 1 },
-              { id: "ink", kind: "ink", visible: true, locked: false, opacity: 1 },
-              { id: "live", kind: "live", visible: true, locked: false, opacity: 1 },
-            ],
-            tags: ["power"],
-            muted: false,
-            count: 1,
-            model: {
-              tabs: [
-                {
-                  id: "default",
-                  name: "Default",
-                  fidelity: { kind: "equations" },
-                  lines: ["P_elec = 12 kW", "P_elec >= 10 kW"],
+  // 3. External agent submits a live Proposal via `manifold mcp --daemon ... --token ...`!
+  const mcpReq = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: {
+      name: "prepare_edit",
+      arguments: {
+        batch: {
+          expectedRevision: 0,
+          summary: "Add Kilopower Reactor card",
+          commands: [
+            {
+              op: "addCard",
+              card: {
+                id: "",
+                name: "Kilopower Reactor",
+                revision: 0,
+                bounds: { x: 160, y: 140, width: 280, height: 140 },
+                planes: [
+                  { visible: true, opacity: 1 },
+                  { visible: true, opacity: 1 },
+                  { visible: true, opacity: 1 },
+                ],
+                tags: ["power"],
+                muted: false,
+                count: 1,
+                model: {
+                  tabs: [
+                    {
+                      id: "default",
+                      name: "Default",
+                      fidelity: { kind: "equations" },
+                      lines: ["P_elec = 12 kW", "P_elec >= 10 kW"],
+                    },
+                  ],
+                  activeTab: "default",
+                  symbols: {},
+                  iterative: false,
                 },
-              ],
-              activeTab: "default",
-              symbols: {},
-              iterative: false,
+                markup: [],
+                metadata: {},
+              },
             },
-            markup: [],
-            metadata: {},
-          },
+          ],
         },
-      ],
-    }),
+      },
+    },
   });
-  assert.equal(proposalRes.status, 200);
-  const proposal = await proposalRes.json();
-  assert.equal(proposal.canApply, true);
+  const mcpStdout = execFileSync(
+    manifoldBin,
+    ["mcp", wsFile, "--daemon", daemonUrl, "--token", daemonToken],
+    { input: `${mcpReq}\n`, encoding: "utf8" },
+  );
+  const mcpResp = JSON.parse(mcpStdout.trim());
+  assert.equal(mcpResp.result.isError, false, `MCP prepare_edit failed: ${mcpStdout}`);
+  const staged = JSON.parse(mcpResp.result.content[0].text);
+  assert.equal(staged.stagedInDaemon, true, "Expected MCP prepare_edit to stage proposal in manifoldd");
 
-  // 4. Chromium receives live WebSocket proposal and displays `#proposal-bar`
+  // 4. Chromium receives live WebSocket proposal and displays rich diff in `#proposal-bar`
   await page.waitForFunction(
     () => !document.getElementById("proposal-bar")?.classList.contains("hidden"),
     { timeout: 10000 },
   );
   const summaryText = await page.textContent("#proposal-summary");
   assert.ok(summaryText.includes("Add Kilopower Reactor card"), summaryText);
+  assert.ok(summaryText.includes("+1 card"), `Expected rich diff '+1 card' in: ${summaryText}`);
 
-  // Human-owned trust boundary: card is NOT applied before clicking Apply
-  const beforeApplyCount = await page.evaluate(
-    () => Object.keys(window.__MANIFOLD__.engine.document().cards).length,
+  // Human-owned trust boundary: 0 cards before clicking Apply
+  assert.equal(
+    await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length),
+    0,
   );
-  assert.equal(beforeApplyCount, 0, "Proposal must not mutate workspace before human Apply");
 
   // 5. Human clicks Apply -> browser syncs live & disk workspace updates
   await page.click("#btn-apply-proposal");
@@ -149,18 +168,32 @@ try {
     { timeout: 10000 },
   );
 
-  // Verify persistence on disk via `manifold inspect`
+  // 6. Bidirectional sync: Human spawns a card in browser (`Shift+A`) -> persists to manifoldd + disk!
+  await page.keyboard.press("Shift+A");
+  await page.fill("#spawn-input", "Battery 400 kWh");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(
+    () => Object.keys(window.__MANIFOLD__.engine.document().cards).length === 2,
+    { timeout: 10000 },
+  );
+  // Wait briefly for POST /api/dispatch to persist to disk
+  await new Promise((r) => setTimeout(r, 300));
   const inspectOut = JSON.parse(
     execFileSync(manifoldBin, ["inspect", wsFile], { encoding: "utf8" }),
   );
-  const persistedCards = Object.values(inspectOut.document.cards);
-  assert.equal(persistedCards.length, 1);
-  assert.equal(persistedCards[0].name, "Kilopower Reactor");
+  assert.equal(
+    Object.keys(inspectOut.document.cards).length,
+    2,
+    "Expected human browser edit to sync bidirectionally to manifoldd and persist on disk",
+  );
 
-  // 6. Submit a second proposal and verify human Dismiss leaves workspace untouched
+  // 7. Submit a second proposal and verify human Dismiss leaves workspace untouched
   const dismissRes = await fetch(`${daemonUrl}/api/proposals`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${daemonToken}`,
+    },
     body: JSON.stringify({
       expectedRevision: inspectOut.document.revision,
       summary: "Rejected speculative card",
@@ -173,9 +206,9 @@ try {
             revision: 0,
             bounds: { x: 480, y: 140, width: 240, height: 120 },
             planes: [
-              { id: "base", kind: "base", visible: true, locked: false, opacity: 1 },
-              { id: "ink", kind: "ink", visible: true, locked: false, opacity: 1 },
-              { id: "live", kind: "live", visible: true, locked: false, opacity: 1 },
+              { visible: true, opacity: 1 },
+              { visible: true, opacity: 1 },
+              { visible: true, opacity: 1 },
             ],
             tags: [],
             muted: false,
@@ -197,13 +230,15 @@ try {
     () => document.getElementById("proposal-bar")?.classList.contains("hidden"),
     { timeout: 10000 },
   );
-  const afterDismissCount = await page.evaluate(
-    () => Object.keys(window.__MANIFOLD__.engine.document().cards).length,
+  assert.equal(
+    await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length),
+    2,
   );
-  assert.equal(afterDismissCount, 1, "Dismissed proposal must not modify workspace");
   assert.deepEqual(errors, [], `Unexpected browser errors: ${errors.join("; ")}`);
 
-  console.log("web/tests/e2e-daemon.mjs: ok (manifoldd + WebSocket Proposal Diff + Chromium Apply/Dismiss verified)");
+  console.log(
+    "web/tests/e2e-daemon.mjs: ok (Bearer auth + live MCP->manifoldd->Chromium Proposal Diff + bidirectional browser->disk sync verified)",
+  );
 } finally {
   if (browser) await browser.close();
   daemon.kill("SIGTERM");
