@@ -497,7 +497,7 @@ function drawCard(
   const hasFail = ce ? ce.gates.some((g) => !g.pass) : false;
   const hasPass = ce ? ce.gates.length > 0 && !hasFail : false;
   const domainCode = subsystemCode(card.tags);
-  const R = 5;
+  const R = 9;
 
   // Grounded milled plate contact shadow (zero diffuse SaaS glow)
   ctx.save();
@@ -554,30 +554,40 @@ function drawCard(
   ctx.lineWidth = lineWidth;
   ctx.stroke();
 
-  // Precision Leica/drafting corner reticle ticks on selected cards
+  // Precision curved corner reticle brackets hugging the rounded card perimeter
   if (opts.isSelected) {
     const pad = 4;
     const arm = 7;
+    const cr = R + pad;
+    const lx = x - pad;
+    const rx = x + w + pad;
+    const ty = y - pad;
+    const by = y + h + pad;
     ctx.save();
     ctx.strokeStyle = t.cardSelectedBorder;
     ctx.lineWidth = 1.4;
+    ctx.lineCap = "round";
     ctx.beginPath();
     // Top-left
-    ctx.moveTo(x - pad, y - pad + arm);
-    ctx.lineTo(x - pad, y - pad);
-    ctx.lineTo(x - pad + arm, y - pad);
+    ctx.moveTo(lx, ty + cr + arm);
+    ctx.lineTo(lx, ty + cr);
+    ctx.quadraticCurveTo(lx, ty, lx + cr, ty);
+    ctx.lineTo(lx + cr + arm, ty);
     // Top-right
-    ctx.moveTo(x + w + pad - arm, y - pad);
-    ctx.lineTo(x + w + pad, y - pad);
-    ctx.lineTo(x + w + pad, y - pad + arm);
+    ctx.moveTo(rx - cr - arm, ty);
+    ctx.lineTo(rx - cr, ty);
+    ctx.quadraticCurveTo(rx, ty, rx, ty + cr);
+    ctx.lineTo(rx, ty + cr + arm);
     // Bottom-left
-    ctx.moveTo(x - pad, y + h + pad - arm);
-    ctx.lineTo(x - pad, y + h + pad);
-    ctx.lineTo(x - pad + arm, y + h + pad);
+    ctx.moveTo(lx, by - cr - arm);
+    ctx.lineTo(lx, by - cr);
+    ctx.quadraticCurveTo(lx, by, lx + cr, by);
+    ctx.lineTo(lx + cr + arm, by);
     // Bottom-right
-    ctx.moveTo(x + w + pad - arm, y + h + pad);
-    ctx.lineTo(x + w + pad, y + h + pad);
-    ctx.lineTo(x + w + pad, y + h + pad - arm);
+    ctx.moveTo(rx - cr - arm, by);
+    ctx.lineTo(rx - cr, by);
+    ctx.quadraticCurveTo(rx, by, rx, by - cr);
+    ctx.lineTo(rx, by - cr - arm);
     ctx.stroke();
     ctx.restore();
   }
@@ -630,7 +640,7 @@ function drawCard(
     const keyW = codeW + 17;
     const keyH = 16;
     const keyY = y + 9;
-    roundRect(ctx, titleLeftX, keyY, keyW, keyH, 2.5);
+    roundRect(ctx, titleLeftX, keyY, keyW, keyH, 4);
     ctx.fillStyle = t.pillBg;
     ctx.fill();
     ctx.strokeStyle = t.divider;
@@ -738,10 +748,14 @@ function drawCard(
         const isBoundOverride = symName ? ce?.boundSymbols.includes(symName) : false;
 
         if (gate) {
+          ctx.save();
+          roundRect(ctx, x + 1, y + 1, w - 2, h - 2, R - 1);
+          ctx.clip();
           ctx.fillStyle = gate.pass ? t.passRowWash : t.failRowWash;
           ctx.fillRect(x + 1, curY - 2, w - 2, rowH - 1);
           ctx.fillStyle = t.divider;
           ctx.fillRect(x + 1, curY - 2, w - 2, 1);
+          ctx.restore();
         }
 
         let badgeLeftX = x + w - 12;
@@ -800,7 +814,7 @@ function drawCard(
             const tw = ctx.measureText(badgeLabel).width;
             const pw = tw + 12;
             const px = x + w - 11 - pw;
-            roundRect(ctx, px, curY + 1, pw, 17, 3);
+            roundRect(ctx, px, curY + 1, pw, 17, 4.5);
             ctx.fillStyle = t.pillBg;
             ctx.fill();
             ctx.strokeStyle = opts.isHovered ? t.pillHoverBorder : t.pillBorder;

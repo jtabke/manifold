@@ -565,7 +565,7 @@ export function drawRightBadge(
   const ph = 16;
   const px = rightX - pw;
   const py = centerY - ph / 2;
-  roundRect(ctx, px, py, pw, ph, 3);
+  roundRect(ctx, px, py, pw, ph, 4.5);
   ctx.fillStyle = bg;
   ctx.fill();
   if (border) {
