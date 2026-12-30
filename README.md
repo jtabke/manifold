@@ -30,9 +30,14 @@ Uncertainties written with `±` (e.g. `R_th = 1.2 ± 0.15 K/W`, `R_ds = 25 mOhm 
 
 ![Live Case Overlays and Pareto Trade Explorer](docs/images/live-cases-and-pareto.gif)
 
-- **Universal Malleability Primitives:** Any `Card` automatically plots `Value::AxisSeries` curves (`min()`, `max()`, `mean()`, `at()` flow across `Link`s into gates), renders allowlisted plugin SVG/PNG visual artifacts safely onto its `Base` plane via Canvas2D, and queries inline `Card.data` CSV tables via `lookup()` and `interp()` (authored transactionally via `Command::SetCardData`).
+- **Universal Malleability Primitives:** Any `Card` automatically plots `Value::AxisSeries` curves (`min()`, `max()`, `mean()`, `at()` flow across `Link`s into gates), renders allowlisted plugin SVG/PNG visual artifacts safely onto its `Base` plane via Canvas2D, and queries inline `Card.data` CSV tables via `lookup()` and `interp()` (authored transactionally via `Command::SetCardData`) — letting engineers and agents compose robotics drives, OTS BOM catalogs, transient ODEs, and 2D blueprints from the same 3 primitives.
+
+![Composable CSV Catalog, Correlated Uncertainty Drive Equations, and Live Transient ODE AxisSeries Curve](docs/images/malleable-primitives-live.gif)
+
 - **7 High-Contrast Themes & Typographic Math:** `Studio Slate` default plus 6 curated light/dark themes (WCAG AA), native Canvas2D math subscripts/superscripts (`Q_reject` → `Qᵣₑⱼₑ𝒸ₜ`, `m²`), and crisp monochrome inline SVG instrument chrome.
 - **Live Human + Agent Co-Engineering:** Connect any MCP agent to `manifoldd` for real-time **Proposal Diff** review (`Preview`, `Focus`, `Apply`, `Dismiss`) with per-session Bearer auth, localhost-only CORS, and atomic disk persistence.
+
+![Live Agent Proposal Diff Review with Canvas Preview and One-Click Apply](docs/images/agent-coengineering-live.gif)
 - **Out-of-Process Compute Plugin Cards:** Attach allowlisted local Python/native solvers to any `Card` tab (`TabFidelity::Plugin`), resolving live upstream inputs with SI unit verification and content-hash caching.
 
 ---
