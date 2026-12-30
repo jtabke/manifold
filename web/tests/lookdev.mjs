@@ -47,27 +47,26 @@ try {
   await page.waitForFunction(() => Boolean(window.__MANIFOLD__));
   await page.waitForTimeout(250);
 
-  // 1. Nominal Lunar Day (Schematic)
-  await page.screenshot({ path: path.join(outDir, "01-nominal.png") });
+  // 1. Light Drafting Theme — Nominal Lunar Day
+  await page.screenshot({ path: path.join(outDir, "01-light-nominal.png") });
 
-  // 2. 336h Night + Reactor-Out (N-1 failure) + Margin Lens
+  // 2. Dark Instrument Theme — 336h Night + Reactor-Out (Margin Lens)
+  await page.click("#btn-theme");
   await page.click('button[data-case-id="night-n1"]');
   await page.keyboard.press("z"); // Margin
   await page.waitForTimeout(150);
-  await page.screenshot({ path: path.join(outDir, "02-night-n1-margin.png") });
+  await page.screenshot({ path: path.join(outDir, "02-dark-night-n1.png") });
 
-  // 3. Provenance Lens + click on Power Bus card to highlight causal impact
+  // 3. Dark Instrument Theme — Select Thermal Radiator + Live On-Canvas Sweep Plot (P)
+  await page.click('button[data-case-id="nominal"]');
   await page.keyboard.press("z"); // Provenance
-  await page.mouse.click(520, 260);
-  await page.waitForTimeout(150);
-  await page.screenshot({ path: path.join(outDir, "03-provenance-impact.png") });
-
-  // 4. Compare Matrix drawer
   await page.keyboard.press("z"); // Time
   await page.keyboard.press("z"); // Schematic
-  await page.click("#btn-compare");
+  await page.mouse.click(1080, 360); // Select Thermal Radiator
+  await page.waitForTimeout(100);
+  await page.keyboard.press("p"); // Toggle live on-canvas Sweep Plot!
   await page.waitForTimeout(150);
-  await page.screenshot({ path: path.join(outDir, "04-compare.png") });
+  await page.screenshot({ path: path.join(outDir, "03-dark-sweep-plot.png") });
 
   console.log(`Lookdev screenshots written to ${outDir}`);
 } finally {

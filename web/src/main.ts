@@ -15,12 +15,14 @@ import {
   renderCanvas,
   type AlignGuides,
   type Camera,
+  type CardPlotData,
   type DraftLinkState,
   type GrabAxisState,
   type HitRegion,
   type PieMenuState,
   type ProbeHudState,
   type ShadingLens,
+  type ThemeMode,
 } from "./viewport/renderer.ts";
 
 const LENSES: ShadingLens[] = ["schematic", "margin", "provenance", "time"];
@@ -61,10 +63,12 @@ async function boot(): Promise<void> {
   const btnSpawn = document.getElementById("btn-spawn") as HTMLButtonElement;
   const btnFit = document.getElementById("btn-fit") as HTMLButtonElement;
   const btnHelp = document.getElementById("btn-help") as HTMLButtonElement;
+  const btnTheme = document.getElementById("btn-theme") as HTMLButtonElement;
   const helpPopover = document.getElementById("help-popover")!;
   const selectionBar = document.getElementById("selection-bar")!;
   const selAddLine = document.getElementById("sel-add-line") as HTMLButtonElement;
   const selAddTab = document.getElementById("sel-add-tab") as HTMLButtonElement;
+  const selPlot = document.getElementById("sel-plot") as HTMLButtonElement;
   const selMute = document.getElementById("sel-mute") as HTMLButtonElement;
   const selDup = document.getElementById("sel-dup") as HTMLButtonElement;
   const selDel = document.getElementById("sel-del") as HTMLButtonElement;
@@ -82,9 +86,13 @@ async function boot(): Promise<void> {
   let hoveredCardId: string | null = null;
   let impact: ImpactGraph | null = null;
   let activeTag: string | null = null;
+  let theme: ThemeMode = "light";
   let lensIdx = 0;
   let inkMode = false;
   let blinkActive = false;
+  let hoverPreviewCase: string | null = null;
+  const plotEnabledCards = new Set<string>();
+  const cardPlots = new Map<string, CardPlotData>();
   let marquee: Rect | null = null;
   let draftLink: DraftLinkState | null = null;
   let grabAxis: GrabAxisState | null = null;
@@ -142,9 +150,99 @@ async function boot(): Promise<void> {
       impact = null;
     }
     syncMediaImages();
+    recomputeCardPlots();
     renderHud();
     if (!compareDrawer.classList.contains("hidden")) renderCompareTable();
     scheduleDraw();
+  }
+
+  function recomputeCardPlots(): void {
+    cardPlots.clear();
+    for (const cardId of plotEnabledCards) {
+      const card = doc.cards[cardId];
+      const ce = snap.cards[cardId];
+      if (!card?.model || !ce) continue;
+      const tabId = ce.activeTab ?? card.model.activeTab;
+      const tab = card.model.tabs.find((t) => t.id === tabId) ?? card.model.tabs[0];
+      if (!tab) continue;
+
+      // Pick primary derived output on this card (prefer gate LHS, then last derived symbol)
+      let outSym: string | null = null;
+      let limitY: number | undefined;
+      let limitOp: "<=" | ">=" | undefined;
+      for (const line of tab.lines) {
+        const gm = line.match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(<=|>=)\s*(-?[\d.]+)/);
+        if (gm) {
+          outSym = gm[1];
+          limitOp = gm[2] as "<=" | ">=";
+          limitY = Number(gm[3]);
+          break;
+        }
+      }
+      if (!outSym) {
+        for (const line of tab.lines) {
+          const m = line.match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|=)/);
+          if (m && !LITERAL_SCRUB_RE.test(line)) outSym = m[1];
+        }
+      }
+
+      // Collect tunable literal inputs on this card and pick the highest-sensitivity driver!
+      const candidates: { sym: string; baseNum: number; unit: string }[] = [];
+      for (const line of tab.lines) {
+        const m = line.match(LITERAL_SCRUB_RE);
+        if (!m) continue;
+        const sym = m[1];
+        if (card.model.symbols[sym]?.lock === "sacred") continue;
+        const n = Number(m[3]);
+        if (Number.isFinite(n)) {
+          candidates.push({ sym, baseNum: n, unit: (m[6] ?? "").trim() || "1" });
+        }
+      }
+      if (candidates.length === 0) continue;
+
+      let chosen = candidates[0];
+      if (outSym && candidates.length > 1) {
+        const sens = engine.sensitivity(card.id, outSym);
+        const bySym = new Map(
+          sens.filter((s) => s.inputCardId === card.id).map((s) => [s.inputSymbol, Math.abs(s.elasticity)]),
+        );
+        chosen = candidates.reduce((best, cur) =>
+          (bySym.get(cur.sym) ?? 0) > (bySym.get(best.sym) ?? 0) ? cur : best,
+        );
+      }
+      const inputSym = chosen.sym;
+      const baseNum = chosen.baseNum;
+      const inputUnit = chosen.unit;
+      const outLabel = outSym ?? inputSym;
+      const outKey = `${card.id}.${outLabel}`;
+
+      const span = Math.max(Math.abs(baseNum) * 0.45, 5);
+      const minX = Math.max(1e-3, baseNum - span);
+      const maxX = baseNum + span;
+      const sw = engine.sweep(card.id, inputSym, minX, maxX, 25);
+      const exactKey = `${card.name} · ${outLabel}`;
+      const rawVal =
+        sw.series[exactKey] ??
+        sw.series[outKey] ??
+        Object.entries(sw.series).find(([k]) => k.endsWith(` · ${outLabel}`) || k.endsWith(`.${outLabel}`))?.[1] ??
+        Object.values(sw.series)[0];
+      const ys = rawVal && rawVal.kind === "axisSeries" ? rawVal.values : null;
+      if (!ys || ys.length < 2) continue;
+
+      cardPlots.set(card.id, {
+        inputCardId: card.id,
+        inputSymbol: inputSym,
+        inputUnit: sw.inputUnit || inputUnit,
+        outputLabel: outLabel,
+        xs: sw.xValues,
+        ys,
+        currentX: baseNum,
+        minX,
+        maxX,
+        limitY,
+        limitOp,
+      });
+    }
   }
 
   function syncMediaImages(): void {
@@ -165,16 +263,50 @@ async function boot(): Promise<void> {
   function renderHud(): void {
     casePillsEl.innerHTML = "";
     const activeCaseId = snap.activeCases[0] ?? doc.cases[0]?.id;
+    const compareSummary = doc.cases.length > 0 ? engine.compareCases() : null;
+    const colById = new Map(compareSummary?.columns.map((col) => [col.caseId, col]) ?? []);
     for (const c of doc.cases) {
       const btn = document.createElement("button");
       btn.className = `pill-btn${c.id === activeCaseId ? " active" : ""}`;
-      btn.textContent = c.status === "proposed" ? `★ ${c.name}` : c.name;
+      const col = colById.get(c.id);
+      const dotCls =
+        col && col.totalGates > 0
+          ? col.passingGates === col.totalGates
+            ? "pass"
+            : "fail"
+          : "neutral";
+      const label = c.status === "proposed" ? `★ ${c.name}` : c.name;
+      btn.innerHTML = `<span class="case-dot ${dotCls}"></span>${escapeHtml(label)}`;
       btn.dataset.caseId = c.id;
       btn.title =
         c.status === "proposed"
-          ? "Click to view · Right-click to Adopt or Delete"
-          : "Click to view · Right-click to Delete";
+          ? "Hover to preview · Click to switch · Right-click to Adopt/Delete"
+          : "Hover to preview · Click to switch · Right-click to Delete";
+      btn.onmouseenter = () => {
+        if (c.id === activeCaseId || blinkActive) return;
+        hoverPreviewCase = c.id;
+        baselineSnap = snap;
+        snap = engine.evaluateActive([c.id]);
+        blinkActive = true;
+        blinkEl.textContent = `PREVIEW: ${c.name}`;
+        blinkEl.classList.remove("hidden");
+        scheduleDraw();
+      };
+      btn.onmouseleave = () => {
+        if (hoverPreviewCase !== c.id) return;
+        hoverPreviewCase = null;
+        blinkActive = false;
+        if (baselineSnap) snap = baselineSnap;
+        baselineSnap = null;
+        blinkEl.textContent = "BLINK COMPARE";
+        blinkEl.classList.add("hidden");
+        scheduleDraw();
+      };
       btn.onclick = () => {
+        hoverPreviewCase = null;
+        blinkActive = false;
+        baselineSnap = null;
+        blinkEl.textContent = "BLINK COMPARE";
         engine.dispatch({
           expectedRevision: engine.revision(),
           commands: [{ op: "setActiveCases", caseIds: [c.id] }],
@@ -290,6 +422,7 @@ async function boot(): Promise<void> {
         snap,
         baselineSnap,
         camera,
+        theme,
         selectedCardIds,
         selectedLinkId,
         hoveredCardId,
@@ -303,6 +436,7 @@ async function boot(): Promise<void> {
         grabAxis,
         alignGuides,
         proposalCardIds,
+        cardPlots,
         pieMenu,
         probe,
         scrubLabel,
@@ -1242,6 +1376,20 @@ async function boot(): Promise<void> {
       scheduleDraw();
       return;
     }
+    if (e.key.toLowerCase() === "t" && !e.metaKey && !e.ctrlKey) {
+      theme = theme === "light" ? "dark" : "light";
+      document.documentElement.dataset.theme = theme;
+      scheduleDraw();
+      return;
+    }
+    if (e.key.toLowerCase() === "p" && !e.metaKey && !e.ctrlKey && selectedCardIds.size === 1) {
+      const id = Array.from(selectedCardIds)[0];
+      if (plotEnabledCards.has(id)) plotEnabledCards.delete(id);
+      else plotEnabledCards.add(id);
+      recomputeCardPlots();
+      scheduleDraw();
+      return;
+    }
     if (e.key.toLowerCase() === "f" && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       fitCameraToCards(selectedCardIds.size > 0 ? Array.from(selectedCardIds) : undefined);
@@ -1458,6 +1606,19 @@ async function boot(): Promise<void> {
   };
   btnHelp.onclick = () => {
     helpPopover.classList.toggle("hidden");
+  };
+  btnTheme.onclick = () => {
+    theme = theme === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = theme;
+    scheduleDraw();
+  };
+  selPlot.onclick = () => {
+    const id = Array.from(selectedCardIds)[0];
+    if (!id) return;
+    if (plotEnabledCards.has(id)) plotEnabledCards.delete(id);
+    else plotEnabledCards.add(id);
+    recomputeCardPlots();
+    scheduleDraw();
   };
   selAddLine.onclick = () => {
     const id = Array.from(selectedCardIds)[0];
