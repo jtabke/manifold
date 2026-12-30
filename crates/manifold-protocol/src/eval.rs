@@ -266,7 +266,8 @@ pub struct ParetoCandidate {
     pub passing_gates: u32,
     pub total_gates: u32,
     pub worst_margin_pct: f64,
-    pub total_mass_kg: f64,
+    pub objective_value: f64,
+    pub objective_formatted: String,
     #[serde(default)]
     pub overrides: BTreeMap<String, String>,
     #[serde(default)]
@@ -292,6 +293,9 @@ pub struct ShadowPriceDriver {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ParetoResult {
+    pub objective_symbol: String,
+    pub objective_unit: String,
+    pub available_objectives: Vec<String>,
     pub baseline: ParetoCandidate,
     pub frontier: Vec<ParetoCandidate>,
     pub evaluated_count: u32,

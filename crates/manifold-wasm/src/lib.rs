@@ -250,14 +250,22 @@ impl WasmEngine {
     }
 
     #[wasm_bindgen(js_name = paretoExploreJson)]
-    pub fn pareto_explore_json(&self, case_ids_json: Option<String>) -> Result<String, JsValue> {
+    pub fn pareto_explore_json(
+        &self,
+        case_ids_json: Option<String>,
+        objective_symbol: Option<String>,
+    ) -> Result<String, JsValue> {
         let parsed: Option<Vec<CaseId>> = match case_ids_json {
             Some(s) if !s.trim().is_empty() => {
                 Some(serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?)
             }
             _ => None,
         };
-        let res = pareto_explore(self.graph.document(), parsed.as_deref());
+        let res = pareto_explore(
+            self.graph.document(),
+            parsed.as_deref(),
+            objective_symbol.as_deref(),
+        );
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 

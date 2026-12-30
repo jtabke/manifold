@@ -320,19 +320,29 @@ export const FONT_MONO_SEMIBOLD = '600 11.5px "JetBrains Mono", "SF Mono", ui-mo
 export const FONT_MONO_ITALIC = 'italic 400 11.5px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
 export const FONT_MONO_BOLD = '600 10.5px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
 
+const TAG_PALETTE = [
+  "#5ca8ff",
+  "#14b8a6",
+  "#f59e0b",
+  "#a78bfa",
+  "#ec4899",
+  "#22c55e",
+  "#fb923c",
+  "#38bdf8",
+];
+
 export function subsystemCode(tags: string[]): string | null {
-  if (tags.includes("thermal")) return "THM";
-  if (tags.includes("power")) return "PWR";
-  if (tags.includes("habitat")) return "HAB";
-  if (tags.length > 0) return tags[0].slice(0, 3).toUpperCase();
-  return null;
+  const first = tags[0]?.trim();
+  if (!first) return null;
+  return first.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase() || null;
 }
 
 export function subsystemAccent(tags: string[]): string {
-  if (tags.includes("thermal")) return "#06b6d4";
-  if (tags.includes("power")) return "#f59e0b";
-  if (tags.includes("habitat")) return "#6366f1";
-  return "#64748b";
+  const first = tags[0]?.trim();
+  if (!first) return "#64748b";
+  let h = 0;
+  for (let i = 0; i < first.length; i++) h = (h * 31 + first.charCodeAt(i)) >>> 0;
+  return TAG_PALETTE[h % TAG_PALETTE.length];
 }
 
 export function truncateToWidth(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {

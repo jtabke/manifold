@@ -2,4 +2,4 @@
 import type { ParetoCandidate } from "./ParetoCandidate";
 import type { ShadowPriceDriver } from "./ShadowPriceDriver";
 
-export type ParetoResult = { baseline: ParetoCandidate, frontier: Array<ParetoCandidate>, evaluatedCount: number, shadowPrices: Array<ShadowPriceDriver>, };
+export type ParetoResult = { objectiveSymbol: string, objectiveUnit: string, availableObjectives: Array<string>, baseline: ParetoCandidate, frontier: Array<ParetoCandidate>, evaluatedCount: number, shadowPrices: Array<ShadowPriceDriver>, };

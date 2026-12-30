@@ -564,7 +564,8 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                     Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
                 }
                 "pareto" => {
-                    let res = manifold_eval::pareto_explore(ctx.engine.document(), case_ids.as_deref());
+                    let obj = args.get("symbol").and_then(JsonValue::as_str);
+                    let res = manifold_eval::pareto_explore(ctx.engine.document(), case_ids.as_deref(), obj);
                     Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
                 }
                 "solve_for" => {

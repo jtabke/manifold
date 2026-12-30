@@ -1096,7 +1096,29 @@ kbd {
 .pareto-sub {
   font-size: 10.5px;
   color: var(--muted);
-  margin-top: 1px;
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.pareto-obj-select {
+  appearance: auto;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 4px;
+  cursor: pointer;
+}
+
+.pareto-obj-select:focus {
+  outline: none;
+  border-color: var(--accent);
 }
 
 .pareto-chart-wrap {

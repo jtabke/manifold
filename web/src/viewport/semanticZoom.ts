@@ -10,8 +10,8 @@ import type {
 import {
   compactValueText,
   drawFormattedMath,
-  formatCompactSi,
-  parseMetricValue,
+  formatScaledUnit,
+  parseAnyQuantity,
   shortModuleName,
 } from "./mathFormat.ts";
 import type { CardPlotData } from "./overlays.ts";
@@ -123,25 +123,34 @@ export function computeSubsystemHulls(
 }
 
 function computeHullBudgetSummary(hull: SubsystemHull, doc: Document, snap: EvaluatedSnapshot): string {
-  let maxPowerW = 0;
-  let totalMassKg = 0;
+  // Domain-agnostic rollup: sum any symbol marked `rollup: "sum"`, and track peak non-rollup unit
+  const rollupByUnit = new Map<string, number>();
+  const peakByUnit = new Map<string, number>();
   for (const cid of hull.cardIds) {
     const ce = snap.cards[cid];
-    if (!ce) continue;
     const card = doc.cards[cid];
+    if (!ce || card?.muted || ce.status.state === "muted") continue;
     for (const [sym, ev] of Object.entries(ce.symbols)) {
-      const parsed = parseMetricValue(ev.formatted);
-      if (!parsed) continue;
-      if (parsed.kind === "mass" && (sym === "mass" || card?.model?.symbols[sym]?.rollup === "sum")) {
-        totalMassKg += parsed.si;
-      } else if (parsed.kind === "power") {
-        maxPowerW = Math.max(maxPowerW, parsed.si);
+      const parsed = parseAnyQuantity(ev.formatted);
+      if (!parsed || !parsed.baseUnit) continue;
+      if (card?.model?.symbols[sym]?.rollup === "sum") {
+        rollupByUnit.set(parsed.baseUnit, (rollupByUnit.get(parsed.baseUnit) ?? 0) + parsed.value);
+      } else {
+        peakByUnit.set(parsed.baseUnit, Math.max(peakByUnit.get(parsed.baseUnit) ?? 0, parsed.value));
       }
     }
   }
   const parts: string[] = [];
-  if (maxPowerW > 0) parts.push(formatCompactSi("power", maxPowerW));
-  if (totalMassKg > 0) parts.push(formatCompactSi("mass", totalMassKg));
+  for (const [u, v] of peakByUnit.entries()) {
+    if (!rollupByUnit.has(u) && v > 0) {
+      parts.push(formatScaledUnit(v, u));
+      break;
+    }
+  }
+  for (const [u, v] of rollupByUnit.entries()) {
+    if (v > 0) parts.push(formatScaledUnit(v, u));
+    if (parts.length >= 2) break;
+  }
   return parts.join(" · ");
 }
 
@@ -414,8 +423,9 @@ export function drawSubsystemFlowBundles(
   type Side = "left" | "right" | "top" | "bottom";
   interface Bundle {
     key: string; fromTag: string; toTag: string; linkIds: string[]; count: number; hasError: boolean;
-    allMuted: boolean; sampleLabel: string | null; sumPowerW: number; powerCount: number;
-    sumMassKg: number; massCount: number; fromSide: Side; toSide: Side; crossesOther: boolean;
+    allMuted: boolean; sampleLabel: string | null;
+    unitSums: Map<string, { sum: number; count: number }>;
+    fromSide: Side; toSide: Side; crossesOther: boolean;
   }
 
   const bundlesMap = new Map<string, Bundle>();
@@ -441,7 +451,7 @@ export function drawSubsystemFlowBundles(
       const toSide: Side = crossesOther ? "top" : Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "left" : "right") : (dy >= 0 ? "top" : "bottom");
       entry = {
         key, fromTag: ft, toTag: tt, linkIds: [], count: 0, hasError: false, allMuted: true,
-        sampleLabel: null, sumPowerW: 0, powerCount: 0, sumMassKg: 0, massCount: 0, fromSide, toSide, crossesOther,
+        sampleLabel: null, unitSums: new Map(), fromSide, toSide, crossesOther,
       };
       bundlesMap.set(key, entry);
     }
@@ -459,9 +469,13 @@ export function drawSubsystemFlowBundles(
       entry.hasError = true;
     }
     if (!linkInactive && le?.formatted && le.formatted !== "—") {
-      const parsed = parseMetricValue(le.formatted);
-      if (parsed?.kind === "power") { entry.sumPowerW += parsed.si; entry.powerCount++; }
-      else if (parsed?.kind === "mass") { entry.sumMassKg += parsed.si; entry.massCount++; }
+      const parsed = parseAnyQuantity(le.formatted);
+      if (parsed && parsed.baseUnit) {
+        const cur = entry.unitSums.get(parsed.baseUnit) ?? { sum: 0, count: 0 };
+        cur.sum += parsed.value;
+        cur.count++;
+        entry.unitSums.set(parsed.baseUnit, cur);
+      }
       if (!entry.sampleLabel) entry.sampleLabel = compactValueText(le.formatted).split("±")[0].trim();
     }
   }
@@ -560,13 +574,20 @@ export function drawSubsystemFlowBundles(
     ctx.fill();
     ctx.restore();
 
-    const text = b.allMuted
-      ? "0 W"
-      : b.powerCount === b.count && b.powerCount > 0 ? formatCompactSi("power", b.sumPowerW)
-      : b.massCount === b.count && b.massCount > 0 ? formatCompactSi("mass", b.sumMassKg)
-      : b.count === 1 && b.sampleLabel ? b.sampleLabel
-      : b.powerCount > 0 ? `${formatCompactSi("power", b.sumPowerW)} · ${b.count}`
-      : `${b.count} flows`;
+    let text: string;
+    if (b.allMuted) {
+      text = "0";
+    } else if (b.unitSums.size === 1) {
+      const [[unit, agg]] = Array.from(b.unitSums.entries());
+      text = formatScaledUnit(agg.sum, unit);
+    } else if (b.count === 1 && b.sampleLabel) {
+      text = b.sampleLabel;
+    } else if (b.unitSums.size > 1) {
+      const top = Array.from(b.unitSums.entries()).sort((a, c) => c[1].count - a[1].count)[0];
+      text = `${formatScaledUnit(top[1].sum, top[0])} · ${b.count}`;
+    } else {
+      text = `${b.count} flows`;
+    }
     placedPills.push({
       x: labelPt.x, y: labelPt.y, text, key: b.key, linkIds: b.linkIds,
       isHighlighted: hi, stroke, allMuted: b.allMuted,

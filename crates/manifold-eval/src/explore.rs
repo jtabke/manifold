@@ -369,12 +369,58 @@ pub fn solve_for(
 }
 
 /// Multi-objective Pareto frontier explorer + shadow-price driver analysis.
-/// Searches discrete subsystem load-shedding, asset redundancy (`active_counts`),
-/// alternate `Card` tabs, and top tunable scalar levers, returning non-dominated
-/// `Case` overlays and 3 named Archetypes (*Minimalist*, *Balanced*, *Fortress*).
-pub fn pareto_explore(doc: &Document, case_ids: Option<&[CaseId]>) -> ParetoResult {
+/// Domain-agnostic: automatically discovers rolled-up objectives (or uses `objective_symbol`),
+/// searches discrete subsystem load-shedding, asset redundancy (`active_counts`), alternate
+/// `Card` tabs, and continuous tunable scalar knobs, returning non-dominated `Case` overlays.
+pub fn pareto_explore(
+    doc: &Document,
+    case_ids: Option<&[CaseId]>,
+    objective_symbol: Option<&str>,
+) -> ParetoResult {
     let active = case_ids.unwrap_or(&doc.active_cases);
     let plugins = PluginResultStore::default();
+    let base_eval = evaluate_core(doc, active, None, &plugins, 0, 1);
+
+    // 0. Discover available domain-agnostic objectives (all `rollup: sum` symbols first, then common evaluated symbols)
+    let mut rollup_syms: Vec<String> = Vec::new();
+    let mut other_syms: Vec<String> = Vec::new();
+    for card in doc.cards.values() {
+        if let Some(m) = &card.model {
+            for (sym, meta) in &m.symbols {
+                if meta.rollup.is_some() && !rollup_syms.contains(sym) {
+                    rollup_syms.push(sym.clone());
+                }
+            }
+        }
+    }
+    for val_map in base_eval.raw_card_values.values() {
+        for sym in val_map.keys() {
+            if !rollup_syms.contains(sym) && !other_syms.contains(sym) {
+                other_syms.push(sym.clone());
+            }
+        }
+    }
+    rollup_syms.sort();
+    other_syms.sort();
+    let mut available_objectives = rollup_syms.clone();
+    available_objectives.extend(other_syms.into_iter().take(6));
+
+    let obj_sym = objective_symbol
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| available_objectives.first().cloned())
+        .unwrap_or_else(|| "total".to_string());
+
+    // Determine canonical reading unit of the chosen objective from baseline
+    let mut obj_dim = manifold_units::Dimension::SCALAR;
+    let mut obj_unit = String::new();
+    for val_map in base_eval.raw_card_values.values() {
+        if let Some(&q) = val_map.get(&obj_sym) {
+            obj_dim = q.dimension;
+            obj_unit = reading_unit(q);
+            break;
+        }
+    }
 
     let eval_overlay = |id: String,
                         summary: String,
@@ -415,14 +461,16 @@ pub fn pareto_explore(doc: &Document, case_ids: Option<&[CaseId]>) -> ParetoResu
             worst_margin = 0.0;
         }
 
-        // Sum rolled-up mass across non-muted cards (accounting for extra hardware when active_count > installed count)
-        let mut total_mass_kg = 0.0;
+        // Domain-agnostic objective aggregation across non-muted cards
+        let mut obj_sum = 0.0;
+        let mut found_dim = obj_dim;
         for (cid, val_map) in &ev.raw_card_values {
             if muted_cards.contains(cid) || doc.cards.get(cid).map(|c| c.muted).unwrap_or(false) {
                 continue;
             }
-            if let Some(&q) = val_map.get("mass") {
-                if q.dimension == manifold_units::Dimension::MASS && q.value.is_finite() {
+            if let Some(&q) = val_map.get(&obj_sym) {
+                if q.value.is_finite() {
+                    found_dim = q.dimension;
                     let installed = doc.cards.get(cid).map(|c| c.count.max(1.0)).unwrap_or(1.0);
                     let active_c = active_counts.get(cid).copied().unwrap_or(installed);
                     let scale = if active_c > installed {
@@ -430,10 +478,15 @@ pub fn pareto_explore(doc: &Document, case_ids: Option<&[CaseId]>) -> ParetoResu
                     } else {
                         1.0
                     };
-                    total_mass_kg += q.value * scale;
+                    obj_sum += q.value * scale;
                 }
             }
         }
+        let obj_qty = Quantity {
+            value: obj_sum,
+            dimension: found_dim,
+            absolute: false,
+        };
 
         ParetoCandidate {
             id,
@@ -442,7 +495,8 @@ pub fn pareto_explore(doc: &Document, case_ids: Option<&[CaseId]>) -> ParetoResu
             passing_gates: ev.snapshot.passing_gates,
             total_gates: ev.snapshot.total_gates,
             worst_margin_pct: (worst_margin * 10.0).round() / 10.0,
-            total_mass_kg: total_mass_kg.round(),
+            objective_value: (obj_sum * 100.0).round() / 100.0,
+            objective_formatted: display(obj_qty, None),
             overrides,
             tab_selections,
             muted_cards,
@@ -459,231 +513,15 @@ pub fn pareto_explore(doc: &Document, case_ids: Option<&[CaseId]>) -> ParetoResu
         BTreeMap::new(),
     );
 
-    // 1. Discover discrete levers: subsystems (for load-shedding), countable assets, alternate tabs
-    let mut sub_cards: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut countable: Vec<(String, String, f64)> = Vec::new();
-    let mut alt_tabs: Vec<(String, String, String, String)> = Vec::new();
-    for (cid, card) in &doc.cards {
-        if let Some(tag) = card.tags.first() {
-            sub_cards.entry(tag.clone()).or_default().push(cid.clone());
-        }
-        if card.count >= 2.0 {
-            countable.push((cid.clone(), card.name.clone(), card.count));
-        }
-        if let Some(m) = &card.model {
-            for t in &m.tabs {
-                if t.id != m.active_tab {
-                    alt_tabs.push((cid.clone(), card.name.clone(), t.id.clone(), t.name.clone()));
-                }
-            }
-        }
-    }
-
-    // Check active counts already overridden by active cases
-    let mut cur_counts: BTreeMap<String, f64> = BTreeMap::new();
-    for cid in active {
-        if let Some(k) = doc.cases.iter().find(|c| &c.id == cid) {
-            for (card_id, &cnt) in &k.active_counts {
-                cur_counts.insert(card_id.clone(), cnt);
-            }
-        }
-    }
-
-    let mut all_candidates: Vec<ParetoCandidate> = vec![baseline.clone()];
-    let mut cid_seq = 1u32;
-
-    // Candidate family A: Shed individual non-power subsystems (e.g. ISRU, COMMS)
-    let sheddable_subs: Vec<(String, Vec<String>)> = sub_cards
-        .iter()
-        .filter(|(tag, ids)| tag.as_str() != "power" && tag.as_str() != "thermal" && ids.len() >= 2)
-        .map(|(t, ids)| (t.clone(), ids.clone()))
-        .collect();
-
-    for (tag, ids) in &sheddable_subs {
-        all_candidates.push(eval_overlay(
-            format!("p-{cid_seq}"),
-            format!("Shed {}", tag.to_uppercase()),
-            BTreeMap::new(),
-            BTreeMap::new(),
-            ids.clone(),
-            BTreeMap::new(),
-        ));
-        cid_seq += 1;
-    }
-
-    // Candidate family B: Restore / uprate countable assets (e.g. FSP 3->4 or 4->5, Radiator 2->3)
-    let mut count_options: Vec<(String, String, f64)> = Vec::new();
-    for (card_id, name, installed) in &countable {
-        let cur = cur_counts.get(card_id).copied().unwrap_or(*installed);
-        let short = name.split_whitespace().next().unwrap_or(card_id).to_string();
-        if cur < *installed {
-            count_options.push((card_id.clone(), format!("{short} {}×", *installed as u32), *installed));
-        }
-        count_options.push((card_id.clone(), format!("{short} {}×", (*installed + 1.0) as u32), *installed + 1.0));
-    }
-    count_options.truncate(6);
-
-    for (card_id, label, cnt) in &count_options {
-        let mut ac = BTreeMap::new();
-        ac.insert(card_id.clone(), *cnt);
-        all_candidates.push(eval_overlay(
-            format!("p-{cid_seq}"),
-            label.clone(),
-            BTreeMap::new(),
-            BTreeMap::new(),
-            Vec::new(),
-            ac,
-        ));
-        cid_seq += 1;
-    }
-
-    // Candidate family C: Alternate Card tabs
-    for (card_id, name, tab_id, tab_name) in alt_tabs.iter().take(4) {
-        let mut ts = BTreeMap::new();
-        ts.insert(card_id.clone(), tab_id.clone());
-        let short = name.split_whitespace().next().unwrap_or(card_id);
-        all_candidates.push(eval_overlay(
-            format!("p-{cid_seq}"),
-            format!("{short}: {tab_name}"),
-            BTreeMap::new(),
-            ts,
-            Vec::new(),
-            BTreeMap::new(),
-        ));
-        cid_seq += 1;
-    }
-
-    // Candidate family D: Cross-combinations (Shed subsystem + Asset count boost, and Pairwise asset boosts)
-    for (tag, ids) in sheddable_subs.iter().take(3) {
-        for (card_id, label, cnt) in count_options.iter().take(4) {
-            let mut ac = BTreeMap::new();
-            ac.insert(card_id.clone(), *cnt);
-            all_candidates.push(eval_overlay(
-                format!("p-{cid_seq}"),
-                format!("Shed {} + {label}", tag.to_uppercase()),
-                BTreeMap::new(),
-                BTreeMap::new(),
-                ids.clone(),
-                ac,
-            ));
-            cid_seq += 1;
-        }
-    }
-    for i in 0..count_options.len() {
-        for j in (i + 1)..count_options.len() {
-            if count_options[i].0 == count_options[j].0 {
-                continue;
-            }
-            let mut ac = BTreeMap::new();
-            ac.insert(count_options[i].0.clone(), count_options[i].2);
-            ac.insert(count_options[j].0.clone(), count_options[j].2);
-            all_candidates.push(eval_overlay(
-                format!("p-{cid_seq}"),
-                format!("{} + {}", count_options[i].1, count_options[j].1),
-                BTreeMap::new(),
-                BTreeMap::new(),
-                Vec::new(),
-                ac,
-            ));
-            cid_seq += 1;
-        }
-    }
-
-    let evaluated_count = all_candidates.len() as u32;
-
-    // 2. Non-dominated Pareto filtering (maximize pass_ratio & worst_margin_pct, minimize total_mass_kg)
-    let pass_ratio = |c: &ParetoCandidate| -> f64 {
-        if c.total_gates == 0 {
-            1.0
-        } else {
-            (c.passing_gates as f64) / (c.total_gates as f64)
-        }
-    };
-    let mut frontier: Vec<ParetoCandidate> = Vec::new();
-    for (i, a) in all_candidates.iter().enumerate() {
-        let ra = pass_ratio(a);
-        let dominated = all_candidates.iter().enumerate().any(|(j, b)| {
-            if i == j {
-                return false;
-            }
-            let rb = pass_ratio(b);
-            let ge_all = rb >= ra - 1e-6
-                && b.worst_margin_pct >= a.worst_margin_pct - 1e-6
-                && b.total_mass_kg <= a.total_mass_kg + 1e-6;
-            let gt_any = rb > ra + 1e-6
-                || b.worst_margin_pct > a.worst_margin_pct + 0.5
-                || b.total_mass_kg < a.total_mass_kg - 1.0;
-            ge_all && gt_any
-        });
-        if !dominated {
-            // Deduplicate identical objective points
-            let dup = frontier.iter().any(|f| {
-                f.passing_gates == a.passing_gates
-                    && f.total_gates == a.total_gates
-                    && (f.worst_margin_pct - a.worst_margin_pct).abs() < 0.5
-                    && (f.total_mass_kg - a.total_mass_kg).abs() < 1.0
-            });
-            if !dup {
-                frontier.push(a.clone());
-            }
-        }
-    }
-    frontier.sort_by(|a, b| {
-        a.total_mass_kg
-            .partial_cmp(&b.total_mass_kg)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| {
-                b.worst_margin_pct
-                    .partial_cmp(&a.worst_margin_pct)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-    });
-    frontier.truncate(12);
-
-    // 3. Tag 3 intuitive Archetypes on the Pareto frontier
-    if !frontier.is_empty() {
-        // Minimalist Survival: lowest mass among highest pass-rate points (or first point)
-        let min_idx = 0;
-        frontier[min_idx].archetype = Some("Minimalist Survival".to_string());
-
-        // High-Margin Fortress: highest worst_margin_pct (tie-break highest passing_gates)
-        if let Some((fort_idx, _)) = frontier.iter().enumerate().max_by(|(_, a), (_, b)| {
-            pass_ratio(a)
-                .partial_cmp(&pass_ratio(b))
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| {
-                    a.worst_margin_pct
-                        .partial_cmp(&b.worst_margin_pct)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-        }) {
-            if fort_idx != min_idx {
-                frontier[fort_idx].archetype = Some("High-Margin Fortress".to_string());
-            }
-            // Balanced Workhorse: middle knee if >= 3 frontier points
-            if frontier.len() >= 3 {
-                let mid = frontier.len() / 2;
-                if frontier[mid].archetype.is_none() {
-                    frontier[mid].archetype = Some("Balanced Workhorse".to_string());
-                }
-            }
-        }
-    }
-
-    // 4. Shadow-Price Drivers: compute top sensitivities across failing/tightest gates
-    let base_eval = evaluate_core(doc, active, None, &plugins, 0, 1);
+    // 1. Discover shadow-price drivers FIRST (guides continuous tunable knob exploration!)
     let mut binding_targets: Vec<(String, String, f64)> = Vec::new();
     for (cid, ce) in &base_eval.snapshot.cards {
-        if let Some(worst_g) = ce
-            .gates
-            .iter()
-            .min_by(|a, b| {
-                a.margin_pct
-                    .unwrap_or(0.0)
-                    .partial_cmp(&b.margin_pct.unwrap_or(0.0))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-        {
+        if let Some(worst_g) = ce.gates.iter().min_by(|a, b| {
+            a.margin_pct
+                .unwrap_or(0.0)
+                .partial_cmp(&b.margin_pct.unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) {
             let m = worst_g.margin_pct.unwrap_or(0.0);
             if !worst_g.pass || m < 15.0 {
                 if let Some(sym) = ce.symbols.keys().next() {
@@ -702,7 +540,10 @@ pub fn pareto_explore(doc: &Document, case_ids: Option<&[CaseId]>) -> ParetoResu
             .get(target_cid)
             .map(|c| c.name.clone())
             .unwrap_or_else(|| target_cid.clone());
-        for s in sensitivity(doc, target_cid, target_sym, case_ids).into_iter().take(4) {
+        for s in sensitivity(doc, target_cid, target_sym, case_ids)
+            .into_iter()
+            .take(4)
+        {
             let score = s.elasticity.abs();
             if score < 1e-4 {
                 continue;
@@ -743,10 +584,353 @@ pub fn pareto_explore(doc: &Document, case_ids: Option<&[CaseId]>) -> ParetoResu
     });
     shadow_prices.truncate(5);
 
+    // 2. Discover domain-agnostic discrete + continuous levers from graph primitives
+    let mut sub_cards: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut countable: Vec<(String, String, f64)> = Vec::new();
+    let mut alt_tabs: Vec<(String, String, String, String)> = Vec::new();
+    for (cid, card) in &doc.cards {
+        if let Some(tag) = card.tags.first() {
+            sub_cards.entry(tag.clone()).or_default().push(cid.clone());
+        }
+        if card.count >= 2.0 {
+            countable.push((cid.clone(), card.name.clone(), card.count));
+        }
+        if let Some(m) = &card.model {
+            for t in &m.tabs {
+                if t.id != m.active_tab {
+                    alt_tabs.push((cid.clone(), card.name.clone(), t.id.clone(), t.name.clone()));
+                }
+            }
+        }
+    }
+
+    let mut cur_counts: BTreeMap<String, f64> = BTreeMap::new();
+    for cid in active {
+        if let Some(k) = doc.cases.iter().find(|c| &c.id == cid) {
+            for (card_id, &cnt) in &k.active_counts {
+                cur_counts.insert(card_id.clone(), cnt);
+            }
+        }
+    }
+
+    let mut all_candidates: Vec<ParetoCandidate> = vec![baseline.clone()];
+    let mut cid_seq = 1u32;
+
+    // Family A: Shed any non-sacred subsystem (determined purely by lock != sacred, never hardcoded names!)
+    let sheddable_subs: Vec<(String, Vec<String>)> = sub_cards
+        .iter()
+        .filter(|(_, ids)| {
+            ids.len() >= 2
+                && !ids.iter().any(|id| {
+                    doc.cards
+                        .get(id)
+                        .and_then(|c| c.model.as_ref())
+                        .map(|m| {
+                            m.symbols
+                                .values()
+                                .any(|s| s.lock == manifold_protocol::SymbolLock::Sacred)
+                        })
+                        .unwrap_or(false)
+                })
+        })
+        .map(|(t, ids)| (t.clone(), ids.clone()))
+        .collect();
+
+    for (tag, ids) in &sheddable_subs {
+        all_candidates.push(eval_overlay(
+            format!("p-{cid_seq}"),
+            format!("Shed {}", tag.to_uppercase()),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            ids.clone(),
+            BTreeMap::new(),
+        ));
+        cid_seq += 1;
+    }
+
+    // Family B: Countable asset redundancy steps
+    let mut count_options: Vec<(String, String, f64)> = Vec::new();
+    for (card_id, name, installed) in &countable {
+        let cur = cur_counts.get(card_id).copied().unwrap_or(*installed);
+        let short = name.split_whitespace().next().unwrap_or(card_id).to_string();
+        if cur < *installed {
+            count_options.push((card_id.clone(), format!("{short} {}×", *installed as u32), *installed));
+        }
+        count_options.push((card_id.clone(), format!("{short} {}×", (*installed + 1.0) as u32), *installed + 1.0));
+    }
+    count_options.truncate(6);
+
+    for (card_id, label, cnt) in &count_options {
+        let mut ac = BTreeMap::new();
+        ac.insert(card_id.clone(), *cnt);
+        all_candidates.push(eval_overlay(
+            format!("p-{cid_seq}"),
+            label.clone(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            Vec::new(),
+            ac,
+        ));
+        cid_seq += 1;
+    }
+
+    // Family C: Alternate Card tabs
+    for (card_id, name, tab_id, tab_name) in alt_tabs.iter().take(4) {
+        let mut ts = BTreeMap::new();
+        ts.insert(card_id.clone(), tab_id.clone());
+        let short = name.split_whitespace().next().unwrap_or(card_id);
+        all_candidates.push(eval_overlay(
+            format!("p-{cid_seq}"),
+            format!("{short}: {tab_name}"),
+            BTreeMap::new(),
+            ts,
+            Vec::new(),
+            BTreeMap::new(),
+        ));
+        cid_seq += 1;
+    }
+
+    // Family D: Continuous tunable scalar knobs (top shadow-price drivers scaled 0.85x, 1.15x, 1.30x)
+    for drv in shadow_prices.iter().take(3) {
+        let is_sacred = doc
+            .cards
+            .get(&drv.card_id)
+            .and_then(|c| c.model.as_ref())
+            .and_then(|m| m.symbols.get(&drv.symbol))
+            .map(|s| s.lock == manifold_protocol::SymbolLock::Sacred)
+            .unwrap_or(false);
+        if is_sacred {
+            continue;
+        }
+        if let Some(&q) = base_eval
+            .raw_card_values
+            .get(&drv.card_id)
+            .and_then(|m| m.get(&drv.symbol))
+        {
+            if q.value.is_finite() && q.value.abs() > 1e-9 && !q.absolute {
+                for &mult in &[0.85_f64, 1.15, 1.30] {
+                    let scaled = Quantity {
+                        value: q.value * mult,
+                        dimension: q.dimension,
+                        absolute: false,
+                    };
+                    let expr = display(scaled, None);
+                    let mut ov = BTreeMap::new();
+                    ov.insert(format!("{}.{}", drv.card_id, drv.symbol), expr.clone());
+                    all_candidates.push(eval_overlay(
+                        format!("p-{cid_seq}"),
+                        format!("{} = {expr}", drv.symbol),
+                        ov,
+                        BTreeMap::new(),
+                        Vec::new(),
+                        BTreeMap::new(),
+                    ));
+                    cid_seq += 1;
+                }
+            }
+        }
+    }
+
+    // Family E: Cross-combinations (Shed subsystem + Asset count boost, and Pairwise asset boosts)
+    for (tag, ids) in sheddable_subs.iter().take(3) {
+        for (card_id, label, cnt) in count_options.iter().take(4) {
+            let mut ac = BTreeMap::new();
+            ac.insert(card_id.clone(), *cnt);
+            all_candidates.push(eval_overlay(
+                format!("p-{cid_seq}"),
+                format!("Shed {} + {label}", tag.to_uppercase()),
+                BTreeMap::new(),
+                BTreeMap::new(),
+                ids.clone(),
+                ac,
+            ));
+            cid_seq += 1;
+        }
+    }
+    for i in 0..count_options.len() {
+        for j in (i + 1)..count_options.len() {
+            if count_options[i].0 == count_options[j].0 {
+                continue;
+            }
+            let mut ac = BTreeMap::new();
+            ac.insert(count_options[i].0.clone(), count_options[i].2);
+            ac.insert(count_options[j].0.clone(), count_options[j].2);
+            all_candidates.push(eval_overlay(
+                format!("p-{cid_seq}"),
+                format!("{} + {}", count_options[i].1, count_options[j].1),
+                BTreeMap::new(),
+                BTreeMap::new(),
+                Vec::new(),
+                ac,
+            ));
+            cid_seq += 1;
+        }
+    }
+
+    let evaluated_count = all_candidates.len() as u32;
+
+    // 3. Non-dominated Pareto filtering (maximize pass_ratio & worst_margin_pct, minimize objective_value)
+    let pass_ratio = |c: &ParetoCandidate| -> f64 {
+        if c.total_gates == 0 {
+            1.0
+        } else {
+            (c.passing_gates as f64) / (c.total_gates as f64)
+        }
+    };
+    let mut frontier: Vec<ParetoCandidate> = Vec::new();
+    for (i, a) in all_candidates.iter().enumerate() {
+        let ra = pass_ratio(a);
+        let dominated = all_candidates.iter().enumerate().any(|(j, b)| {
+            if i == j {
+                return false;
+            }
+            let rb = pass_ratio(b);
+            let ge_all = rb >= ra - 1e-6
+                && b.worst_margin_pct >= a.worst_margin_pct - 1e-6
+                && b.objective_value <= a.objective_value + 1e-6;
+            let gt_any = rb > ra + 1e-6
+                || b.worst_margin_pct > a.worst_margin_pct + 0.5
+                || b.objective_value < a.objective_value - 1e-3;
+            ge_all && gt_any
+        });
+        if !dominated {
+            let dup = frontier.iter().any(|f| {
+                f.passing_gates == a.passing_gates
+                    && f.total_gates == a.total_gates
+                    && (f.worst_margin_pct - a.worst_margin_pct).abs() < 0.5
+                    && (f.objective_value - a.objective_value).abs() < 1e-2
+            });
+            if !dup {
+                frontier.push(a.clone());
+            }
+        }
+    }
+    frontier.sort_by(|a, b| {
+        a.objective_value
+            .partial_cmp(&b.objective_value)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                b.worst_margin_pct
+                    .partial_cmp(&a.worst_margin_pct)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+    frontier.truncate(12);
+
+    // 4. Tag 3 intuitive Archetypes on the Pareto frontier
+    if !frontier.is_empty() {
+        let min_idx = 0;
+        frontier[min_idx].archetype = Some("Minimalist".to_string());
+        if let Some((fort_idx, _)) = frontier.iter().enumerate().max_by(|(_, a), (_, b)| {
+            pass_ratio(a)
+                .partial_cmp(&pass_ratio(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    a.worst_margin_pct
+                        .partial_cmp(&b.worst_margin_pct)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        }) {
+            if fort_idx != min_idx {
+                frontier[fort_idx].archetype = Some("High-Margin".to_string());
+            }
+            if frontier.len() >= 3 {
+                let mid = frontier.len() / 2;
+                if frontier[mid].archetype.is_none() {
+                    frontier[mid].archetype = Some("Balanced Knee".to_string());
+                }
+            }
+        }
+    }
+
     ParetoResult {
+        objective_symbol: obj_sym,
+        objective_unit: obj_unit,
+        available_objectives,
         baseline,
         frontier,
         evaluated_count,
         shadow_prices,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use manifold_graph::GraphEngine;
+    use manifold_protocol::{
+        default_planes, Card, ModelLayer, Rect, RollupKind, SymbolMeta, Tab, TabFidelity,
+    };
+
+    #[test]
+    fn pareto_explore_works_on_arbitrary_non_aerospace_domain() {
+        // Pure robotics/actuator graph: zero "mass", "power", or "thermal" symbols anywhere!
+        let eng = GraphEngine::new("robotics-arm");
+        let mut doc = eng.document().clone();
+        let mut symbols = BTreeMap::new();
+        symbols.insert(
+            "cost".to_string(),
+            SymbolMeta {
+                rollup: Some(RollupKind::Sum),
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "actuator".to_string(),
+            Card {
+                id: "actuator".to_string(),
+                name: "Harmonic Actuator".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 280.0,
+                    height: 180.0,
+                },
+                planes: default_planes(),
+                tags: vec!["drivetrain".to_string()],
+                muted: false,
+                count: 2.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "gear_ratio = 80".to_string(),
+                            "motor_torque = 0.45 N*m".to_string(),
+                            "out_torque = motor_torque * gear_ratio".to_string(),
+                            "cost = 120 + gear_ratio * 2".to_string(),
+                            "out_torque >= 42 N*m".to_string(),
+                        ],
+                        note: None,
+                    }],
+                    symbols,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        let res = pareto_explore(&doc, None, None);
+        // Must auto-discover "cost" via RollupKind::Sum (not "mass")
+        assert_eq!(res.objective_symbol, "cost");
+        assert!(res.available_objectives.contains(&"cost".to_string()));
+        // Baseline fails out_torque >= 42 N*m (36 N*m < 42 N*m)
+        assert_eq!(res.baseline.passing_gates, 0);
+        assert_eq!(res.baseline.total_gates, 1);
+        // Family D continuous knob scaling (e.g. gear_ratio * 1.30 -> 104 -> 46.8 N*m >= 42 N*m)
+        // must find at least one passing frontier candidate!
+        assert!(
+            res.frontier.iter().any(|c| c.passing_gates == 1),
+            "expected continuous knob exploration to find a passing candidate, got {:?}",
+            res.frontier
+        );
     }
 }

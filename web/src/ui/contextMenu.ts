@@ -575,8 +575,8 @@ export function handleCanvasContextMenu(
       },
     });
 
-    // Submenu: Subsystem Tag
-    const allTags = new Set(["power", "thermal", "habitat"]);
+    // Submenu: Subsystem Tag (100% dynamic — zero hardcoded domain names)
+    const allTags = new Set<string>();
     for (const c of Object.values(state.doc.cards)) for (const t of c.tags) allTags.add(t);
     const tagSubmenu: ContextMenuEntry[] = Array.from(allTags)
       .sort()
@@ -598,6 +598,26 @@ export function handleCanvasContextMenu(
           },
         };
       });
+    tagSubmenu.push({
+      kind: "item",
+      label: "+ New Tag…",
+      onClick: () => {
+        hud.openTransientInput(
+          { x: card.bounds.x + 8, y: card.bounds.y + 4, width: Math.max(180, card.bounds.width - 24), height: 24 },
+          "",
+          (val) => {
+            const tag = val.trim().toLowerCase().replace(/\s+/g, "-");
+            if (!tag || card.tags.includes(tag)) return;
+            state.dispatch({
+              expectedRevision: state.engine.revision(),
+              summary: `Add tag ${tag}`,
+              commands: [{ op: "setTags", cardId, tags: [...card.tags, tag] }],
+            });
+            state.refresh();
+          },
+        );
+      },
+    });
     entries.push({ kind: "item", label: "Subsystem Tag", submenu: tagSubmenu });
 
     // Submenu: Explore

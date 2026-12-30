@@ -12,6 +12,7 @@ export interface ParetoController {
 export function initParetoExplorer(state: AppState, hud: HudController): ParetoController {
   const panel = document.getElementById("pareto-popover")!;
   let currentResult: ParetoResult | null = null;
+  let activeObjective: string | undefined = undefined;
   let savedSnap: EvaluatedSnapshot | null = null;
   let selectedCandidate: ParetoCandidate | null = null;
 
@@ -82,12 +83,13 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       .slice(0, 5)
       .map(
         (c) =>
-          `- [${c.archetype ?? "Point"}] ${c.summary}: ${(c.totalMassKg / 1000).toFixed(2)} Mg, ${c.passingGates}/${c.totalGates} gates, worst margin ${c.worstMarginPct}%`,
+          `- [${c.archetype ?? "Point"}] ${c.summary}: ${res.objectiveSymbol}=${c.objectiveFormatted}, ${c.passingGates}/${c.totalGates} gates, worst margin ${c.worstMarginPct}%`,
       )
       .join("\n");
     return [
       `# Manifold v2 Trade-Space Brief (${state.doc.id})`,
-      `Baseline: ${(res.baseline.totalMassKg / 1000).toFixed(2)} Mg, ${res.baseline.passingGates}/${res.baseline.totalGates} gates, worst margin ${res.baseline.worstMarginPct}%.`,
+      `Objective: minimize ${res.objectiveSymbol} (${res.objectiveUnit || "scalar"}) vs. maximize worst gate margin.`,
+      `Baseline: ${res.baseline.objectiveFormatted}, ${res.baseline.passingGates}/${res.baseline.totalGates} gates, worst margin ${res.baseline.worstMarginPct}%.`,
       `\n## Failing Constraints\n${failing || "None"}`,
       `\n## Shadow-Price Drivers (Top Leverage)\n${drivers || "None"}`,
       `\n## Current Pareto Frontier (${res.evaluatedCount} evaluated)\n${frontier}`,
@@ -98,10 +100,11 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   function renderPanel(res: ParetoResult): void {
     const pts = res.frontier;
     const allPts = [res.baseline, ...pts];
-    const masses = allPts.map((p) => p.totalMassKg / 1000);
+    const objs = allPts.map((p) => p.objectiveValue);
     const margins = allPts.map((p) => p.worstMarginPct);
-    const minM = Math.min(...masses) - 0.3;
-    const maxM = Math.max(...masses) + 0.3;
+    const spanO = Math.max(1e-6, Math.max(...objs) - Math.min(...objs));
+    const minO = Math.min(...objs) - spanO * 0.12;
+    const maxO = Math.max(...objs) + spanO * 0.12;
     const minG = Math.min(-80, ...margins) - 8;
     const maxG = Math.max(25, ...margins) + 8;
 
@@ -111,22 +114,30 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     const padR = 12;
     const padT = 10;
     const padB = 22;
-    const sx = (m: number) => padL + ((m - minM) / Math.max(0.1, maxM - minM)) * (W - padL - padR);
+    const sx = (v: number) => padL + ((v - minO) / Math.max(1e-6, maxO - minO)) * (W - padL - padR);
     const sy = (g: number) => H - padB - ((g - minG) / Math.max(1, maxG - minG)) * (H - padT - padB);
     const zeroY = sy(0);
 
-    const polyPts = pts.map((p) => `${sx(p.totalMassKg / 1000).toFixed(1)},${sy(p.worstMarginPct).toFixed(1)}`).join(" ");
-    const bx = sx(res.baseline.totalMassKg / 1000);
+    const polyPts = pts.map((p) => `${sx(p.objectiveValue).toFixed(1)},${sy(p.worstMarginPct).toFixed(1)}`).join(" ");
+    const bx = sx(res.baseline.objectiveValue);
     const by = sy(res.baseline.worstMarginPct);
+    const minLabel = pts[0]?.objectiveFormatted ?? res.baseline.objectiveFormatted;
+    const maxLabel = pts[pts.length - 1]?.objectiveFormatted ?? res.baseline.objectiveFormatted;
 
     const archetypes = pts.filter((p) => p.archetype);
     const displayCards = archetypes.length > 0 ? archetypes : pts.slice(0, 3);
+    const objOpts = res.availableObjectives
+      .map(
+        (sym) =>
+          `<option value="${escapeHtml(sym)}"${sym === res.objectiveSymbol ? " selected" : ""}>${escapeHtml(sym)}</option>`,
+      )
+      .join("");
 
     panel.innerHTML = `
       <div class="pareto-head">
         <div>
           <div class="pareto-title">Pareto Trade Explorer</div>
-          <div class="pareto-sub">${res.evaluatedCount} configs · hover to live-scrub outpost</div>
+          <div class="pareto-sub">${res.evaluatedCount} configs · minimize <select id="pareto-obj" class="pareto-obj-select">${objOpts}</select></div>
         </div>
         <button id="pareto-close" class="micro-btn" title="Close">✕</button>
       </div>
@@ -138,13 +149,13 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
           <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - padB}" stroke="var(--border)" stroke-width="1"/>
           <text x="${padL - 4}" y="${zeroY.toFixed(1)}" text-anchor="end" dominant-baseline="middle" class="pareto-axis">0%</text>
           <text x="${padL - 4}" y="${H - padB}" text-anchor="end" dominant-baseline="middle" class="pareto-axis">${Math.round(minG)}%</text>
-          <text x="${padL}" y="${H - 6}" text-anchor="start" class="pareto-axis">${minM.toFixed(1)} Mg</text>
-          <text x="${W - padR}" y="${H - 6}" text-anchor="end" class="pareto-axis">${maxM.toFixed(1)} Mg</text>
+          <text x="${padL}" y="${H - 6}" text-anchor="start" class="pareto-axis">${escapeHtml(minLabel)}</text>
+          <text x="${W - padR}" y="${H - 6}" text-anchor="end" class="pareto-axis">${escapeHtml(maxLabel)}</text>
           ${pts.length > 1 ? `<polyline points="${polyPts}" fill="none" stroke="var(--accent)" stroke-width="1.6" opacity="0.8"/>` : ""}
           <path d="M${bx.toFixed(1)} ${(by - 4.5).toFixed(1)} L${(bx + 4.5).toFixed(1)} ${by.toFixed(1)} L${bx.toFixed(1)} ${(by + 4.5).toFixed(1)} L${(bx - 4.5).toFixed(1)} ${by.toFixed(1)} Z" fill="var(--fail)" stroke="var(--surface-solid)" stroke-width="1"/>
           ${pts
             .map((p, i) => {
-              const cx = sx(p.totalMassKg / 1000).toFixed(1);
+              const cx = sx(p.objectiveValue).toFixed(1);
               const cy = sy(p.worstMarginPct).toFixed(1);
               const isSel = selectedCandidate?.id === p.id;
               const fill = p.passingGates === p.totalGates ? "var(--pass)" : "var(--accent)";
@@ -158,7 +169,6 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
           .map((c) => {
             const idx = pts.indexOf(c);
             const isSel = selectedCandidate?.id === c.id;
-            const massStr = `${(c.totalMassKg / 1000).toFixed(2)} Mg`;
             const gateCls = c.passingGates === c.totalGates ? "pass" : "fail";
             return `
               <button class="pareto-card${isSel ? " active" : ""}" data-idx="${idx}">
@@ -168,7 +178,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
                 </div>
                 <div class="pareto-card-bot">
                   <span class="pareto-desc">${escapeHtml(c.summary)}</span>
-                  <span class="pareto-mass">${massStr}</span>
+                  <span class="pareto-mass">${escapeHtml(c.objectiveFormatted)}</span>
                 </div>
               </button>`;
           })
@@ -197,6 +207,11 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     `;
 
     panel.querySelector("#pareto-close")?.addEventListener("click", close);
+    panel.querySelector("#pareto-obj")?.addEventListener("change", (ev) => {
+      activeObjective = (ev.target as HTMLSelectElement).value;
+      clearPreview();
+      open();
+    });
     panel.querySelector("#pareto-adopt")?.addEventListener("click", () => {
       if (selectedCandidate) adoptCandidate(selectedCandidate);
     });
@@ -234,7 +249,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
 
   function open(): void {
     state.closeAllPopovers();
-    currentResult = state.engine.paretoExplore();
+    currentResult = state.engine.paretoExplore(undefined, activeObjective);
     state.shadowPrices = new Map(currentResult.shadowPrices.map((d) => [d.cardId, d.impactPct]));
     selectedCandidate = currentResult.frontier[0] ?? null;
     renderPanel(currentResult);

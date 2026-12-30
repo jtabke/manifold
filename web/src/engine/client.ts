@@ -115,9 +115,12 @@ export class EngineClient {
     ) as GoalSeekResult;
   }
 
-  paretoExplore(caseIds?: string[]): ParetoResult {
+  paretoExplore(caseIds?: string[], objectiveSymbol?: string): ParetoResult {
     return JSON.parse(
-      this.wasm.paretoExploreJson(caseIds ? JSON.stringify(caseIds) : undefined),
+      this.wasm.paretoExploreJson(
+        caseIds ? JSON.stringify(caseIds) : undefined,
+        objectiveSymbol,
+      ),
     ) as ParetoResult;
   }
 
