@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Manifold v2 — Spatial Engineering Engine</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="canvas"></canvas>
+      <header id="hud-top">
+        <div class="hud-group">
+          <span class="brand">MANIFOLD <span class="badge">v2</span></span>
+          <div id="case-pills" class="pill-row"></div>
+          <span id="blink-indicator" class="blink-tag hidden">BLINK COMPARE</span>
+        </div>
+        <div class="hud-group">
+          <div id="tag-pills" class="pill-row"></div>
+        </div>
+        <div class="hud-group">
+          <button id="btn-lens" class="hud-btn" title="Viewport Shading Lens (Z)">Lens: Schematic</button>
+          <button id="btn-ink" class="hud-btn" title="Ink Markup Tool (I)">Ink</button>
+          <button id="btn-compare" class="hud-btn" title="Toggle Compare Matrix (C)">Compare</button>
+          <button id="btn-undo" class="hud-btn" title="Undo (Ctrl+Z)">Undo</button>
+          <button id="btn-redo" class="hud-btn" title="Redo (Ctrl+Shift+Z)">Redo</button>
+          <button id="btn-save" class="hud-btn" title="Export .manifold archive">Save</button>
+          <label class="hud-btn file-btn" title="Open .manifold archive">
+            Open<input id="input-open" type="file" accept=".manifold,.zip" hidden />
+          </label>
+        </div>
+      </header>
+      <footer id="hud-bottom">
+        <span id="status-gates" class="status-pill">0/0 gates</span>
+        <span id="status-perf" class="status-muted">WASM ready</span>
+        <span class="status-muted">Double-click line to edit · Drag number to scrub · Shift+A add card · G grab · M mute · Z lens · Space blink-compare</span>
+      </footer>
+      <section id="compare-drawer" class="drawer hidden" aria-label="Compare Cases Matrix">
+        <div class="drawer-header">
+          <strong>Compare Cases &amp; Rollups</strong>
+          <button id="btn-close-compare" class="hud-btn">Close</button>
+        </div>
+        <div id="compare-table-wrap"></div>
+      </section>
+      <div id="inline-editor-host" class="hidden"></div>
+      <div id="spawn-palette" class="palette hidden">
+        <input id="spawn-input" type="text" placeholder="Quick-spawn card (e.g. Radiator 18 kW, or Battery 500 kWh)..." />
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
