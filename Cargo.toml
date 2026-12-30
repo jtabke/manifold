@@ -4,6 +4,10 @@ members = [
     "crates/manifold-units",
     "crates/manifold-math",
     "crates/manifold-protocol",
+    "crates/manifold-graph",
+    "crates/manifold-eval",
+    "crates/manifold-spatial",
+    "crates/manifold-wasm",
 ]
 
 [workspace.package]
@@ -17,5 +21,14 @@ serde_json = "1.0"
 thiserror = "2.0"
 ts-rs = { version = "12.0", features = ["serde-compat"] }
 schemars = "0.8"
+sha2 = "0.10"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+rstar = "0.12"
+wasm-bindgen = "0.2"
 
 manifold-units = { path = "crates/manifold-units" }
+manifold-math = { path = "crates/manifold-math" }
+manifold-protocol = { path = "crates/manifold-protocol" }
+manifold-graph = { path = "crates/manifold-graph" }
+manifold-eval = { path = "crates/manifold-eval" }
+manifold-spatial = { path = "crates/manifold-spatial" }

@@ -19,6 +19,8 @@ pub struct EvaluatedSnapshot {
     pub wires: Vec<WireEval>,
     pub total_gates: u32,
     pub passing_gates: u32,
+    #[serde(default)]
+    pub corner_errors: BTreeMap<String, String>,
     pub design_matrix: DesignMatrix,
     pub stale_derivations: Vec<StaleDerivation>,
 }
@@ -49,11 +51,22 @@ pub struct GateEval {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct EvaluatedQuantity {
+    pub value: f64,
+    pub unit: String,
+    pub formatted: String,
+    #[serde(default)]
+    pub absolute: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct BlockEval {
     pub node_id: NodeId,
     pub active_variant: VariantId,
     pub ports: BTreeMap<PortId, PortValue>,
     pub values: BTreeMap<String, String>,
+    pub quantities: BTreeMap<String, EvaluatedQuantity>,
     pub gates: Vec<GateEval>,
     pub errors: BTreeMap<u32, String>,
     pub bound_symbols: Vec<String>,

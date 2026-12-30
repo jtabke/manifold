@@ -97,7 +97,10 @@ fn superscript_str(s: &str) -> String {
 
 /// Display-only unit typesetting (e.g. `kg*m^2*s^-12` -> `kg·m²·s⁻¹²`).
 pub fn typeset_unit(label: &str) -> String {
-    let mut s = label.replace("degC", "°C").replace('−', "-");
+    let mut s = label
+        .replace("degC", "°C")
+        .replace("degF", "°F")
+        .replace('−', "-");
     // Replace `*` and `×` (with optional surrounding spaces) by `·`
     let mut out = String::with_capacity(s.len());
     let chars: Vec<char> = s.chars().collect();

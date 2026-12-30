@@ -7,4 +7,4 @@ import type { Rect } from "./Rect";
 /**
  * First-class canvas node.
  */
-export type Node = { id: string, name: string, bounds: Rect, lens: Lens, markup: Array<MarkupStroke>, kind: NodeKind, };
+export type Node = { id: string, name: string, revision: number, bounds: Rect, lens: Lens, markup: Array<MarkupStroke>, kind: NodeKind, };

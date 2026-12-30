@@ -73,6 +73,9 @@ pub struct MarkupStroke {
 pub struct Node {
     pub id: NodeId,
     pub name: String,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub revision: RevId,
     pub bounds: Rect,
     #[serde(default)]
     pub lens: Lens,
@@ -108,7 +111,7 @@ pub enum NodeKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(tag = "shape", rename_all = "camelCase")]
+#[serde(tag = "shape", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SketchMark {
     Pen {
         color: String,

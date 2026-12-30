@@ -212,20 +212,11 @@ pub fn parse_unit_expression(input: &str) -> Result<Quantity, UnitError> {
     if let Some(direct) = lookup_unit(trimmed) {
         return Ok(direct);
     }
-    let normalized = trimmed
-        .replace(['×', '·'], "*")
-        .replace('−', "-")
-        .replace('²', "^2")
-        .replace('³', "^3")
-        .replace('⁻', "-")
-        .replace('⁰', "0")
-        .replace('¹', "1")
-        .replace('⁴', "4")
-        .replace('⁵', "5")
-        .replace('⁶', "6")
-        .replace('⁷', "7")
-        .replace('⁸', "8")
-        .replace('⁹', "9");
+    let normalized = expand_unicode_superscripts(
+        &trimmed
+            .replace(['×', '·'], "*")
+            .replace('−', "-"),
+    );
 
     let tokens = tokenize_unit(&normalized)?;
     let mut parser = UnitParser { tokens, pos: 0 };
@@ -234,6 +225,45 @@ pub fn parse_unit_expression(input: &str) -> Result<Quantity, UnitError> {
         return Err(UnitError::InvalidUnitExpression(input.to_string()));
     }
     Ok(q)
+}
+
+fn superscript_char(c: char) -> Option<char> {
+    match c {
+        '⁻' => Some('-'),
+        '⁰' => Some('0'),
+        '¹' => Some('1'),
+        '²' => Some('2'),
+        '³' => Some('3'),
+        '⁴' => Some('4'),
+        '⁵' => Some('5'),
+        '⁶' => Some('6'),
+        '⁷' => Some('7'),
+        '⁸' => Some('8'),
+        '⁹' => Some('9'),
+        _ => None,
+    }
+}
+
+fn expand_unicode_superscripts(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(first) = superscript_char(c) {
+            out.push('^');
+            out.push(first);
+            while let Some(&next) = chars.peek() {
+                if let Some(mapped) = superscript_char(next) {
+                    out.push(mapped);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq)]

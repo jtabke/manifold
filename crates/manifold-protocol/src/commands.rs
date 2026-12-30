@@ -62,6 +62,12 @@ pub enum Command {
     SetCorner {
         corner_id: CornerId,
     },
+    UpsertCorner {
+        corner_id: CornerId,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_id: Option<CornerId>,
+    },
     UpsertCornerOverride {
         corner_id: CornerId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,6 +75,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_id: Option<CornerId>,
         symbol: String,
+        /// Empty string removes the override for `symbol` on this corner.
         expression: String,
     },
     DeleteCorner {
@@ -149,4 +156,41 @@ pub struct Proposal {
     pub gate_deltas: Vec<GateDelta>,
     pub issues: Vec<ValidationIssue>,
     pub can_apply: bool,
+}
+
+/// Result returned when a `CommandBatch` is committed to the engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchResponse {
+    #[ts(type = "number")]
+    pub revision: RevId,
+    pub aliases: BTreeMap<String, String>,
+    pub diff: ProposalDiff,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Point2D {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutedWire {
+    pub edge_id: EdgeId,
+    pub start: Point2D,
+    pub cp1: Point2D,
+    pub cp2: Point2D,
+    pub end: Point2D,
+    pub midpoint: Point2D,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapResult {
+    pub x: f64,
+    pub y: f64,
+    pub snapped_x: bool,
+    pub snapped_y: bool,
 }

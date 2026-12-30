@@ -7,4 +7,4 @@ import type { WireEval } from "./WireEval";
 /**
  * Complete evaluated state of a document for a given active corner.
  */
-export type EvaluatedSnapshot = { revision: number, activeCorner: string, blocks: { [key in string]: BlockEval }, wires: Array<WireEval>, totalGates: number, passingGates: number, designMatrix: DesignMatrix, staleDerivations: Array<StaleDerivation>, };
+export type EvaluatedSnapshot = { revision: number, activeCorner: string, blocks: { [key in string]: BlockEval }, wires: Array<WireEval>, totalGates: number, passingGates: number, cornerErrors: { [key in string]: string }, designMatrix: DesignMatrix, staleDerivations: Array<StaleDerivation>, };

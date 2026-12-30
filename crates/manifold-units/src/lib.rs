@@ -222,18 +222,24 @@ impl Quantity {
         if trimmed == "°C" || trimmed == "degC" {
             if !self.dimension.same(Dimension::TEMPERATURE) {
                 return Err(UnitError::DimensionMismatch {
-                    expected: "K".to_string(),
+                    expected: "°C".to_string(),
                     actual: unit_label(self),
                 });
+            }
+            if !self.absolute {
+                return Err(UnitError::TemperatureConventionMismatch);
             }
             return Ok(self.value - 273.15);
         }
         if trimmed == "°F" || trimmed == "degF" {
             if !self.dimension.same(Dimension::TEMPERATURE) {
                 return Err(UnitError::DimensionMismatch {
-                    expected: "K".to_string(),
+                    expected: "°F".to_string(),
                     actual: unit_label(self),
                 });
+            }
+            if !self.absolute {
+                return Err(UnitError::TemperatureConventionMismatch);
             }
             return Ok((self.value - 273.15) * 9.0 / 5.0 + 32.0);
         }
@@ -453,6 +459,8 @@ pub enum UnitError {
     AddMismatch,
     #[error("Unit mismatch: expected {expected}, got {actual}.")]
     DimensionMismatch { expected: String, actual: String },
+    #[error("Cannot convert a relative temperature difference (K) into an absolute temperature scale (°C/°F).")]
+    TemperatureConventionMismatch,
     #[error("Adding two absolute Celsius temperatures is undefined. Use a temperature difference in K.")]
     AddTwoAbsoluteTemperatures,
     #[error("Subtract an absolute temperature from another absolute temperature.")]
@@ -488,6 +496,15 @@ mod tests {
         assert_eq!(h.dimension, Dimension::from_4(1.0, 0.0, -3.0, -1.0));
         assert!((h.to_unit("W/(m^2*K)").unwrap() - 60.0).abs() < 1e-12);
 
+        // Roundtrip typeset unicode superscripts (negative & higher powers)
+        let typeset = typeset_unit("kg*m^2*s^-12");
+        assert_eq!(typeset, "kg·m²·s⁻¹²");
+        let parsed = parse_unit_expression(&typeset).unwrap();
+        assert_eq!(parsed.dimension, Dimension::from_4(1.0, 2.0, -12.0, 0.0));
+        let m4 = parse_unit_expression("m⁴").unwrap();
+        assert_eq!(m4.dimension, Dimension::from_4(0.0, 4.0, 0.0, 0.0));
+        assert_eq!(typeset_unit("77 degF"), "77 °F");
+
         let k = Quantity::from_unit(10.0, "N/mm").unwrap();
         assert!((k.value - 10_000.0).abs() < 1e-9);
         assert_eq!(k.dimension, Dimension::from_4(1.0, 0.0, -2.0, 0.0));
@@ -510,6 +527,10 @@ mod tests {
         assert!(!diff.absolute);
         assert!((diff.value - 75.0).abs() < 1e-12);
 
+        assert_eq!(
+            dt.to_unit("°C"),
+            Err(UnitError::TemperatureConventionMismatch)
+        );
         assert_eq!(
             t_amb.checked_add(t_hot),
             Err(UnitError::AddTwoAbsoluteTemperatures)

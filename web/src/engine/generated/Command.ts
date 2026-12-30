@@ -8,7 +8,11 @@ export type Command = { "op": "addNode", node: Node,
 /**
  * Optional `$alias` for referencing this node in subsequent commands of the same batch.
  */
-alias?: string | null, } | { "op": "updateNode", nodeId: string, patch: NodePatch, } | { "op": "deleteNodes", nodeIds: Array<string>, } | { "op": "addEdge", edge: Edge, alias?: string | null, } | { "op": "deleteEdges", edgeIds: Array<string>, } | { "op": "setCorner", cornerId: string, } | { "op": "upsertCornerOverride", cornerId: string, name?: string | null, parentId?: string | null, symbol: string, expression: string, } | { "op": "deleteCorner", cornerId: string, } | { "op": "saveDesign", id: string, name: string, 
+alias?: string | null, } | { "op": "updateNode", nodeId: string, patch: NodePatch, } | { "op": "deleteNodes", nodeIds: Array<string>, } | { "op": "addEdge", edge: Edge, alias?: string | null, } | { "op": "deleteEdges", edgeIds: Array<string>, } | { "op": "setCorner", cornerId: string, } | { "op": "upsertCorner", cornerId: string, name: string, parentId?: string | null, } | { "op": "upsertCornerOverride", cornerId: string, name?: string | null, parentId?: string | null, symbol: string, 
+/**
+ * Empty string removes the override for `symbol` on this corner.
+ */
+expression: string, } | { "op": "deleteCorner", cornerId: string, } | { "op": "saveDesign", id: string, name: string, 
 /**
  * Optional explicit block -> variant map; if omitted, snapshots current active variants.
  */

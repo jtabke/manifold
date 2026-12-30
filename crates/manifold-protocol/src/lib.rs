@@ -33,6 +33,9 @@ mod tests {
         // Exporting root types transitively exports all referenced protocol types.
         Document::export_all(&cfg).expect("export Document");
         CommandBatch::export_all(&cfg).expect("export CommandBatch");
+        DispatchResponse::export_all(&cfg).expect("export DispatchResponse");
+        RoutedWire::export_all(&cfg).expect("export RoutedWire");
+        SnapResult::export_all(&cfg).expect("export SnapResult");
         Proposal::export_all(&cfg).expect("export Proposal");
         EvaluatedSnapshot::export_all(&cfg).expect("export EvaluatedSnapshot");
         ComputePluginManifest::export_all(&cfg).expect("export ComputePluginManifest");
