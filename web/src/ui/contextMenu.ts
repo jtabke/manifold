@@ -88,14 +88,14 @@ function buildMenuContainer(
     btn.className = `menu-item${entry.danger ? " danger" : ""}`;
     const leftPrefix = entry.dotColor
       ? `<span class="case-dot" style="background:${entry.dotColor}"></span>`
-      : entry.checked
-        ? `<span class="ctx-check">✓</span>`
-        : "";
+      : "";
     const rightSuffix = entry.submenu
       ? `<span class="ctx-arrow">▸</span>`
-      : entry.shortcut
-        ? `<kbd>${escapeHtml(entry.shortcut)}</kbd>`
-        : "";
+      : entry.checked
+        ? `<span class="ctx-check">✓</span>`
+        : entry.shortcut
+          ? `<span class="menu-shortcut">${escapeHtml(entry.shortcut)}</span>`
+          : "";
     btn.innerHTML = `<span class="ctx-label">${leftPrefix}${escapeHtml(entry.label)}</span>${rightSuffix}`;
 
     if (entry.submenu) {
@@ -386,6 +386,7 @@ export function handleCanvasContextMenu(
             state.refresh();
           },
         });
+        entries.push("sep");
       }
     }
 
@@ -448,7 +449,6 @@ export function handleCanvasContextMenu(
           label: tag,
           dotColor: subsystemAccent([tag]),
           checked: has,
-          shortcut: has ? "✓" : undefined,
           onClick: () => {
             const nextTags = has ? card.tags.filter((t) => t !== tag) : [...card.tags, tag];
             state.dispatch({
