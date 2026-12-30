@@ -8,6 +8,7 @@ members = [
     "crates/manifold-eval",
     "crates/manifold-spatial",
     "crates/manifold-wasm",
+    "crates/manifold-cli",
 ]
 
 [workspace.package]
