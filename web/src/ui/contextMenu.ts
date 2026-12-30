@@ -1,6 +1,6 @@
 import { DEFAULT_PLANES } from "../engine/lunarStarter.ts";
 import { escapeHtml, pointInRect, type AppState } from "../state.ts";
-import { subsystemAccent } from "../viewport/theme.ts";
+import { THEME_LIST, subsystemAccent } from "../viewport/theme.ts";
 import type { HudController } from "./hud.ts";
 
 export interface ContextMenuItem {
@@ -10,6 +10,7 @@ export interface ContextMenuItem {
   danger?: boolean;
   checked?: boolean;
   dotColor?: string;
+  swatches?: [string, string, string];
   submenu?: ContextMenuEntry[];
   onClick?: () => void;
 }
@@ -86,9 +87,11 @@ function buildMenuContainer(
 
     const btn = document.createElement("button");
     btn.className = `menu-item${entry.danger ? " danger" : ""}`;
-    const leftPrefix = entry.dotColor
-      ? `<span class="case-dot" style="background:${entry.dotColor}"></span>`
-      : "";
+    const leftPrefix = entry.swatches
+      ? `<span class="theme-swatch-row">${entry.swatches.map((c) => `<span class="theme-swatch-dot" style="background:${c}"></span>`).join("")}</span>`
+      : entry.dotColor
+        ? `<span class="case-dot" style="background:${entry.dotColor}"></span>`
+        : "";
     const rightSuffix = entry.submenu
       ? `<span class="ctx-arrow">▸</span>`
       : entry.checked
@@ -579,13 +582,17 @@ export function handleCanvasContextMenu(
         },
         {
           kind: "item",
-          label: "Toggle Theme",
-          shortcut: "T",
-          onClick: () => {
-            state.theme = state.theme === "light" ? "dark" : "light";
-            document.documentElement.dataset.theme = state.theme;
-            state.scheduleDraw();
-          },
+          label: "Theme",
+          submenu: THEME_LIST.map((t) => ({
+            kind: "item" as const,
+            label: t.name,
+            swatches: t.swatches,
+            checked: state.theme === t.id,
+            onClick: () => {
+              state.setTheme(t.id);
+              hud.renderHud();
+            },
+          })),
         },
       ],
     },

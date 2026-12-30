@@ -101,6 +101,7 @@ async function boot(): Promise<void> {
   hud = initHud(state);
   initInteractions(state, hud);
   initDaemonSync(state);
+  state.setTheme(state.theme, true);
 
   window.addEventListener("resize", () => state.scheduleDraw());
   (window as unknown as Record<string, unknown>).__MANIFOLD__ = {
@@ -109,6 +110,11 @@ async function boot(): Promise<void> {
       return state.engine;
     },
     refreshFromEngine: () => state.refresh(),
+    setTheme: (id: typeof state.theme) => {
+      state.setTheme(id, true);
+      hud.renderHud();
+    },
+    getTheme: () => state.theme,
   };
 
   state.refresh();

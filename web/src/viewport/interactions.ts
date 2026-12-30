@@ -4,6 +4,7 @@ import { LENSES, pointInRect, type AppState } from "../state.ts";
 import { handleCanvasContextMenu } from "../ui/contextMenu.ts";
 import type { HudController } from "../ui/hud.ts";
 import { LITERAL_SCRUB_RE } from "./renderer.ts";
+import { cycleTheme } from "./theme.ts";
 
 type DragMode =
   | { kind: "none" }
@@ -771,9 +772,8 @@ export function initInteractions(state: AppState, hud: HudController): void {
       }
     }
     if (e.key.toLowerCase() === "t" && !e.metaKey && !e.ctrlKey) {
-      state.theme = state.theme === "light" ? "dark" : "light";
-      document.documentElement.dataset.theme = state.theme;
-      state.scheduleDraw();
+      state.setTheme(cycleTheme(state.theme));
+      hud.renderHud();
       return;
     }
     if (e.key.toLowerCase() === "p" && !e.metaKey && !e.ctrlKey && state.selectedCardIds.size === 1) {

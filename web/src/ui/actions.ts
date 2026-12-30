@@ -1,4 +1,5 @@
 import { LENSES, type AppState } from "../state.ts";
+import { THEME_LIST, cycleTheme } from "../viewport/theme.ts";
 import type { HudController } from "./hud.ts";
 
 export interface ActionDef {
@@ -54,16 +55,24 @@ export const ACTIONS: ActionDef[] = [
     },
   },
   {
-    id: "toggle-theme",
-    label: "Toggle Dark / Light Theme",
+    id: "cycle-theme",
+    label: "Cycle Studio Theme",
     shortcut: "T",
-    keywords: "appearance mode dark light",
-    run: (state) => {
-      state.theme = state.theme === "light" ? "dark" : "light";
-      document.documentElement.dataset.theme = state.theme;
-      state.scheduleDraw();
+    keywords: "appearance mode dark light slate palette color",
+    run: (state, hud) => {
+      state.setTheme(cycleTheme(state.theme));
+      hud.renderHud();
     },
   },
+  ...THEME_LIST.map((t) => ({
+    id: `theme-${t.id}`,
+    label: `Theme: ${t.name}`,
+    keywords: `appearance color palette ${t.polarity} ${t.id}`,
+    run: (state: AppState, hud: HudController) => {
+      state.setTheme(t.id);
+      hud.renderHud();
+    },
+  })),
   {
     id: "cycle-lens",
     label: "Cycle Viewport Shading Lens",

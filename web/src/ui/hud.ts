@@ -3,6 +3,7 @@ import { DEFAULT_PLANES, seedLunarBase } from "../engine/lunarStarter.ts";
 import type { Rect } from "../engine/generated/index.ts";
 import { escapeHtml, LENSES, type AppState, type ToolMode } from "../state.ts";
 import type { ShadingLens } from "../viewport/renderer.ts";
+import { THEME_LIST } from "../viewport/theme.ts";
 import { matchActions } from "./actions.ts";
 
 export interface HudController {
@@ -63,7 +64,7 @@ export function initHud(state: AppState): HudController {
   const btnCmd = document.getElementById("btn-cmd") as HTMLButtonElement;
   const btnFit = document.getElementById("btn-fit") as HTMLButtonElement;
   const btnHelp = document.getElementById("btn-help") as HTMLButtonElement;
-  const btnTheme = document.getElementById("btn-theme") as HTMLButtonElement;
+  const themeMenuList = document.getElementById("theme-menu-list")!;
   const helpPopover = document.getElementById("help-popover")!;
   const selectionBar = document.getElementById("selection-bar")!;
   const selSingleGroup = document.getElementById("sel-single-group")!;
@@ -182,9 +183,29 @@ export function initHud(state: AppState): HudController {
     }
   }
 
+  function renderThemeMenu(): void {
+    themeMenuList.innerHTML = "";
+    for (const t of THEME_LIST) {
+      const btn = document.createElement("button");
+      btn.className = "menu-item";
+      const swatches = t.swatches
+        .map((c) => `<span class="theme-swatch-dot" style="background:${c}"></span>`)
+        .join("");
+      const check = state.theme === t.id ? `<span class="ctx-check">✓</span>` : "";
+      btn.innerHTML = `<span class="ctx-label"><span class="theme-swatch-row">${swatches}</span>${escapeHtml(t.name)}</span>${check}`;
+      btn.onclick = () => {
+        state.closeAllPopovers();
+        state.setTheme(t.id);
+        renderThemeMenu();
+      };
+      themeMenuList.appendChild(btn);
+    }
+  }
+
   function renderHud(): void {
     docNameEl.textContent = state.doc.id;
     emptyStateEl.classList.toggle("hidden", Object.keys(state.doc.cards).length > 0);
+    renderThemeMenu();
 
     if (state.cachedCaseStatusRev !== state.doc.revision) {
       state.cachedCaseStatus.clear();
@@ -663,12 +684,6 @@ export function initHud(state: AppState): HudController {
     state.selectedCardIds.clear();
     state.cachedCaseStatusRev = -1;
     state.refresh();
-  };
-  btnTheme.onclick = () => {
-    state.closeAllPopovers();
-    state.theme = state.theme === "light" ? "dark" : "light";
-    document.documentElement.dataset.theme = state.theme;
-    state.scheduleDraw();
   };
   btnZoom.onclick = () => {
     state.camera.zoom = 1;

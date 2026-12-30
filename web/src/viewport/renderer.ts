@@ -21,7 +21,6 @@ import {
   type ProbeHudState,
 } from "./overlays.ts";
 import {
-  DARK_THEME,
   FONT_MONO,
   FONT_MONO_BOLD,
   FONT_MONO_ITALIC,
@@ -29,17 +28,18 @@ import {
   FONT_SANS,
   FONT_SMALL,
   FONT_SMALL_BOLD,
-  LIGHT_THEME,
   drawRightBadge,
+  getTheme,
   roundRect,
   subsystemAccent,
   truncateToWidth,
   type ShadingLens,
+  type ThemeId,
   type ThemeMode,
   type ThemePalette,
 } from "./theme.ts";
 
-export type { Camera, CardPlotData, PieMenuState, ProbeHudState, ShadingLens, ThemeMode };
+export type { Camera, CardPlotData, PieMenuState, ProbeHudState, ShadingLens, ThemeId, ThemeMode };
 
 export interface HitRegion {
   kind:
@@ -139,7 +139,7 @@ export function renderCanvas(
   state: RenderState,
 ): HitRegion[] {
   const { doc, snap, camera } = state;
-  const theme = state.theme === "dark" ? DARK_THEME : LIGHT_THEME;
+  const theme = getTheme(state.theme).palette;
   const hitRegions: HitRegion[] = [];
 
   ctx.save();
@@ -933,6 +933,114 @@ function drawCard(
   }
 }
 
+const GREEK_MAP: Record<string, string> = {
+  alpha: "α",
+  beta: "β",
+  gamma: "γ",
+  delta: "δ",
+  Delta: "Δ",
+  epsilon: "ε",
+  eps: "ε",
+  eta: "η",
+  theta: "θ",
+  lambda: "λ",
+  mu: "μ",
+  pi: "π",
+  rho: "ρ",
+  sigma: "σ",
+  tau: "τ",
+  phi: "φ",
+  omega: "ω",
+  Omega: "Ω",
+};
+
+const SUPERSCRIPT_DIGITS: Record<string, string> = {
+  "0": "⁰",
+  "1": "¹",
+  "2": "²",
+  "3": "³",
+  "4": "⁴",
+  "5": "⁵",
+  "6": "⁶",
+  "7": "⁷",
+  "8": "⁸",
+  "9": "⁹",
+  "-": "⁻",
+};
+
+interface MathRun {
+  text: string;
+  sub?: boolean;
+}
+
+function tokenizeMathRuns(input: string): MathRun[] {
+  const pretty = input
+    .replaceAll("<=", "≤")
+    .replaceAll(">=", "≥")
+    .replaceAll("!=", "≠")
+    .replace(/\^(-?[0-9]+)/g, (_m, exp: string) =>
+      exp
+        .split("")
+        .map((ch) => SUPERSCRIPT_DIGITS[ch] ?? ch)
+        .join(""),
+    );
+
+  const runs: MathRun[] = [];
+  const re = /([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)|([A-Za-z]+)|([^A-Za-z]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(pretty)) !== null) {
+    if (match[1]) {
+      const idx = match[1].indexOf("_");
+      const rawBase = match[1].slice(0, idx);
+      const rawSub = match[1].slice(idx + 1).replaceAll("_", ",");
+      runs.push({ text: GREEK_MAP[rawBase] ?? rawBase });
+      runs.push({ text: rawSub, sub: true });
+    } else if (match[2]) {
+      runs.push({ text: GREEK_MAP[match[2]] ?? match[2] });
+    } else if (match[3]) {
+      runs.push({ text: match[3] });
+    }
+  }
+  return runs;
+}
+
+function subFontFrom(baseFont: string): string {
+  return baseFont.replace(/(\d+(?:\.\d+)?)px/, (_m, px: string) => `${(Number(px) * 0.74).toFixed(1)}px`);
+}
+
+function drawFormattedMath(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  centerY: number,
+  maxW: number,
+  baseFont: string,
+): number {
+  const subFont = subFontFrom(baseFont);
+  const runs = tokenizeMathRuns(text);
+  let curX = x;
+  const limitX = x + maxW;
+
+  for (const run of runs) {
+    ctx.font = run.sub ? subFont : baseFont;
+    const yOff = run.sub ? 3.2 : 0;
+    const w = ctx.measureText(run.text).width;
+    if (curX + w <= limitX) {
+      ctx.fillText(run.text, curX, centerY + yOff);
+      curX += w;
+    } else {
+      const avail = limitX - curX;
+      if (avail > 8) {
+        const clamped = truncateToWidth(ctx, run.text, avail);
+        ctx.fillText(clamped, curX, centerY + yOff);
+        curX += ctx.measureText(clamped).width;
+      }
+      break;
+    }
+  }
+  return curX - x;
+}
+
 function drawEquationText(
   ctx: CanvasRenderingContext2D,
   line: string,
@@ -957,23 +1065,20 @@ function drawEquationText(
   }
   const m = line.match(/^(\s*[A-Za-z_][A-Za-z_0-9]*)(\s*(?::=|=)\s*)(.*)$/);
   if (!m) {
-    ctx.font = FONT_MONO;
     ctx.fillStyle = t.inkSecondary;
-    ctx.fillText(truncateToWidth(ctx, line, maxW), x, centerY);
+    drawFormattedMath(ctx, line, x, centerY, maxW, FONT_MONO);
     return;
   }
   const [, sym, eq, rhs] = m;
-  ctx.font = opts.isProvenance && opts.isDerived ? FONT_MONO_ITALIC : FONT_MONO_SEMIBOLD;
-  const symClamped = truncateToWidth(ctx, sym.trim(), maxW);
+  const symFont = opts.isProvenance && opts.isDerived ? FONT_MONO_ITALIC : FONT_MONO_SEMIBOLD;
   ctx.fillStyle = opts.isProvenance && opts.isDerived ? t.overrideFg : t.ink;
-  ctx.fillText(symClamped, x, centerY);
-  const symW = ctx.measureText(symClamped).width;
+  const symW = drawFormattedMath(ctx, sym.trim(), x, centerY, maxW, symFont);
   const remW = maxW - symW;
   if (remW < 18) return;
 
-  ctx.font = opts.isProvenance && opts.isDerived ? FONT_MONO_ITALIC : FONT_MONO;
+  const rhsFont = opts.isProvenance && opts.isDerived ? FONT_MONO_ITALIC : FONT_MONO;
   ctx.fillStyle = opts.isLiteral ? t.inkMuted : t.inkSecondary;
-  ctx.fillText(truncateToWidth(ctx, `${eq}${rhs}`, remW), x + symW, centerY);
+  drawFormattedMath(ctx, `${eq}${rhs}`, x + symW, centerY, remW, rhsFont);
 }
 
 function cardHasTag(card: Card | undefined, tag: string): boolean {

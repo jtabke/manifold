@@ -61,12 +61,14 @@
         <button id="btn-new" class="menu-item">New Blank Canvas</button>
         <button id="btn-demo" class="menu-item">Load Lunar Base Example</button>
         <div class="menu-sep"></div>
-        <button id="btn-save" class="menu-item">Export <code>.manifold</code></button>
+        <button id="btn-save" class="menu-item"><span>Export <code>.manifold</code></span></button>
         <label class="menu-item file-btn">
-          Open <code>.manifold</code>…<input id="input-open" type="file" accept=".manifold,.zip" hidden />
+          <span>Open <code>.manifold</code>…</span><input id="input-open" type="file" accept=".manifold,.zip" hidden />
         </label>
         <div class="menu-sep"></div>
-        <button id="btn-theme" class="menu-item">Toggle Light / Dark Theme <kbd>T</kbd></button>
+        <div class="theme-section-label">Theme <kbd>T</kbd></div>
+        <div id="theme-menu-list"></div>
+        <div class="menu-sep"></div>
         <button id="btn-menu-help" class="menu-item">Keyboard Shortcuts <kbd>?</kbd></button>
       </div>
 
@@ -218,7 +220,7 @@
           <kbd>Space</kbd><span>Hold Blink-Compare vs Nominal</span>
           <kbd>Alt + Hover</kbd><span>Screen-space sensitivity probe</span>
           <kbd>Alt + O</kbd><span>Toggle System Outliner</span>
-          <kbd>T</kbd><span>Dark / Light instrument theme</span>
+          <kbd>T</kbd><span>Cycle studio themes</span>
         </div>
       </div>
 

@@ -20,8 +20,9 @@ import {
   type PieMenuState,
   type ProbeHudState,
   type ShadingLens,
-  type ThemeMode,
+  type ThemeId,
 } from "./viewport/renderer.ts";
+import { applyTheme, loadSavedThemeId } from "./viewport/theme.ts";
 
 export const LENSES: ShadingLens[] = ["schematic", "margin", "provenance", "time"];
 
@@ -48,7 +49,7 @@ export interface AppState {
   impact: ImpactGraph | null;
   activeTag: string | null;
   globalPlanes: [boolean, boolean, boolean];
-  theme: ThemeMode;
+  theme: ThemeId;
   activeTool: ToolMode;
   outlinerTab: "tree" | "cases";
   failingGateCursor: number;
@@ -76,6 +77,7 @@ export interface AppState {
   refresh: (caseOverride?: string[]) => void;
   scheduleDraw: () => void;
   showToast: (msg: string) => void;
+  setTheme: (id: ThemeId, silent?: boolean) => void;
   closeAllPopovers: () => void;
   togglePopover: (el: HTMLElement) => void;
   dispatch: (batch: CommandBatch) => DispatchResponse;
@@ -122,7 +124,7 @@ export function createAppState(
     impact: null,
     activeTag: null,
     globalPlanes: [true, true, true],
-    theme: "dark",
+    theme: loadSavedThemeId(),
     activeTool: "select",
     outlinerTab: "tree",
     failingGateCursor: 0,
@@ -159,6 +161,12 @@ export function createAppState(
       toastEl.classList.remove("hidden");
       if (toastTimer !== null) window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => toastEl.classList.add("hidden"), 2400);
+    },
+    setTheme(id: ThemeId, silent = false) {
+      const def = applyTheme(id);
+      state.theme = def.id;
+      if (!silent) state.showToast(`Theme: ${def.name}`);
+      state.scheduleDraw();
     },
     closeAllPopovers() {
       for (const el of popovers) el.classList.add("hidden");
