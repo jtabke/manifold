@@ -33,12 +33,21 @@ async function boot(): Promise<void> {
 
   const canvas = document.getElementById("canvas") as HTMLCanvasElement;
   const ctx = canvas.getContext("2d")!;
+  const btnMenu = document.getElementById("btn-menu") as HTMLButtonElement;
+  const docNameEl = document.getElementById("doc-name")!;
+  const fileMenu = document.getElementById("file-menu")!;
   const btnNew = document.getElementById("btn-new") as HTMLButtonElement;
   const btnDemo = document.getElementById("btn-demo") as HTMLButtonElement;
+  const btnMenuHelp = document.getElementById("btn-menu-help") as HTMLButtonElement;
   const casePillsEl = document.getElementById("case-pills")!;
+  const btnCaseMore = document.getElementById("btn-case-more") as HTMLButtonElement;
+  const casePopover = document.getElementById("case-popover")!;
   const btnAddCase = document.getElementById("btn-add-case") as HTMLButtonElement;
   const tagPillsEl = document.getElementById("tag-pills")!;
+  const tagPopover = document.getElementById("tag-popover")!;
+  const btnFilter = document.getElementById("btn-filter") as HTMLButtonElement;
   const planePillsEl = document.getElementById("plane-pills")!;
+  const lensGroupEl = document.getElementById("lens-group")!;
   const blinkEl = document.getElementById("blink-indicator")!;
   const btnLens = document.getElementById("btn-lens") as HTMLButtonElement;
   const btnInk = document.getElementById("btn-ink") as HTMLButtonElement;
@@ -47,18 +56,40 @@ async function boot(): Promise<void> {
   const btnRedo = document.getElementById("btn-redo") as HTMLButtonElement;
   const btnSave = document.getElementById("btn-save") as HTMLButtonElement;
   const inputOpen = document.getElementById("input-open") as HTMLInputElement;
-  const statusGates = document.getElementById("status-gates")!;
+  const statusGates = document.getElementById("status-gates") as HTMLButtonElement;
   const statusPerf = document.getElementById("status-perf")!;
+  const btnZoom = document.getElementById("btn-zoom") as HTMLButtonElement;
   const compareDrawer = document.getElementById("compare-drawer")!;
   const compareTableWrap = document.getElementById("compare-table-wrap")!;
   const btnCloseCompare = document.getElementById("btn-close-compare")!;
   const inlineHost = document.getElementById("inline-editor-host")!;
   const spawnPalette = document.getElementById("spawn-palette")!;
   const spawnInput = document.getElementById("spawn-input") as HTMLInputElement;
+  const paletteResults = document.getElementById("palette-results")!;
   const proposalBar = document.getElementById("proposal-bar")!;
   const proposalSummary = document.getElementById("proposal-summary")!;
+  const proposalHunks = document.getElementById("proposal-hunks")!;
+  const proposalCounter = document.getElementById("proposal-counter")!;
+  const btnPropPrev = document.getElementById("btn-prop-prev") as HTMLButtonElement;
+  const btnPropNext = document.getElementById("btn-prop-next") as HTMLButtonElement;
   const btnApplyProposal = document.getElementById("btn-apply-proposal") as HTMLButtonElement;
   const btnDismissProposal = document.getElementById("btn-dismiss-proposal") as HTMLButtonElement;
+  const daemonBeacon = document.getElementById("daemon-beacon") as HTMLButtonElement;
+  const daemonBeaconLabel = document.getElementById("daemon-beacon-label")!;
+  const trustPopover = document.getElementById("trust-popover")!;
+  const trustDetails = document.getElementById("trust-details")!;
+  const outlinerRail = document.getElementById("outliner-rail")!;
+  const btnOutliner = document.getElementById("btn-outliner") as HTMLButtonElement;
+  const btnCloseOutliner = document.getElementById("btn-close-outliner") as HTMLButtonElement;
+  const outlinerTabTree = document.getElementById("outliner-tab-tree") as HTMLButtonElement;
+  const outlinerTabCases = document.getElementById("outliner-tab-cases") as HTMLButtonElement;
+  const outlinerSearch = document.getElementById("outliner-search") as HTMLInputElement;
+  const outlinerBody = document.getElementById("outliner-body")!;
+  const emptyStateEl = document.getElementById("empty-state")!;
+  const emptyNewCard = document.getElementById("empty-new-card") as HTMLButtonElement;
+  const emptyLoadDemo = document.getElementById("empty-load-demo") as HTMLButtonElement;
+  const toolDock = document.getElementById("tool-dock")!;
+  const btnCmd = document.getElementById("btn-cmd") as HTMLButtonElement;
   const toastEl = document.getElementById("toast")!;
   const btnSpawn = document.getElementById("btn-spawn") as HTMLButtonElement;
   const btnFit = document.getElementById("btn-fit") as HTMLButtonElement;
@@ -66,12 +97,21 @@ async function boot(): Promise<void> {
   const btnTheme = document.getElementById("btn-theme") as HTMLButtonElement;
   const helpPopover = document.getElementById("help-popover")!;
   const selectionBar = document.getElementById("selection-bar")!;
+  const selSingleGroup = document.getElementById("sel-single-group")!;
+  const selMultiGroup = document.getElementById("sel-multi-group")!;
+  const selMultiCount = document.getElementById("sel-multi-count")!;
   const selAddLine = document.getElementById("sel-add-line") as HTMLButtonElement;
   const selAddTab = document.getElementById("sel-add-tab") as HTMLButtonElement;
   const selPlot = document.getElementById("sel-plot") as HTMLButtonElement;
   const selMute = document.getElementById("sel-mute") as HTMLButtonElement;
   const selDup = document.getElementById("sel-dup") as HTMLButtonElement;
   const selDel = document.getElementById("sel-del") as HTMLButtonElement;
+  const selAlignLeft = document.getElementById("sel-align-left") as HTMLButtonElement;
+  const selAlignTop = document.getElementById("sel-align-top") as HTMLButtonElement;
+  const selDistH = document.getElementById("sel-dist-h") as HTMLButtonElement;
+  const selDistV = document.getElementById("sel-dist-v") as HTMLButtonElement;
+  const selMultiMute = document.getElementById("sel-multi-mute") as HTMLButtonElement;
+  const selMultiDel = document.getElementById("sel-multi-del") as HTMLButtonElement;
 
   const camera: Camera = { x: 40, y: 30, zoom: 1 };
   const selectedCardIds = new Set<string>();
@@ -86,7 +126,13 @@ async function boot(): Promise<void> {
   let hoveredCardId: string | null = null;
   let impact: ImpactGraph | null = null;
   let activeTag: string | null = null;
-  let theme: ThemeMode = "light";
+  let theme: ThemeMode = "dark";
+  let activeTool: "select" | "card" | "link" | "ink" | "pan" = "select";
+  let outlinerTab: "tree" | "cases" = "tree";
+  let failingGateCursor = 0;
+  let proposalIndex = 0;
+  let cachedCaseStatusRev = -1;
+  let cachedCaseStatus = new Map<string, { passing: number; total: number }>();
   let lensIdx = 0;
   let inkMode = false;
   let blinkActive = false;
@@ -261,20 +307,29 @@ async function boot(): Promise<void> {
   }
 
   function renderHud(): void {
-    casePillsEl.innerHTML = "";
+    docNameEl.textContent = doc.id;
+    const cardCount = Object.keys(doc.cards).length;
+    emptyStateEl.classList.toggle("hidden", cardCount > 0);
+
+    // Cache Case gate counts by revision so 60fps scrubbing never recomputes CompareMatrix!
+    if (cachedCaseStatusRev !== doc.revision) {
+      cachedCaseStatus.clear();
+      if (doc.cases.length > 0) {
+        const cmp = engine.compareCases();
+        for (const col of cmp.columns) {
+          cachedCaseStatus.set(col.caseId, { passing: col.passingGates, total: col.totalGates });
+        }
+      }
+      cachedCaseStatusRev = doc.revision;
+    }
+
     const activeCaseId = snap.activeCases[0] ?? doc.cases[0]?.id;
-    const compareSummary = doc.cases.length > 0 ? engine.compareCases() : null;
-    const colById = new Map(compareSummary?.columns.map((col) => [col.caseId, col]) ?? []);
-    for (const c of doc.cases) {
+    const makeCaseBtn = (c: (typeof doc.cases)[number]) => {
       const btn = document.createElement("button");
       btn.className = `pill-btn${c.id === activeCaseId ? " active" : ""}`;
-      const col = colById.get(c.id);
+      const col = cachedCaseStatus.get(c.id);
       const dotCls =
-        col && col.totalGates > 0
-          ? col.passingGates === col.totalGates
-            ? "pass"
-            : "fail"
-          : "neutral";
+        col && col.total > 0 ? (col.passing === col.total ? "pass" : "fail") : "neutral";
       const label = c.status === "proposed" ? `★ ${c.name}` : c.name;
       btn.innerHTML = `<span class="case-dot ${dotCls}"></span>${escapeHtml(label)}`;
       btn.dataset.caseId = c.id;
@@ -307,6 +362,7 @@ async function boot(): Promise<void> {
         blinkActive = false;
         baselineSnap = null;
         blinkEl.textContent = "BLINK COMPARE";
+        casePopover.classList.add("hidden");
         engine.dispatch({
           expectedRevision: engine.revision(),
           commands: [{ op: "setActiveCases", caseIds: [c.id] }],
@@ -333,13 +389,26 @@ async function boot(): Promise<void> {
           refreshFromEngine();
         }
       };
-      casePillsEl.appendChild(btn);
+      return btn;
+    };
+
+    // Show up to 3 Cases inline; overflow cleanly into `#case-popover` so 12+ Cases never wrap!
+    casePillsEl.innerHTML = "";
+    casePopover.innerHTML = "";
+    const visibleCases = doc.cases.slice(0, 3);
+    for (const c of visibleCases) casePillsEl.appendChild(makeCaseBtn(c));
+    btnCaseMore.classList.toggle("hidden", doc.cases.length <= 3);
+    if (doc.cases.length > 3) {
+      btnCaseMore.textContent = `+${doc.cases.length - 3} ▾`;
+      for (const c of doc.cases) casePopover.appendChild(makeCaseBtn(c));
     }
 
     const tags = new Set<string>();
     for (const card of Object.values(doc.cards)) {
       for (const t of card.tags) tags.add(t);
     }
+    btnFilter.classList.toggle("hidden", tags.size === 0);
+    btnFilter.textContent = activeTag ? `Filter: ${activeTag} ▾` : "Filter ▾";
     tagPillsEl.innerHTML = "";
     for (const t of ["All", ...Array.from(tags).sort()]) {
       const btn = document.createElement("button");
@@ -349,6 +418,7 @@ async function boot(): Promise<void> {
       btn.textContent = t;
       btn.onclick = () => {
         activeTag = isAll ? null : t;
+        tagPopover.classList.add("hidden");
         renderHud();
         scheduleDraw();
       };
@@ -360,15 +430,90 @@ async function boot(): Promise<void> {
       btn.classList.toggle("active", globalPlanes[idx]);
     });
 
+    const curLens = LENSES[lensIdx];
+    const hasFailingGate = snap.passingGates < snap.totalGates;
+    lensGroupEl.querySelectorAll<HTMLButtonElement>("button[data-lens]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.lens === curLens);
+      if (btn.dataset.lens === "margin") btn.classList.toggle("has-alert", hasFailingGate);
+    });
+
+    toolDock.querySelectorAll<HTMLButtonElement>("button[data-tool]").forEach((btn) => {
+      const isTool = btn.dataset.tool === activeTool;
+      btn.classList.toggle("active", isTool);
+    });
+
     blinkEl.classList.toggle("hidden", !blinkActive);
-    btnLens.textContent = `Lens: ${LENSES[lensIdx][0].toUpperCase()}${LENSES[lensIdx].slice(1)}`;
-    btnInk.classList.toggle("active", inkMode);
+    btnLens.textContent = `Lens: ${curLens[0].toUpperCase()}${curLens.slice(1)}`;
+    btnInk.classList.toggle("active", activeTool === "ink" || inkMode);
     btnUndo.disabled = !engine.canUndo();
     btnRedo.disabled = !engine.canRedo();
+    btnZoom.textContent = `${Math.round(camera.zoom * 100)}%`;
 
     statusGates.textContent = `${snap.passingGates}/${snap.totalGates} gates`;
-    statusGates.classList.toggle("fail", snap.passingGates < snap.totalGates);
-    statusPerf.textContent = `rev ${doc.revision} · WASM ${engine.lastEvalMs.toFixed(2)} ms`;
+    statusGates.classList.toggle("fail", hasFailingGate);
+    statusGates.classList.toggle("neutral", snap.totalGates === 0);
+    statusPerf.textContent = `rev ${doc.revision} · ${engine.lastEvalMs.toFixed(1)} ms`;
+
+    if (!outlinerRail.classList.contains("hidden")) renderOutliner();
+  }
+
+  function renderOutliner(): void {
+    const q = outlinerSearch.value.trim().toLowerCase();
+    outlinerTabTree.classList.toggle("active", outlinerTab === "tree");
+    outlinerTabCases.classList.toggle("active", outlinerTab === "cases");
+    outlinerBody.innerHTML = "";
+    if (outlinerTab === "tree") {
+      const groups = new Map<string, typeof doc.cards[string][]>();
+      for (const c of Object.values(doc.cards)) {
+        if (q && !c.name.toLowerCase().includes(q) && !c.tags.some((t) => t.toLowerCase().includes(q))) {
+          continue;
+        }
+        const grp = c.tags[0] ?? "untagged";
+        const arr = groups.get(grp) ?? [];
+        arr.push(c);
+        groups.set(grp, arr);
+      }
+      for (const [grp, cards] of Array.from(groups.entries()).sort()) {
+        const lbl = document.createElement("div");
+        lbl.className = "rail-group-label";
+        lbl.textContent = `${grp} (${cards.length})`;
+        outlinerBody.appendChild(lbl);
+        for (const c of cards) {
+          const ce = snap.cards[c.id];
+          const fail = ce?.gates.some((g) => !g.pass);
+          const pass = ce && ce.gates.length > 0 && !fail;
+          const row = document.createElement("div");
+          row.className = "rail-row";
+          row.innerHTML = `<span>${escapeHtml(c.name)}</span><span class="case-dot ${fail ? "fail" : pass ? "pass" : "neutral"}"></span>`;
+          row.onclick = () => {
+            selectedCardIds.clear();
+            selectedCardIds.add(c.id);
+            impact = engine.impactGraph(c.id);
+            fitCameraToCards([c.id]);
+            scheduleDraw();
+          };
+          outlinerBody.appendChild(row);
+        }
+      }
+    } else {
+      for (const c of doc.cases) {
+        if (q && !c.name.toLowerCase().includes(q)) continue;
+        const col = cachedCaseStatus.get(c.id);
+        const dotCls =
+          col && col.total > 0 ? (col.passing === col.total ? "pass" : "fail") : "neutral";
+        const row = document.createElement("div");
+        row.className = "rail-row";
+        row.innerHTML = `<span>${escapeHtml(c.name)}</span><span class="case-dot ${dotCls}"></span>`;
+        row.onclick = () => {
+          engine.dispatch({
+            expectedRevision: engine.revision(),
+            commands: [{ op: "setActiveCases", caseIds: [c.id] }],
+          });
+          refreshFromEngine();
+        };
+        outlinerBody.appendChild(row);
+      }
+    }
   }
 
   function renderCompareTable(): void {
@@ -447,20 +592,65 @@ async function boot(): Promise<void> {
   }
 
   function positionSelectionBar(): void {
-    if (selectedCardIds.size !== 1 || dragMode !== "none") {
+    if (selectedCardIds.size === 0 || dragMode !== "none") {
       selectionBar.classList.add("hidden");
       return;
     }
-    const id = Array.from(selectedCardIds)[0];
-    const card = doc.cards[id];
-    if (!card) {
+    const cards = Array.from(selectedCardIds)
+      .map((id) => doc.cards[id])
+      .filter(Boolean);
+    if (cards.length === 0) {
       selectionBar.classList.add("hidden");
       return;
     }
-    const topCenter = worldToScreen(card.bounds.x + card.bounds.width / 2, card.bounds.y - 10);
-    selectionBar.style.left = `${Math.max(120, Math.min(window.innerWidth - 120, topCenter.x))}px`;
+    const isMulti = cards.length > 1;
+    selSingleGroup.classList.toggle("hidden", isMulti);
+    selMultiGroup.classList.toggle("hidden", !isMulti);
+    if (isMulti) selMultiCount.textContent = `${cards.length} selected`;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    for (const c of cards) {
+      minX = Math.min(minX, c.bounds.x);
+      maxX = Math.max(maxX, c.bounds.x + c.bounds.width);
+      minY = Math.min(minY, c.bounds.y);
+    }
+    const topCenter = worldToScreen((minX + maxX) / 2, minY - 10);
+    selectionBar.style.left = `${Math.max(140, Math.min(window.innerWidth - 140, topCenter.x))}px`;
     selectionBar.style.top = `${Math.max(54, topCenter.y)}px`;
     selectionBar.classList.remove("hidden");
+  }
+
+  function alignSelectedCards(mode: "left" | "top" | "distH" | "distV"): void {
+    const cards = Array.from(selectedCardIds)
+      .map((id) => doc.cards[id])
+      .filter(Boolean);
+    if (cards.length < 2) return;
+    const moves: { cardId: string; x: number; y: number }[] = [];
+    if (mode === "left") {
+      const targetX = Math.min(...cards.map((c) => c.bounds.x));
+      for (const c of cards) moves.push({ cardId: c.id, x: targetX, y: c.bounds.y });
+    } else if (mode === "top") {
+      const targetY = Math.min(...cards.map((c) => c.bounds.y));
+      for (const c of cards) moves.push({ cardId: c.id, x: c.bounds.x, y: targetY });
+    } else if (mode === "distH" && cards.length >= 3) {
+      const sorted = [...cards].sort((a, b) => a.bounds.x - b.bounds.x);
+      const first = sorted[0].bounds.x;
+      const last = sorted[sorted.length - 1].bounds.x;
+      const step = (last - first) / (sorted.length - 1);
+      sorted.forEach((c, idx) => moves.push({ cardId: c.id, x: Math.round(first + idx * step), y: c.bounds.y }));
+    } else if (mode === "distV" && cards.length >= 3) {
+      const sorted = [...cards].sort((a, b) => a.bounds.y - b.bounds.y);
+      const first = sorted[0].bounds.y;
+      const last = sorted[sorted.length - 1].bounds.y;
+      const step = (last - first) / (sorted.length - 1);
+      sorted.forEach((c, idx) => moves.push({ cardId: c.id, x: c.bounds.x, y: Math.round(first + idx * step) }));
+    }
+    if (moves.length) {
+      engine.dispatch({ expectedRevision: engine.revision(), summary: `Align (${mode})`, commands: [{ op: "moveCards", moves }] });
+      refreshFromEngine();
+    }
   }
 
   function fitCameraToCards(ids?: string[]): void {
@@ -492,9 +682,10 @@ async function boot(): Promise<void> {
     const vh = Math.max(240, canvas.clientHeight - padY * 2);
     const bw = Math.max(1, maxX - minX);
     const bh = Math.max(1, maxY - minY);
-    camera.zoom = Math.min(1.12, Math.max(0.35, Math.min(vw / bw, vh / bh)));
+    camera.zoom = Math.min(1.12, Math.max(0.12, Math.min(vw / bw, vh / bh)));
     camera.x = canvas.clientWidth / 2 - ((minX + maxX) / 2) * camera.zoom;
     camera.y = canvas.clientHeight / 2 - ((minY + maxY) / 2) * camera.zoom;
+    btnZoom.textContent = `${Math.round(camera.zoom * 100)}%`;
     scheduleDraw();
   }
 
@@ -630,7 +821,12 @@ async function boot(): Promise<void> {
       return;
     }
 
-    if (e.button === 1) {
+    fileMenu.classList.add("hidden");
+    casePopover.classList.add("hidden");
+    tagPopover.classList.add("hidden");
+    trustPopover.classList.add("hidden");
+
+    if (e.button === 1 || (e.button === 0 && activeTool === "pan")) {
       dragMode = "pan";
       canvas.setPointerCapture(e.pointerId);
       return;
@@ -1376,6 +1572,40 @@ async function boot(): Promise<void> {
       scheduleDraw();
       return;
     }
+    if (e.altKey && e.key.toLowerCase() === "o") {
+      e.preventDefault();
+      outlinerRail.classList.toggle("hidden");
+      if (!outlinerRail.classList.contains("hidden")) renderOutliner();
+      return;
+    }
+    if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") || e.key === "/") {
+      e.preventDefault();
+      spawnPalette.classList.remove("hidden");
+      spawnInput.value = "";
+      paletteResults.innerHTML = "";
+      spawnInput.focus();
+      return;
+    }
+    if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
+      if (e.key.toLowerCase() === "v") {
+        activeTool = "select";
+        inkMode = false;
+        renderHud();
+        return;
+      }
+      if (e.key.toLowerCase() === "l") {
+        activeTool = "link";
+        inkMode = false;
+        renderHud();
+        return;
+      }
+      if (e.key.toLowerCase() === "h") {
+        activeTool = "pan";
+        inkMode = false;
+        renderHud();
+        return;
+      }
+    }
     if (e.key.toLowerCase() === "t" && !e.metaKey && !e.ctrlKey) {
       theme = theme === "light" ? "dark" : "light";
       document.documentElement.dataset.theme = theme;
@@ -1539,6 +1769,7 @@ async function boot(): Promise<void> {
 
   // Header button handlers
   btnNew.onclick = async () => {
+    fileMenu.classList.add("hidden");
     engine = await EngineClient.create(`blank-${Date.now()}`);
     selectedCardIds.clear();
     selectedLinkId = null;
@@ -1548,6 +1779,7 @@ async function boot(): Promise<void> {
     showToast("Blank canvas ready — press Shift+A to add a Card");
   };
   btnDemo.onclick = async () => {
+    fileMenu.classList.add("hidden");
     engine = await EngineClient.create("lunar-south-pole");
     seedLunarBase(engine);
     selectedCardIds.clear();
@@ -1555,6 +1787,7 @@ async function boot(): Promise<void> {
     impact = null;
     activeTag = null;
     refreshFromEngine();
+    fitCameraToCards();
   };
   btnAddCase.onclick = () => {
     const idx = doc.cases.length + 1;
@@ -1607,7 +1840,117 @@ async function boot(): Promise<void> {
   btnHelp.onclick = () => {
     helpPopover.classList.toggle("hidden");
   };
+  btnMenu.onclick = () => fileMenu.classList.toggle("hidden");
+  btnMenuHelp.onclick = () => {
+    fileMenu.classList.add("hidden");
+    helpPopover.classList.toggle("hidden");
+  };
+  btnCaseMore.onclick = () => casePopover.classList.toggle("hidden");
+  btnFilter.onclick = () => tagPopover.classList.toggle("hidden");
+  btnOutliner.onclick = () => {
+    outlinerRail.classList.toggle("hidden");
+    if (!outlinerRail.classList.contains("hidden")) renderOutliner();
+  };
+  btnCloseOutliner.onclick = () => outlinerRail.classList.add("hidden");
+  outlinerTabTree.onclick = () => {
+    outlinerTab = "tree";
+    renderOutliner();
+  };
+  outlinerTabCases.onclick = () => {
+    outlinerTab = "cases";
+    renderOutliner();
+  };
+  outlinerSearch.oninput = () => renderOutliner();
+  btnCmd.onclick = () => {
+    spawnPalette.classList.remove("hidden");
+    spawnInput.value = "";
+    paletteResults.innerHTML = "";
+    spawnInput.focus();
+  };
+  btnZoom.onclick = () => {
+    camera.zoom = 1;
+    btnZoom.textContent = "100%";
+    scheduleDraw();
+  };
+  statusGates.onclick = () => {
+    const failingCards = Object.values(snap.cards).filter((c) => c.gates.some((g) => !g.pass));
+    if (failingCards.length === 0) {
+      fitCameraToCards();
+      return;
+    }
+    const target = failingCards[failingGateCursor % failingCards.length];
+    failingGateCursor++;
+    selectedCardIds.clear();
+    selectedCardIds.add(target.cardId);
+    impact = engine.impactGraph(target.cardId);
+    fitCameraToCards([target.cardId]);
+    scheduleDraw();
+  };
+  emptyNewCard.onclick = () => {
+    spawnPalette.classList.remove("hidden");
+    spawnInput.value = "";
+    spawnInput.focus();
+  };
+  emptyLoadDemo.onclick = () => btnDemo.click();
+  selAlignLeft.onclick = () => alignSelectedCards("left");
+  selAlignTop.onclick = () => alignSelectedCards("top");
+  selDistH.onclick = () => alignSelectedCards("distH");
+  selDistV.onclick = () => alignSelectedCards("distV");
+  selMultiMute.onclick = () => selMute.click();
+  selMultiDel.onclick = () => selDel.click();
+
+  lensGroupEl.querySelectorAll<HTMLButtonElement>("button[data-lens]").forEach((btn) => {
+    btn.onclick = () => {
+      const idx = LENSES.indexOf(btn.dataset.lens as ShadingLens);
+      if (idx >= 0) {
+        lensIdx = idx;
+        renderHud();
+        scheduleDraw();
+      }
+    };
+  });
+  toolDock.querySelectorAll<HTMLButtonElement>("button[data-tool]").forEach((btn) => {
+    btn.onclick = () => {
+      const tool = btn.dataset.tool as "select" | "card" | "link" | "ink" | "pan";
+      if (tool === "card") {
+        spawnPalette.classList.remove("hidden");
+        spawnInput.value = "";
+        spawnInput.focus();
+        return;
+      }
+      activeTool = tool;
+      inkMode = tool === "ink";
+      canvas.style.cursor = tool === "pan" ? "grab" : tool === "ink" || tool === "link" ? "crosshair" : "default";
+      renderHud();
+    };
+  });
+
+  // Live fuzzy jump/command results inside `#spawn-palette`
+  spawnInput.oninput = () => {
+    const q = spawnInput.value.trim().toLowerCase();
+    paletteResults.innerHTML = "";
+    if (!q) return;
+    const matches = Object.values(doc.cards)
+      .filter((c) => c.name.toLowerCase().includes(q) || c.tags.some((t) => t.toLowerCase().includes(q)))
+      .slice(0, 5);
+    for (const c of matches) {
+      const item = document.createElement("div");
+      item.className = "palette-item";
+      item.innerHTML = `<span>Jump: ${escapeHtml(c.name)}</span><span class="status-muted">${escapeHtml(c.tags[0] ?? "")}</span>`;
+      item.onclick = () => {
+        spawnPalette.classList.add("hidden");
+        selectedCardIds.clear();
+        selectedCardIds.add(c.id);
+        impact = engine.impactGraph(c.id);
+        fitCameraToCards([c.id]);
+        scheduleDraw();
+      };
+      paletteResults.appendChild(item);
+    }
+  };
+
   btnTheme.onclick = () => {
+    fileMenu.classList.add("hidden");
     theme = theme === "light" ? "dark" : "light";
     document.documentElement.dataset.theme = theme;
     scheduleDraw();
@@ -1751,13 +2094,63 @@ async function boot(): Promise<void> {
     };
 
     const renderProposalBar = () => {
-      const first = proposalQueue.values().next().value as Proposal | undefined;
-      if (!first) {
+      const list = Array.from(proposalQueue.values());
+      daemonBeacon.classList.remove("hidden");
+      daemonBeaconLabel.textContent = list.length > 0 ? `Live · ${list.length}` : "Live";
+      compareDrawer.classList.toggle("with-rail", list.length > 0);
+      if (list.length === 0) {
         proposalBar.classList.add("hidden");
         return;
       }
-      proposalSummary.textContent = formatProposalDiff(first);
+      proposalIndex = ((proposalIndex % list.length) + list.length) % list.length;
+      const p = list[proposalIndex];
+      proposalCounter.textContent = `${proposalIndex + 1}/${list.length}`;
+      proposalSummary.textContent = formatProposalDiff(p);
+
+      proposalHunks.innerHTML = "";
+      const isStale = p.baseRevision !== doc.revision;
+      if (isStale) {
+        const warn = document.createElement("div");
+        warn.className = "hunk-card hunk-fail";
+        warn.textContent = `STALE: staged at rev ${p.baseRevision}, live is rev ${doc.revision}`;
+        proposalHunks.appendChild(warn);
+      }
+      for (const g of p.gateDeltas) {
+        const row = document.createElement("div");
+        const improved = g.afterPass === true && g.beforePass !== true;
+        row.className = `hunk-card ${improved ? "hunk-pass" : g.afterPass === false ? "hunk-fail" : ""}`;
+        row.textContent = `Gate: ${g.gateRaw} (${g.beforePass == null ? "NEW" : g.beforePass ? "PASS" : "FAIL"} → ${g.afterPass == null ? "DEL" : g.afterPass ? "PASS" : "FAIL"})`;
+        row.onclick = () => fitCameraToCards([g.cardId]);
+        proposalHunks.appendChild(row);
+      }
+      for (const cid of [...p.diff.addedCards, ...p.diff.updatedCards, ...p.diff.removedCards]) {
+        const tag = p.diff.addedCards.includes(cid)
+          ? "+ ADD"
+          : p.diff.removedCards.includes(cid)
+            ? "- DEL"
+            : "~ UPD";
+        const row = document.createElement("div");
+        row.className = "hunk-card";
+        row.textContent = `${tag} ${doc.cards[cid]?.name ?? cid}`;
+        row.onclick = () => {
+          if (doc.cards[cid]) fitCameraToCards([cid]);
+        };
+        proposalHunks.appendChild(row);
+      }
       proposalBar.classList.remove("hidden");
+    };
+
+    daemonBeacon.onclick = () => {
+      trustDetails.innerHTML = `<span>Endpoint</span><span>${escapeHtml(daemonUrl)}</span><span>Auth</span><span>Bearer (session)</span><span>Boundary</span><span>Agent: Read + Propose</span><span>Sync</span><span>rev ${doc.revision}</span>`;
+      trustPopover.classList.toggle("hidden");
+    };
+    btnPropPrev.onclick = () => {
+      proposalIndex--;
+      renderProposalBar();
+    };
+    btnPropNext.onclick = () => {
+      proposalIndex++;
+      renderProposalBar();
     };
 
     const syncArchiveFromDaemon = async () => {

@@ -543,8 +543,19 @@ export function renderCanvas(
     ctx.restore();
   }
 
-  if (state.probe) drawProbeHud(ctx, state.probe);
   ctx.restore();
+
+  // Screen-space zoom-invariant Probe HUD (clamped inside viewport)
+  if (state.probe) {
+    const sx = state.probe.worldX * camera.zoom + camera.x;
+    const sy = state.probe.worldY * camera.zoom + camera.y;
+    drawProbeHud(ctx, state.probe, sx, sy, width, height);
+  }
+
+  // Auto canvas-native Minimap when workspace scales to >= 8 cards
+  if (Object.keys(doc.cards).length >= 8) {
+    drawMinimap(ctx, doc, snap, state.selectedCardIds, camera, width, height, theme);
+  }
 
   if (state.pieMenu) drawRadialPieMenu(ctx, state.pieMenu);
   if (state.scrubLabel) {
@@ -1313,12 +1324,19 @@ function drawCardSweepPlot(
   ctx.restore();
 }
 
-function drawProbeHud(ctx: CanvasRenderingContext2D, probe: ProbeHudState): void {
+function drawProbeHud(
+  ctx: CanvasRenderingContext2D,
+  probe: ProbeHudState,
+  screenX: number,
+  screenY: number,
+  viewW: number,
+  viewH: number,
+): void {
   const sensRows = probe.sensitivities?.length ?? 0;
-  const pw = 232;
+  const pw = 236;
   const ph = 32 + probe.lines.length * 16 + sensRows * 16 + (probe.ensemble ? 26 : 0);
-  const px = probe.worldX + 14;
-  const py = probe.worldY - ph / 2;
+  const px = Math.max(12, Math.min(viewW - pw - 12, screenX + 16));
+  const py = Math.max(54, Math.min(viewH - ph - 58, screenY - ph / 2));
 
   ctx.save();
   ctx.shadowColor = "rgba(0,0,0,0.24)";
@@ -1370,6 +1388,81 @@ function drawProbeHud(ctx: CanvasRenderingContext2D, probe: ProbeHudState): void
     ctx.fillStyle = "#ffffff";
     ctx.fill();
   }
+  ctx.restore();
+}
+
+function drawMinimap(
+  ctx: CanvasRenderingContext2D,
+  doc: Document,
+  snap: EvaluatedSnapshot,
+  selectedIds: Set<string>,
+  camera: Camera,
+  viewW: number,
+  viewH: number,
+  t: ThemePalette,
+): void {
+  const cards = Object.values(doc.cards);
+  if (cards.length === 0) return;
+  const mw = 168;
+  const mh = 104;
+  const mx = viewW - mw - 14;
+  const my = viewH - mh - 56;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const c of cards) {
+    minX = Math.min(minX, c.bounds.x);
+    minY = Math.min(minY, c.bounds.y);
+    maxX = Math.max(maxX, c.bounds.x + c.bounds.width);
+    maxY = Math.max(maxY, c.bounds.y + c.bounds.height);
+  }
+  const pad = 120;
+  minX -= pad;
+  minY -= pad;
+  maxX += pad;
+  maxY += pad;
+  const scale = Math.min((mw - 12) / Math.max(1, maxX - minX), (mh - 12) / Math.max(1, maxY - minY));
+  const ox = mx + 6 - minX * scale;
+  const oy = my + 6 - minY * scale;
+
+  ctx.save();
+  roundRect(ctx, mx, my, mw, mh, 9);
+  ctx.fillStyle = t.cardBg;
+  ctx.globalAlpha = 0.88;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = t.cardBorder;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  for (const c of cards) {
+    const ce = snap.cards[c.id];
+    const fail = ce?.gates.some((g) => !g.pass);
+    ctx.fillStyle = selectedIds.has(c.id)
+      ? t.accent
+      : fail
+        ? t.failFg
+        : ce && ce.gates.length > 0
+          ? t.passFg
+          : t.inkMuted;
+    ctx.fillRect(
+      ox + c.bounds.x * scale,
+      oy + c.bounds.y * scale,
+      Math.max(4, c.bounds.width * scale),
+      Math.max(3, c.bounds.height * scale),
+    );
+  }
+
+  // Camera viewport frustum
+  const vx = -camera.x / camera.zoom;
+  const vy = -camera.y / camera.zoom;
+  const vw = viewW / camera.zoom;
+  const vh = viewH / camera.zoom;
+  ctx.strokeStyle = t.accent;
+  ctx.lineWidth = 1.1;
+  ctx.strokeRect(ox + vx * scale, oy + vy * scale, vw * scale, vh * scale);
   ctx.restore();
 }
 

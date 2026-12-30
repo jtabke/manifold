@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,36 +9,147 @@
     <div id="app">
       <canvas id="canvas"></canvas>
 
+      <!-- TOP BAR: 2 clean islands (Context + Viewport Shading) -->
       <header id="hud-top">
         <div class="hud-group">
-          <span class="brand">
+          <button id="btn-menu" class="hud-btn brand-btn" title="Workspace Menu">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <rect x="1.5" y="1.5" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.5" />
               <rect x="9.5" y="1.5" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.5" />
               <rect x="5.5" y="9.5" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.5" />
               <path d="M6.5 4H9.5M4 6.5V9C4 10.6 5.5 11.5 5.5 11.5M12 6.5V9C12 10.6 10.5 11.5 10.5 11.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
             </svg>
-            MANIFOLD <span class="badge">v2</span>
-          </span>
-          <span class="hud-sep"></span>
-          <button id="btn-new" class="hud-btn" title="Start a Blank Canvas">New</button>
-          <button id="btn-demo" class="hud-btn" title="Load Lunar Base Example">Lunar</button>
+            <span class="brand-name">MANIFOLD</span>
+            <span id="doc-name" class="doc-chip">lunar-south-pole</span>
+            <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
           <span class="hud-sep"></span>
           <div id="case-pills" class="pill-row"></div>
+          <button id="btn-case-more" class="hud-btn icon-btn hidden" title="All Cases & Sequences">▾</button>
           <button id="btn-add-case" class="hud-btn icon-btn" title="Create New Case">+</button>
           <span id="blink-indicator" class="blink-tag hidden">BLINK COMPARE</span>
         </div>
 
         <div class="hud-group">
-          <button id="btn-lens" class="hud-btn" title="Viewport Shading Lens (Hold Z)">Lens: Schematic</button>
-          <button id="btn-ink" class="hud-btn" title="Ink Markup Tool (I)">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.5 2.5L13.5 4.5L5.5 12.5L2.5 13.5L3.5 10.5L11.5 2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
-            Ink
-          </button>
-          <button id="btn-compare" class="hud-btn" title="Compare Cases Matrix (C)">
+          <div id="plane-pills" class="seg-group" title="Toggle 3 Non-Destructive Planes (Base | Ink | Live)">
+            <button data-plane="0" class="seg-btn active">Base</button>
+            <button data-plane="1" class="seg-btn active">Ink</button>
+            <button data-plane="2" class="seg-btn active">Live</button>
+          </div>
+          <span class="hud-sep"></span>
+          <div id="lens-group" class="seg-group" title="Viewport Shading Lens (Hold Z for Pie)">
+            <button data-lens="schematic" class="seg-btn active" title="Schematic Lens">⊞</button>
+            <button data-lens="margin" class="seg-btn" title="Margin Lens">◐</button>
+            <button data-lens="provenance" class="seg-btn" title="Provenance Lens">⛓</button>
+            <button data-lens="time" class="seg-btn" title="Time / Sequence Lens">◷</button>
+          </div>
+          <button id="btn-lens" class="hud-btn lens-label" title="Cycle Lens (Z)">Lens: Schematic</button>
+          <span class="hud-sep"></span>
+          <button id="btn-compare" class="hud-btn" title="Compare Cases Matrix (Shift+C)">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M2 6H14M6.5 6V13.5" stroke="currentColor" stroke-width="1.4"/></svg>
             Compare
           </button>
+          <button id="daemon-beacon" class="hud-btn daemon-beacon hidden" title="Live manifoldd sync status">
+            <span class="beacon-dot"></span>
+            <span id="daemon-beacon-label">Live</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- FILE / WORKSPACE MENU POPOVER (Top-Left) -->
+      <div id="file-menu" class="popover menu-popover hidden" role="menu">
+        <button id="btn-new" class="menu-item">New Blank Canvas</button>
+        <button id="btn-demo" class="menu-item">Load Lunar Base Example</button>
+        <div class="menu-sep"></div>
+        <button id="btn-save" class="menu-item">Export <code>.manifold</code></button>
+        <label class="menu-item file-btn">
+          Open <code>.manifold</code>…<input id="input-open" type="file" accept=".manifold,.zip" hidden />
+        </label>
+        <div class="menu-sep"></div>
+        <button id="btn-theme" class="menu-item">Toggle Light / Dark Theme <kbd>T</kbd></button>
+        <button id="btn-menu-help" class="menu-item">Keyboard Shortcuts <kbd>?</kbd></button>
+      </div>
+
+      <!-- CASE PICKER OVERFLOW POPOVER -->
+      <div id="case-popover" class="popover case-popover hidden"></div>
+
+      <!-- TRUST BEACON POPOVER -->
+      <div id="trust-popover" class="popover trust-popover hidden">
+        <div class="help-title">Live Co-Engineering Session</div>
+        <div id="trust-details" class="trust-grid"></div>
+      </div>
+
+      <!-- LEFT OUTLINER RAIL (NX / Blender Tree + Cases, closed by default, Alt+O) -->
+      <aside id="outliner-rail" class="side-rail left-rail hidden" aria-label="System Outliner">
+        <div class="rail-header">
+          <div class="seg-group">
+            <button id="outliner-tab-tree" class="seg-btn active">Tree</button>
+            <button id="outliner-tab-cases" class="seg-btn">Cases</button>
+          </div>
+          <button id="btn-close-outliner" class="hud-btn icon-btn" title="Close Outliner (Alt+O)">✕</button>
+        </div>
+        <input id="outliner-search" class="rail-search" type="text" placeholder="Filter cards or cases…" />
+        <div id="outliner-body" class="rail-body"></div>
+      </aside>
+
+      <!-- RIGHT WORKBENCH RAIL (Agent Proposal Diff Review, auto-opens on Proposal) -->
+      <aside id="proposal-bar" class="side-rail right-rail hidden" aria-label="Proposal Review">
+        <div class="rail-header">
+          <strong class="rail-title">Agent Proposal</strong>
+          <div class="pill-row">
+            <button id="btn-prop-prev" class="hud-btn icon-btn" title="Previous Proposal">‹</button>
+            <span id="proposal-counter" class="status-muted">1/1</span>
+            <button id="btn-prop-next" class="hud-btn icon-btn" title="Next Proposal">›</button>
+          </div>
+        </div>
+        <div id="proposal-summary" class="proposal-summary"></div>
+        <div id="proposal-hunks" class="rail-body"></div>
+        <div class="rail-footer">
+          <button id="btn-apply-proposal" class="hud-btn primary-btn">Apply</button>
+          <button id="btn-dismiss-proposal" class="hud-btn">Dismiss</button>
+        </div>
+      </aside>
+
+      <!-- 2-SECOND BLANK CANVAS EMPTY STATE -->
+      <div id="empty-state" class="empty-state hidden">
+        <div class="empty-card">
+          <div class="empty-title">Start designing on the drafting table</div>
+          <div class="empty-sub">Double-click anywhere to create a Card, or drop an image / CSV.</div>
+          <div class="empty-actions">
+            <button id="empty-new-card" class="hud-btn primary-btn">+ New Card</button>
+            <button id="empty-load-demo" class="hud-btn">Load Lunar Base</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- CONTEXTUAL FLOATING SELECTION BAR (Single + Multi-Select Align/Distribute) -->
+      <div id="selection-bar" class="selection-bar hidden" aria-label="Selected Card Actions">
+        <div id="sel-single-group" class="pill-row">
+          <button id="sel-add-line" class="micro-btn" title="Add equation line">+ Eq</button>
+          <button id="sel-add-tab" class="micro-btn" title="Add model tab">+ Tab</button>
+          <button id="sel-plot" class="micro-btn" title="Toggle Live Sweep Plot (P)">Plot <kbd>P</kbd></button>
+          <button id="sel-mute" class="micro-btn" title="Toggle Mute (M)">Mute <kbd>M</kbd></button>
+          <button id="sel-dup" class="micro-btn" title="Duplicate Card (Ctrl+D)">Dup</button>
+          <button id="sel-del" class="micro-btn danger" title="Delete Card (Del)">Del</button>
+        </div>
+        <div id="sel-multi-group" class="pill-row hidden">
+          <span id="sel-multi-count" class="micro-count">2 selected</span>
+          <button id="sel-align-left" class="micro-btn" title="Align Left">◧</button>
+          <button id="sel-align-top" class="micro-btn" title="Align Top">⬒</button>
+          <button id="sel-dist-h" class="micro-btn" title="Distribute Horizontally">⇹</button>
+          <button id="sel-dist-v" class="micro-btn" title="Distribute Vertically">⇳</button>
+          <button id="sel-multi-mute" class="micro-btn" title="Mute Selected (M)">Mute</button>
+          <button id="sel-multi-del" class="micro-btn danger" title="Delete Selected (Del)">Del</button>
+        </div>
+      </div>
+
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- BOTTOM BAR: 3 fixed-width islands (Truth+History+Zoom | 5-Tool Dock | Cmd+Filter+Outliner) -->
+      <footer id="hud-bottom">
+        <div class="hud-foot-left">
+          <button id="status-gates" class="status-pill" title="Click to jump to failing gate">0/0 gates</button>
+          <span id="status-perf" class="status-muted">WASM ready</span>
           <span class="hud-sep"></span>
           <button id="btn-undo" class="hud-btn icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 4L2.5 7L5.5 10M3 7H10.5C12.2 7 13.5 8.3 13.5 10C13.5 11.7 12.2 13 10.5 13H8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -47,75 +158,68 @@
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10.5 4L13.5 7L10.5 10M13 7H5.5C3.8 7 2.5 8.3 2.5 10C2.5 11.7 3.8 13 5.5 13H8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
           <span class="hud-sep"></span>
-          <button id="btn-save" class="hud-btn" title="Export .manifold archive">Save</button>
-          <label class="hud-btn file-btn" title="Open .manifold archive">
-            Open<input id="input-open" type="file" accept=".manifold,.zip" hidden />
-          </label>
-          <span class="hud-sep"></span>
-          <button id="btn-theme" class="hud-btn icon-btn" title="Toggle Dark / Light Theme (T)" aria-label="Toggle Theme">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 9.5A5.2 5.2 0 1 1 6.5 3a4.1 4.1 0 0 0 6.5 6.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          <button id="btn-zoom" class="hud-btn zoom-btn" title="Reset Zoom to 100%">100%</button>
+          <button id="btn-fit" class="hud-btn" title="Frame Selection or Fit All (F)">Fit</button>
+        </div>
+
+        <!-- FIGMA UI3 / TLDRAW FLOATING 5-TOOL DOCK -->
+        <div id="tool-dock" class="tool-dock" role="toolbar" aria-label="Canvas Tools">
+          <button data-tool="select" class="tool-btn active" title="Select & Scrub (V)">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3.5 2.5L12.5 7.5L8.2 8.8L6.5 13L3.5 2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            <span class="tool-key">V</span>
+          </button>
+          <button id="btn-spawn" data-tool="card" class="tool-btn" title="Add Card (Shift+A or double-click canvas)">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="1.8" stroke="currentColor" stroke-width="1.4"/><path d="M8 6V10M6 8H10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span class="tool-key">A</span>
+          </button>
+          <button data-tool="link" class="tool-btn" title="Wire Link (L) — drag from card to card">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="3.5" cy="11.5" r="1.8" stroke="currentColor" stroke-width="1.4"/><circle cx="12.5" cy="4.5" r="1.8" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 10.6C8 9.2 8 6.8 10.8 5.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span class="tool-key">L</span>
+          </button>
+          <button id="btn-ink" data-tool="ink" class="tool-btn" title="Ink Markup Tool (I)">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5L13.5 4.5L5.5 12.5L2.5 13.5L3.5 10.5L11.5 2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            <span class="tool-key">I</span>
+          </button>
+          <button data-tool="pan" class="tool-btn" title="Hand / Pan Canvas (H)">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M6.5 8V3.5a1 1 0 1 1 2 0V7M8.5 7V3a1 1 0 1 1 2 0v4.5M10.5 7.5V4.5a1 1 0 1 1 2 0V10a3.8 3.8 0 0 1-3.8 3.8H7.2A3.2 3.2 0 0 1 4 10.6V7a1 1 0 1 1 2 0v1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="tool-key">H</span>
           </button>
         </div>
-      </header>
 
-      <div id="proposal-bar" class="proposal-bar hidden">
-        <span id="proposal-summary"></span>
-        <div class="pill-row">
-          <button id="btn-apply-proposal" class="hud-btn active">Apply</button>
-          <button id="btn-dismiss-proposal" class="hud-btn">Dismiss</button>
-        </div>
-      </div>
-
-      <div id="selection-bar" class="selection-bar hidden" aria-label="Selected Card Actions">
-        <button id="sel-add-line" class="micro-btn" title="Add equation line">+ Eq</button>
-        <button id="sel-add-tab" class="micro-btn" title="Add model tab">+ Tab</button>
-        <button id="sel-plot" class="micro-btn" title="Toggle Live Sweep Plot (P)">Plot <kbd>P</kbd></button>
-        <button id="sel-mute" class="micro-btn" title="Toggle Mute (M)">Mute <kbd>M</kbd></button>
-        <button id="sel-dup" class="micro-btn" title="Duplicate Card (Ctrl+D)">Dup</button>
-        <button id="sel-del" class="micro-btn danger" title="Delete Card (Del)">Del</button>
-      </div>
-
-      <div id="toast" class="toast hidden"></div>
-
-      <footer id="hud-bottom">
-        <div class="hud-foot-left">
-          <span id="status-gates" class="status-pill">0/0 gates</span>
-          <span id="status-perf" class="status-muted">WASM ready</span>
-        </div>
-        <div class="hud-foot-center">
-          <div id="tag-pills" class="pill-row"></div>
-          <span class="hud-sep"></span>
-          <div id="plane-pills" class="seg-group" title="Toggle 3 Non-Destructive Planes (Base | Ink | Live)">
-            <button data-plane="0" class="seg-btn active">Base</button>
-            <button data-plane="1" class="seg-btn active">Ink</button>
-            <button data-plane="2" class="seg-btn active">Live</button>
-          </div>
-        </div>
         <div class="hud-foot-right">
-          <button id="btn-spawn" class="hud-btn" title="Add Card (Shift+A or double-click canvas)">+ Card <kbd>⇧A</kbd></button>
-          <button id="btn-fit" class="hud-btn" title="Frame Selection or Fit All (F)">Fit <kbd>F</kbd></button>
+          <button id="btn-cmd" class="hud-btn" title="Command & Jump Palette (Ctrl+K or /)">⌘K</button>
+          <button id="btn-filter" class="hud-btn" title="Filter by Subsystem Tag">Filter ▾</button>
+          <button id="btn-outliner" class="hud-btn" title="Toggle Outliner (Alt+O)">Tree</button>
           <button id="btn-help" class="hud-btn icon-btn" title="Keyboard Shortcuts (?)">?</button>
         </div>
       </footer>
 
-      <div id="help-popover" class="help-popover hidden" aria-label="Shortcuts">
+      <!-- TAG FILTER POPOVER -->
+      <div id="tag-popover" class="popover tag-popover hidden">
+        <div class="help-title">Subsystem Tags</div>
+        <div id="tag-pills" class="tag-grid"></div>
+      </div>
+
+      <!-- SHORTCUTS POPOVER -->
+      <div id="help-popover" class="popover help-popover hidden" aria-label="Shortcuts">
         <div class="help-title">Instrument Shortcuts</div>
         <div class="help-grid">
           <kbd>Dbl-Click</kbd><span>New card on canvas / edit equation</span>
-          <kbd>⇧A</kbd><span>Quick-spawn card palette</span>
+          <kbd>⌘K / /</kbd><span>Command, Jump &amp; Spawn Palette</span>
+          <kbd>V / L / I / H</kbd><span>Select · Link · Ink · Hand tools</span>
           <kbd>Drag value</kbd><span>60fps scrub (Shift = fine)</span>
-          <kbd>P</kbd><span>Toggle live Sweep Plot on selected card</span>
+          <kbd>P</kbd><span>Toggle live Sweep Plot on card</span>
           <kbd>G → X / Y</kbd><span>Grab &amp; axis-lock move</span>
           <kbd>F</kbd><span>Frame selection / fit all</span>
-          <kbd>Z</kbd><span>Cycle or hold-pie shading lens</span>
-          <kbd>Space</kbd><span>Hold for Blink-Compare vs Nominal</span>
-          <kbd>Alt + Hover</kbd><span>Live sensitivity &amp; ensemble probe</span>
-          <kbd>T</kbd><span>Toggle Dark / Light instrument theme</span>
-          <kbd>M</kbd><span>Mute / isolate selected card</span>
-          <kbd>Del</kbd><span>Delete selected card or link</span>
+          <kbd>Z</kbd><span>Hold-pie or tap Shading Lens</span>
+          <kbd>Space</kbd><span>Hold Blink-Compare vs Nominal</span>
+          <kbd>Alt + Hover</kbd><span>Screen-space sensitivity probe</span>
+          <kbd>Alt + O</kbd><span>Toggle System Outliner</span>
+          <kbd>T</kbd><span>Dark / Light instrument theme</span>
         </div>
       </div>
 
+      <!-- COMPARE MATRIX DRAWER -->
       <section id="compare-drawer" class="drawer hidden" aria-label="Compare Cases Matrix">
         <div class="drawer-header">
           <strong>Compare Cases &amp; Rollups</strong>
@@ -125,8 +229,11 @@
       </section>
 
       <div id="inline-editor-host" class="hidden"></div>
+
+      <!-- UNIFIED RHINO-STYLE COMMAND / JUMP / SPAWN PALETTE (Cmd+K / Shift+A) -->
       <div id="spawn-palette" class="palette hidden">
-        <input id="spawn-input" type="text" placeholder="Spawn card (e.g. Radiator 18 kW, or blank for scratchpad)..." />
+        <input id="spawn-input" type="text" placeholder="Type a card to spawn (Radiator 18 kW), jump to a card, or run a command…" />
+        <div id="palette-results" class="palette-results"></div>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

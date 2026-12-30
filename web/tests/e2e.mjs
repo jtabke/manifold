@@ -144,15 +144,20 @@ try {
   );
   assert.equal(inkActiveRestored, true, "Ink plane pill should toggle back active");
 
-  // 9. New blank canvas -> + Case -> Lunar demo reload
+  // 9. New blank canvas (via File menu) -> empty state visible -> + Case -> Lunar demo reload
+  await page.click("#btn-menu");
   await page.click("#btn-new");
   const blankCount = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length);
   assert.equal(blankCount, 0, "New should open a blank canvas");
+  const emptyVisible = await page.evaluate(
+    () => !document.getElementById("empty-state")?.classList.contains("hidden"),
+  );
+  assert.equal(emptyVisible, true, "Blank canvas should show empty-state prompt");
   const casesBefore = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cases).length);
   await page.click("#btn-add-case");
   const casesAfter = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cases).length);
   assert.equal(casesAfter, casesBefore + 1, "+ Case should create a new Case");
-  await page.click("#btn-demo");
+  await page.click("#empty-load-demo");
   await page.waitForFunction(
     () => document.getElementById("status-gates")?.textContent === "2/2 gates",
   );

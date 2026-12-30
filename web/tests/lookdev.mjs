@@ -47,26 +47,28 @@ try {
   await page.waitForFunction(() => Boolean(window.__MANIFOLD__));
   await page.waitForTimeout(250);
 
-  // 1. Light Drafting Theme — Nominal Lunar Day
-  await page.screenshot({ path: path.join(outDir, "01-light-nominal.png") });
-
-  // 2. Dark Instrument Theme — 336h Night + Reactor-Out (Margin Lens)
-  await page.click("#btn-theme");
+  // 1. Dark Instrument 4-Anchor HUD — 336h Night + Reactor-Out (Margin Lens)
   await page.click('button[data-case-id="night-n1"]');
-  await page.keyboard.press("z"); // Margin
+  await page.click('button[data-lens="margin"]');
   await page.waitForTimeout(150);
-  await page.screenshot({ path: path.join(outDir, "02-dark-night-n1.png") });
+  await page.screenshot({ path: path.join(outDir, "01-dark-4anchor-night.png") });
 
-  // 3. Dark Instrument Theme — Select Thermal Radiator + Live On-Canvas Sweep Plot (P)
+  // 2. Dark Instrument + NX Outliner + Selected Radiator w/ Live Sweep Plot
   await page.click('button[data-case-id="nominal"]');
-  await page.keyboard.press("z"); // Provenance
-  await page.keyboard.press("z"); // Time
-  await page.keyboard.press("z"); // Schematic
-  await page.mouse.click(1080, 360); // Select Thermal Radiator
-  await page.waitForTimeout(100);
-  await page.keyboard.press("p"); // Toggle live on-canvas Sweep Plot!
+  await page.click('button[data-lens="schematic"]');
+  await page.click("#btn-outliner");
+  await page.mouse.click(1080, 360);
+  await page.keyboard.press("p");
   await page.waitForTimeout(150);
-  await page.screenshot({ path: path.join(outDir, "03-dark-sweep-plot.png") });
+  await page.screenshot({ path: path.join(outDir, "02-dark-outliner-plot.png") });
+
+  // 3. Light Drafting Theme + Blank Canvas 2-Second Empty State
+  await page.click("#btn-outliner");
+  await page.keyboard.press("t");
+  await page.click("#btn-menu");
+  await page.click("#btn-new");
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: path.join(outDir, "03-light-empty-state.png") });
 
   console.log(`Lookdev screenshots written to ${outDir}`);
 } finally {
