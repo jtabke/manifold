@@ -152,25 +152,45 @@ export function drawSubsystemHull(
   snap: EvaluatedSnapshot,
   cardPlots: Map<string, CardPlotData>,
   heightOf: (card: Card, ce: CardEval | undefined, hasPlot: boolean) => number,
-  opts: { theme: ThemePalette; zoom: number; lod: 0 | 1 | 2; dimmed: boolean; hitRegions: HitRegion[] },
+  opts: {
+    theme: ThemePalette;
+    zoom: number;
+    lod: 0 | 1 | 2;
+    dimmed: boolean;
+    isSelected?: boolean;
+    isHovered?: boolean;
+    selectedCardIds?: Set<string>;
+    upstreamSet?: Set<string>;
+    downstreamSet?: Set<string>;
+    gateFlipRipples?: Map<string, { startMs: number; pass: boolean }>;
+    hitRegions: HitRegion[];
+  },
 ): void {
   const { theme: t, zoom, lod } = opts;
   const r = hull.rect;
   const hasFail = hull.failing > 0;
+  const allMuted = hull.cardIds.length > 0 && hull.cardIds.every((id) => doc.cards[id]?.muted);
   const radius = Math.min(34, 12 / zoom);
 
   ctx.save();
-  if (opts.dimmed) ctx.globalAlpha = 0.2;
+  if (opts.dimmed) ctx.globalAlpha = 0.24;
+  else if (allMuted) ctx.globalAlpha = 0.44;
 
   roundRect(ctx, r.x, r.y, r.width, r.height, radius);
   ctx.fillStyle = t.cardBg;
-  ctx.globalAlpha *= lod === 2 ? 0.34 : lod === 1 ? 0.2 : 0.11;
+  ctx.globalAlpha *= lod === 2 ? 0.36 : lod === 1 ? 0.2 : 0.11;
   ctx.fill();
 
-  ctx.globalAlpha = opts.dimmed ? 0.2 : 1;
-  ctx.strokeStyle = lod === 2 ? t.cardBorder : t.divider;
-  ctx.lineWidth = (lod === 2 ? 1.2 : 1.0) / zoom;
-  if (lod === 0) ctx.setLineDash([6 / zoom, 5 / zoom]);
+  ctx.globalAlpha = opts.dimmed ? 0.24 : allMuted ? 0.55 : 1;
+  ctx.strokeStyle = opts.isSelected
+    ? t.cardSelectedBorder
+    : opts.isHovered && lod === 2
+      ? t.accent
+      : lod === 2
+        ? t.cardBorder
+        : t.divider;
+  ctx.lineWidth = (opts.isSelected ? 2.0 : lod === 2 ? 1.2 : 1.0) / zoom;
+  if (lod === 0 || allMuted) ctx.setLineDash([6 / zoom, 5 / zoom]);
   ctx.stroke();
   ctx.setLineDash([]);
 
@@ -185,7 +205,19 @@ export function drawSubsystemHull(
   ctx.fillText(labelStr, headerX, headerY);
 
   let rightLimitX = r.x + r.width - 4 / zoom;
-  if (lod >= 1 && hull.passing + hull.failing > 0) {
+  if (allMuted) {
+    const badgeText = "SHED";
+    ctx.font = `600 ${(10 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+    const bw = ctx.measureText(badgeText).width + 12 / zoom;
+    const bh = 18 / zoom;
+    const bx = rightLimitX - bw;
+    roundRect(ctx, bx, headerY - bh / 2, bw, bh, 4.5 / zoom);
+    ctx.fillStyle = t.badgeNeutralBg;
+    ctx.fill();
+    ctx.fillStyle = t.badgeNeutralFg;
+    ctx.fillText(badgeText, bx + 6 / zoom, headerY + 0.5 / zoom);
+    rightLimitX = bx - 8 / zoom;
+  } else if (lod >= 1 && hull.passing + hull.failing > 0) {
     const badgeText = hasFail ? `✕ ${hull.failing} FAIL` : `✓ ${hull.passing} PASS`;
     ctx.font = `600 ${(10 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
     const bw = ctx.measureText(badgeText).width + 12 / zoom;
@@ -199,9 +231,25 @@ export function drawSubsystemHull(
     rightLimitX = bx - 8 / zoom;
   }
 
+  // Register header & body hit regions BEFORE mini-cards so mini-cards win clicks on top of the hull body
+  opts.hitRegions.push({
+    kind: "subsystemHeader",
+    cardId: hull.cardIds[0],
+    subsystemTag: hull.tag,
+    rect: { x: r.x, y: r.y - 30 / zoom, width: r.width, height: 30 / zoom },
+  });
+  if (lod === 2) {
+    opts.hitRegions.push({
+      kind: "subsystem",
+      cardId: hull.cardIds[0],
+      subsystemTag: hull.tag,
+      rect: r,
+    });
+  }
+
   if (lod === 2) {
     const budget = computeHullBudgetSummary(hull, doc, snap);
-    if (budget) {
+    if (budget && !allMuted) {
       ctx.font = `700 ${fontPx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
       const budgetX = headerX + ctx.measureText(labelStr).width + 10 / zoom;
       const availW = rightLimitX - budgetX;
@@ -212,6 +260,7 @@ export function drawSubsystemHull(
       }
     }
 
+    const nowMs = performance.now();
     for (const cid of hull.cardIds) {
       const card = doc.cards[cid];
       if (!card) continue;
@@ -220,22 +269,58 @@ export function drawSubsystemHull(
       const failingGates = ce ? ce.gates.filter((g) => !g.pass) : [];
       const cFail = failingGates.length > 0;
       const cPass = ce && ce.gates.length > 0 && !cFail;
+      const cMuted = card.muted || ce?.status.state === "muted";
+      const cSelected = opts.selectedCardIds?.has(cid) ?? false;
+      const cUp = opts.upstreamSet?.has(cid) ?? false;
+      const cDown = opts.downstreamSet?.has(cid) ?? false;
 
       ctx.save();
+      if (cMuted) ctx.globalAlpha *= 0.45;
       roundRect(ctx, card.bounds.x, card.bounds.y, card.bounds.width, ch, 12);
       ctx.fillStyle = cFail ? t.failRowWash : t.cardBg;
       ctx.fill();
-      ctx.strokeStyle = cFail ? t.failFg : t.cardBorder;
-      ctx.globalAlpha = cFail ? 0.55 : 0.78;
-      ctx.lineWidth = (cFail ? 1.3 : 1.0) / zoom;
+      ctx.strokeStyle = cSelected
+        ? t.cardSelectedBorder
+        : cUp
+          ? t.amberFg
+          : cDown
+            ? t.accent
+            : cFail
+              ? t.failFg
+              : t.cardBorder;
+      ctx.globalAlpha *= cSelected || cUp || cDown ? 1 : cFail ? 0.55 : 0.78;
+      ctx.lineWidth = (cSelected ? 2.0 : cUp || cDown || cFail ? 1.4 : 1.0) / zoom;
       ctx.stroke();
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = opts.dimmed ? 0.24 : cMuted ? 0.45 : 1;
+
+      // 260ms expanding emerald/coral gate-flip bloom halo
+      const ripple = opts.gateFlipRipples?.get(cid);
+      if (ripple) {
+        const p = Math.min(1, (nowMs - ripple.startMs) / 260);
+        if (p < 1) {
+          const expand = (p * 16) / zoom;
+          ctx.save();
+          ctx.globalAlpha = (1 - p) * 0.75;
+          roundRect(
+            ctx,
+            card.bounds.x - expand,
+            card.bounds.y - expand,
+            card.bounds.width + expand * 2,
+            ch + expand * 2,
+            12 + expand,
+          );
+          ctx.strokeStyle = ripple.pass ? t.passFg : t.failFg;
+          ctx.lineWidth = ((1 - p) * 3.5 + 1) / zoom;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
 
       const padX = 14;
       const topY = card.bounds.y + ch * 0.32;
       const botY = card.bounds.y + ch * 0.7;
       const dotR = 3.0 / zoom;
-      ctx.fillStyle = cFail ? t.failFg : cPass ? t.passFg : t.inkSubtle;
+      ctx.fillStyle = cMuted ? t.inkSubtle : cFail ? t.failFg : cPass ? t.passFg : t.inkSubtle;
       ctx.beginPath();
       ctx.arc(card.bounds.x + padX + dotR, topY, dotR, 0, Math.PI * 2);
       ctx.fill();
@@ -251,10 +336,10 @@ export function drawSubsystemHull(
       );
 
       const firstSym = ce ? Object.values(ce.symbols)[0] : undefined;
-      const valStr = firstSym ? compactValueText(firstSym.formatted).split("±")[0].trim() : "";
+      const valStr = cMuted ? "MUTED" : firstSym ? compactValueText(firstSym.formatted).split("±")[0].trim() : "";
       const worst = failingGates[0];
       const marginStr =
-        cFail && worst?.marginPct !== undefined && worst.marginPct !== null
+        !cMuted && cFail && worst?.marginPct !== undefined && worst.marginPct !== null
           ? `${worst.marginPct.toFixed(0)}%`
           : "";
 
@@ -268,19 +353,20 @@ export function drawSubsystemHull(
           ctx.fillText(truncateToWidth(ctx, valStr, card.bounds.width - padX * 2 - mw - 12), card.bounds.x + padX, botY);
         }
       } else if (valStr) {
-        ctx.fillStyle = t.ink;
+        ctx.fillStyle = cMuted ? t.inkSubtle : t.ink;
         ctx.fillText(truncateToWidth(ctx, valStr, card.bounds.width - padX * 2), card.bounds.x + padX, botY);
       }
+
+      // Mini-card hit region (so clicking selects & illuminates upstream sensitivity; Alt+Hold pokes N-1)
+      opts.hitRegions.push({
+        kind: "title",
+        cardId: cid,
+        subsystemTag: hull.tag,
+        rect: { x: card.bounds.x, y: card.bounds.y, width: card.bounds.width, height: ch },
+      });
       ctx.restore();
     }
   }
-
-  opts.hitRegions.push({
-    kind: "subsystem",
-    cardId: hull.cardIds[0],
-    subsystemTag: hull.tag,
-    rect: lod === 2 ? r : { x: r.x, y: r.y - 28 / zoom, width: r.width, height: 32 / zoom },
-  });
   ctx.restore();
 }
 
@@ -292,18 +378,26 @@ export function drawSubsystemFlowBundles(
   linkEvalMap: Map<string, LinkEval>,
   theme: ThemePalette,
   zoom: number,
+  opts?: {
+    hoveredSubsystemTag: string | null;
+    hoveredBundleKey: string | null;
+    selectedBundleLinkIds: string[] | null;
+    hitRegions: HitRegion[];
+  },
 ): void {
   type Side = "left" | "right" | "top" | "bottom";
   interface Bundle {
-    fromTag: string; toTag: string; count: number; hasError: boolean;
-    sampleLabel: string | null; sumPowerW: number; powerCount: number;
+    key: string; fromTag: string; toTag: string; linkIds: string[]; count: number; hasError: boolean;
+    allMuted: boolean; sampleLabel: string | null; sumPowerW: number; powerCount: number;
     sumMassKg: number; massCount: number; fromSide: Side; toSide: Side; crossesOther: boolean;
   }
 
   const bundlesMap = new Map<string, Bundle>();
   for (const link of Object.values(doc.links)) {
-    const ft = doc.cards[link.from.cardId]?.tags[0];
-    const tt = doc.cards[link.to.cardId]?.tags[0];
+    const fc = doc.cards[link.from.cardId];
+    const tc = doc.cards[link.to.cardId];
+    const ft = fc?.tags[0];
+    const tt = tc?.tags[0];
     if (!ft || !tt || ft === tt || !hullByTag.has(ft) || !hullByTag.has(tt)) continue;
     const key = `${ft}->${tt}`;
     let entry = bundlesMap.get(key);
@@ -320,15 +414,20 @@ export function drawSubsystemFlowBundles(
       const fromSide: Side = crossesOther ? "top" : Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : (dy >= 0 ? "bottom" : "top");
       const toSide: Side = crossesOther ? "top" : Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "left" : "right") : (dy >= 0 ? "top" : "bottom");
       entry = {
-        fromTag: ft, toTag: tt, count: 0, hasError: false, sampleLabel: null,
-        sumPowerW: 0, powerCount: 0, sumMassKg: 0, massCount: 0, fromSide, toSide, crossesOther,
+        key, fromTag: ft, toTag: tt, linkIds: [], count: 0, hasError: false, allMuted: true,
+        sampleLabel: null, sumPowerW: 0, powerCount: 0, sumMassKg: 0, massCount: 0, fromSide, toSide, crossesOther,
       };
       bundlesMap.set(key, entry);
     }
+    entry.linkIds.push(link.id);
     entry.count++;
+    const linkInactive = link.muted || Boolean(fc?.muted) || Boolean(tc?.muted);
+    if (!linkInactive) entry.allMuted = false;
     const le = linkEvalMap.get(link.id);
-    if (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle") entry.hasError = true;
-    if (le?.formatted && le.formatted !== "—") {
+    if (!linkInactive && (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle")) {
+      entry.hasError = true;
+    }
+    if (!linkInactive && le?.formatted && le.formatted !== "—") {
       const parsed = parseMetricValue(le.formatted);
       if (parsed?.kind === "power") { entry.sumPowerW += parsed.si; entry.powerCount++; }
       else if (parsed?.kind === "mass") { entry.sumMassKg += parsed.si; entry.massCount++; }
@@ -367,13 +466,32 @@ export function drawSubsystemFlowBundles(
   };
 
   const globalMinY = Math.min(...hulls.map((h) => h.rect.y));
-  const placedPills: Array<{ x: number; y: number; text: string }> = [];
+  const placedPills: Array<{
+    x: number; y: number; text: string; key: string; linkIds: string[];
+    isHighlighted: boolean; stroke: string; allMuted: boolean;
+  }> = [];
   let topCorridorLane = 0, gutterLane = 0;
+  const hoverSub = opts?.hoveredSubsystemTag ?? null;
+  const hoverKey = opts?.hoveredBundleKey ?? null;
+  const selLinks = new Set(opts?.selectedBundleLinkIds ?? []);
 
   for (const b of bundles) {
     const start = portPt(b.fromTag, b.fromSide, b);
     const end = portPt(b.toTag, b.toSide, b);
-    const stroke = b.hasError ? theme.failFg : theme.linkDefault;
+    const isSelected = b.linkIds.some((id) => selLinks.has(id));
+    const isHovered = hoverKey === b.key;
+    const isUpstreamOfHover = hoverSub !== null && b.toTag === hoverSub;
+    const isDownstreamOfHover = hoverSub !== null && b.fromTag === hoverSub;
+    const isDimmed = (hoverSub !== null && !isUpstreamOfHover && !isDownstreamOfHover) || (hoverKey !== null && !isHovered);
+
+    const stroke = b.hasError
+      ? theme.failFg
+      : isSelected || isHovered || isDownstreamOfHover
+        ? theme.accent
+        : isUpstreamOfHover
+          ? theme.amberFg
+          : theme.linkDefault;
+
     let pts: Point2D[], labelPt: Point2D;
     if (b.crossesOther) {
       const cy = globalMinY - 46 / zoom - topCorridorLane++ * (28 / zoom);
@@ -391,10 +509,13 @@ export function drawSubsystemFlowBundles(
 
     ctx.save();
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = Math.min(2.4, 1.35 + b.count * 0.22) / zoom;
-    ctx.globalAlpha = 0.78;
+    const hi = isSelected || isHovered || isUpstreamOfHover || isDownstreamOfHover;
+    ctx.lineWidth = (hi ? 2.6 : Math.min(2.2, 1.35 + b.count * 0.2)) / zoom;
+    ctx.globalAlpha = b.allMuted ? 0.28 : isDimmed ? 0.16 : hi ? 0.96 : 0.78;
+    if (b.allMuted) ctx.setLineDash([6 / zoom, 5 / zoom]);
     drawRoundedPolyline(ctx, pts, 14 / zoom);
     ctx.stroke();
+    ctx.setLineDash([]);
 
     const prev = pts[pts.length - 2];
     const ang = Math.atan2(end.y - prev.y, end.x - prev.x);
@@ -408,13 +529,17 @@ export function drawSubsystemFlowBundles(
     ctx.fill();
     ctx.restore();
 
-    const text =
-      b.powerCount === b.count && b.powerCount > 0 ? formatCompactSi("power", b.sumPowerW)
+    const text = b.allMuted
+      ? "0 W"
+      : b.powerCount === b.count && b.powerCount > 0 ? formatCompactSi("power", b.sumPowerW)
       : b.massCount === b.count && b.massCount > 0 ? formatCompactSi("mass", b.sumMassKg)
       : b.count === 1 && b.sampleLabel ? b.sampleLabel
       : b.powerCount > 0 ? `${formatCompactSi("power", b.sumPowerW)} · ${b.count}`
       : `${b.count} flows`;
-    placedPills.push({ x: labelPt.x, y: labelPt.y, text });
+    placedPills.push({
+      x: labelPt.x, y: labelPt.y, text, key: b.key, linkIds: b.linkIds,
+      isHighlighted: hi, stroke, allMuted: b.allMuted,
+    });
   }
 
   const minSepY = 24 / zoom;
@@ -432,12 +557,27 @@ export function drawSubsystemFlowBundles(
     ctx.font = `600 ${(9.5 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
     const pw = ctx.measureText(pill.text).width + 12 / zoom;
     const ph = 17 / zoom;
-    roundRect(ctx, pill.x - pw / 2, pill.y - ph / 2, pw, ph, 8.5 / zoom);
+    const px = pill.x - pw / 2;
+    const py = pill.y - ph / 2;
+    roundRect(ctx, px, py, pw, ph, 8.5 / zoom);
     ctx.fillStyle = theme.linkPillBg;
+    ctx.globalAlpha = pill.allMuted ? 0.5 : 1;
     ctx.fill();
-    ctx.fillStyle = theme.inkSecondary;
+    if (pill.isHighlighted) {
+      ctx.strokeStyle = pill.stroke;
+      ctx.lineWidth = 1.2 / zoom;
+      ctx.stroke();
+    }
+    ctx.fillStyle = pill.isHighlighted ? theme.ink : theme.inkSecondary;
     ctx.textBaseline = "middle";
-    ctx.fillText(pill.text, pill.x - pw / 2 + 6 / zoom, pill.y + 0.5 / zoom);
+    ctx.fillText(pill.text, px + 6 / zoom, pill.y + 0.5 / zoom);
+    opts?.hitRegions.push({
+      kind: "bundle",
+      cardId: pill.linkIds[0] ?? "",
+      bundleKey: pill.key,
+      linkIds: pill.linkIds,
+      rect: { x: px - 6 / zoom, y: py - 6 / zoom, width: pw + 12 / zoom, height: ph + 12 / zoom },
+    });
     ctx.restore();
   }
 }

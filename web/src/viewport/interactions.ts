@@ -14,6 +14,7 @@ type DragMode =
   | { kind: "marquee"; startWorld: { x: number; y: number } }
   | { kind: "ink"; cardId: string; points: MarkupPoint[] }
   | { kind: "wire" }
+  | { kind: "poke"; cardId: string }
   | {
       kind: "scrub";
       startScreenX: number;
@@ -153,6 +154,52 @@ export function initInteractions(state: AppState, hud: HudController): void {
       const r = state.hitRegions[idx];
       if (!pointInRect(world.x, world.y, r.rect)) continue;
 
+      if (r.kind === "bundle" && r.linkIds && r.linkIds.length > 0) {
+        state.selectedCardIds.clear();
+        state.selectedLinkId = null;
+        state.selectedBundleLinkIds = r.linkIds;
+        state.impact = null;
+        state.showToast(
+          `Interface ${r.bundleKey ?? ""} (${r.linkIds.length} flow${r.linkIds.length > 1 ? "s" : ""}) · press M to mute`,
+        );
+        state.scheduleDraw();
+        return;
+      }
+      if (r.kind === "title" && e.altKey) {
+        const card = state.doc.cards[r.cardId];
+        if (card) {
+          state.dispatch({
+            expectedRevision: state.engine.revision(),
+            summary: `N-1 poke ${card.name}`,
+            commands: [{ op: "setMuted", cardId: card.id, muted: !card.muted }],
+          });
+          setMode({ kind: "poke", cardId: card.id });
+          state.showToast(`N-1 Poke: ${card.name} ${!card.muted ? "offline" : "restored"} (release to snap back)`);
+          state.refresh();
+          return;
+        }
+      }
+      if ((r.kind === "subsystem" || r.kind === "subsystemHeader") && r.subsystemTag) {
+        const ids = Object.values(state.doc.cards)
+          .filter((c) => c.tags[0] === r.subsystemTag)
+          .map((c) => c.id);
+        if (ids.length > 0) {
+          state.selectedLinkId = null;
+          state.selectedBundleLinkIds = null;
+          state.selectedCardIds.clear();
+          for (const id of ids) state.selectedCardIds.add(id);
+          state.impact = null;
+          const origBounds = new Map<string, Rect>();
+          for (const id of ids) {
+            const c = state.doc.cards[id];
+            if (c) origBounds.set(id, { ...c.bounds });
+          }
+          setMode({ kind: "move", startWorld: world, origBounds });
+          hud.renderHud();
+          state.scheduleDraw();
+          return;
+        }
+      }
       if (r.kind === "resize") {
         const b = state.doc.cards[r.cardId]?.bounds;
         if (b) setMode({ kind: "resize", cardId: r.cardId, startWorld: world, orig: { ...b } });
@@ -297,6 +344,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
     } else {
       state.selectedCardIds.clear();
       state.selectedLinkId = null;
+      state.selectedBundleLinkIds = null;
       state.impact = null;
       state.marquee = { x: world.x, y: world.y, width: 0, height: 0 };
       setMode({ kind: "marquee", startWorld: world });
@@ -333,14 +381,34 @@ export function initInteractions(state: AppState, hud: HudController): void {
         state.scheduleDraw();
       }
       let cursor = state.activeTool === "pan" ? "grab" : state.activeTool === "ink" || state.activeTool === "link" ? "crosshair" : "default";
+      let nextSubHover: string | null = null;
+      let nextBundleHover: string | null = null;
       for (let i = state.hitRegions.length - 1; i >= 0; i--) {
         const r = state.hitRegions[i];
         if (!pointInRect(world.x, world.y, r.rect)) continue;
+        if (r.kind === "bundle" && r.bundleKey) {
+          nextBundleHover = r.bundleKey;
+          cursor = "pointer";
+          break;
+        }
+        if ((r.kind === "subsystem" || r.kind === "subsystemHeader") && r.subsystemTag) {
+          nextSubHover = r.subsystemTag;
+          cursor = r.kind === "subsystemHeader" ? "pointer" : "grab";
+          break;
+        }
+        if (r.kind === "title" && r.subsystemTag) {
+          nextSubHover = r.subsystemTag;
+        }
         if (r.kind === "scrub") cursor = "ew-resize";
         else if (r.kind === "outHandle" || r.kind === "inHandle") cursor = "crosshair";
         else if (r.kind === "resize") cursor = "nwse-resize";
         else if (r.kind === "tab" || r.kind === "addTab" || r.kind === "addLine" || r.kind === "gate" || r.kind === "count" || r.kind === "link") cursor = "pointer";
         break;
+      }
+      if (nextSubHover !== state.hoveredSubsystemTag || nextBundleHover !== state.hoveredBundleKey) {
+        state.hoveredSubsystemTag = nextSubHover;
+        state.hoveredBundleKey = nextBundleHover;
+        state.scheduleDraw();
       }
       canvas.style.cursor = cursor;
 
@@ -497,6 +565,10 @@ export function initInteractions(state: AppState, hud: HudController): void {
       state.draftLink = null;
       setMode({ kind: "none" });
       state.scheduleDraw();
+    } else if (mode.kind === "poke") {
+      state.undo();
+      setMode({ kind: "none" });
+      state.refresh();
     } else if (mode.kind === "move" || mode.kind === "resize") {
       commitMoveDrag();
     } else if (mode.kind === "marquee" && state.marquee) {
@@ -529,6 +601,29 @@ export function initInteractions(state: AppState, hud: HudController): void {
     const world = state.screenToWorld(e.clientX, e.clientY);
     for (const r of state.hitRegions) {
       if (!pointInRect(world.x, world.y, r.rect)) continue;
+      if (r.kind === "subsystemHeader" && r.subsystemTag) {
+        const oldTag = r.subsystemTag;
+        hud.openTransientInput(r.rect, oldTag, (val) => {
+          const nextTag = val.trim().toLowerCase();
+          if (!nextTag || nextTag === oldTag) return;
+          const cmds = Object.values(state.doc.cards)
+            .filter((c) => c.tags[0] === oldTag)
+            .map((c) => ({
+              op: "setTags" as const,
+              cardId: c.id,
+              tags: [nextTag, ...c.tags.slice(1)],
+            }));
+          if (cmds.length > 0) {
+            state.dispatch({
+              expectedRevision: state.engine.revision(),
+              summary: `Rename subsystem ${oldTag} -> ${nextTag}`,
+              commands: cmds,
+            });
+            state.refresh();
+          }
+        });
+        return;
+      }
       if (r.kind === "subsystem" && r.subsystemTag) {
         const ids = Object.values(state.doc.cards)
           .filter((c) => c.tags[0] === r.subsystemTag)
@@ -798,7 +893,16 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     if (e.key.toLowerCase() === "f" && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
-      state.fitCameraToCards(state.selectedCardIds.size > 0 ? Array.from(state.selectedCardIds) : undefined);
+      if (state.selectedCardIds.size > 0) {
+        state.fitCameraToCards(Array.from(state.selectedCardIds));
+      } else if (state.hoveredSubsystemTag) {
+        const ids = Object.values(state.doc.cards)
+          .filter((c) => c.tags[0] === state.hoveredSubsystemTag)
+          .map((c) => c.id);
+        state.fitCameraToCards(ids.length > 0 ? ids : undefined);
+      } else {
+        state.fitCameraToCards();
+      }
       return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
@@ -832,6 +936,21 @@ export function initInteractions(state: AppState, hud: HudController): void {
       return;
     }
     if (e.key.toLowerCase() === "m") {
+      if (state.selectedBundleLinkIds && state.selectedBundleLinkIds.length > 0) {
+        const allMuted = state.selectedBundleLinkIds.every((id) => state.doc.links[id]?.muted);
+        const cmds = state.selectedBundleLinkIds.map((linkId) => ({
+          op: "setLinkMuted" as const,
+          linkId,
+          muted: !allMuted,
+        }));
+        state.dispatch({
+          expectedRevision: state.engine.revision(),
+          summary: `${!allMuted ? "Mute" : "Restore"} interface bundle`,
+          commands: cmds,
+        });
+        state.refresh();
+        return;
+      }
       if (state.selectedLinkId) {
         const cur = state.doc.links[state.selectedLinkId]?.muted ?? false;
         state.dispatch({
@@ -842,14 +961,34 @@ export function initInteractions(state: AppState, hud: HudController): void {
         return;
       }
       if (state.selectedCardIds.size > 0) {
-        const cmds = Array.from(state.selectedCardIds).map((id) => ({
+        const ids = Array.from(state.selectedCardIds);
+        const allMuted = ids.every((id) => state.doc.cards[id]?.muted);
+        const cmds = ids.map((id) => ({
           op: "setMuted" as const,
           cardId: id,
-          muted: !state.doc.cards[id]?.muted,
+          muted: !allMuted,
         }));
         state.dispatch({ expectedRevision: state.engine.revision(), commands: cmds });
         state.refresh();
         return;
+      }
+      if (state.hoveredSubsystemTag) {
+        const ids = Object.values(state.doc.cards)
+          .filter((c) => c.tags[0] === state.hoveredSubsystemTag)
+          .map((c) => c.id);
+        if (ids.length > 0) {
+          const allMuted = ids.every((id) => state.doc.cards[id]?.muted);
+          state.dispatch({
+            expectedRevision: state.engine.revision(),
+            summary: `${!allMuted ? "Shed" : "Restore"} ${state.hoveredSubsystemTag.toUpperCase()}`,
+            commands: ids.map((cardId) => ({ op: "setMuted" as const, cardId, muted: !allMuted })),
+          });
+          state.showToast(
+            `${!allMuted ? "Shed" : "Restored"} ${state.hoveredSubsystemTag.toUpperCase()} (${ids.length} modules)`,
+          );
+          state.refresh();
+          return;
+        }
       }
     }
     if (e.code === "Space" && !state.blinkActive) {

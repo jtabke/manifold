@@ -1,5 +1,6 @@
 import { DEFAULT_PLANES } from "../engine/lunarStarter.ts";
 import { escapeHtml, pointInRect, type AppState } from "../state.ts";
+import { shortModuleName } from "../viewport/mathFormat.ts";
 import { THEME_LIST, subsystemAccent } from "../viewport/theme.ts";
 import type { HudController } from "./hud.ts";
 
@@ -205,6 +206,140 @@ export function handleCanvasContextMenu(
 ): void {
   e.preventDefault();
   const world = state.screenToWorld(e.clientX, e.clientY);
+
+  // 1b. Subsystem Hull hit (LOD 2 / Header right-click)
+  for (let i = state.hitRegions.length - 1; i >= 0; i--) {
+    const r = state.hitRegions[i];
+    if ((r.kind === "subsystem" || r.kind === "subsystemHeader") && r.subsystemTag && pointInRect(world.x, world.y, r.rect)) {
+      const tag = r.subsystemTag;
+      const cards = Object.values(state.doc.cards).filter((c) => c.tags[0] === tag);
+      const ids = cards.map((c) => c.id);
+      if (ids.length === 0) break;
+      const allMuted = cards.every((c) => c.muted);
+      const failingCard = cards.find((c) => state.snap.cards[c.id]?.gates.some((g) => !g.pass));
+      const outgoingLinks = Object.values(state.doc.links).filter(
+        (l) => ids.includes(l.from.cardId) && !ids.includes(l.to.cardId),
+      );
+
+      state.selectedCardIds.clear();
+      for (const id of ids) state.selectedCardIds.add(id);
+      state.selectedLinkId = null;
+      state.scheduleDraw();
+
+      const entries: ContextMenuEntry[] = [
+        { kind: "header", text: `SUBSYSTEM · ${tag.toUpperCase()} (${ids.length})` },
+        {
+          kind: "item",
+          label: "Zoom Into Subsystem",
+          shortcut: "F",
+          onClick: () => state.fitCameraToCards(ids),
+        },
+        {
+          kind: "item",
+          label: allMuted ? "Restore Subsystem" : "Shed / Mute Subsystem",
+          shortcut: "M",
+          onClick: () => {
+            state.dispatch({
+              expectedRevision: state.engine.revision(),
+              summary: `${!allMuted ? "Shed" : "Restore"} ${tag.toUpperCase()}`,
+              commands: ids.map((cardId) => ({ op: "setMuted" as const, cardId, muted: !allMuted })),
+            });
+            state.showToast(`${!allMuted ? "Shed" : "Restored"} ${tag.toUpperCase()}`);
+            state.refresh();
+          },
+        },
+        {
+          kind: "item",
+          label: "Organize Subsystem",
+          shortcut: "Shift+L",
+          onClick: () => state.organizeLayout(ids),
+        },
+        "sep",
+      ];
+
+      if (failingCard) {
+        entries.push({
+          kind: "item",
+          label: `Inspect Failing (${shortModuleName(failingCard.name)})`,
+          onClick: () => {
+            state.selectedCardIds.clear();
+            state.selectedCardIds.add(failingCard.id);
+            state.impact = state.engine.impactGraph(failingCard.id);
+            state.fitCameraToCards([failingCard.id]);
+            hud.renderHud();
+            state.scheduleDraw();
+          },
+        });
+      }
+      if (outgoingLinks.length > 0) {
+        const outMuted = outgoingLinks.every((l) => l.muted);
+        entries.push({
+          kind: "item",
+          label: outMuted ? "Restore Outgoing Flows" : `Isolate (Mute ${outgoingLinks.length} Outgoing)`,
+          onClick: () => {
+            state.dispatch({
+              expectedRevision: state.engine.revision(),
+              summary: `${!outMuted ? "Mute" : "Restore"} outgoing flows from ${tag.toUpperCase()}`,
+              commands: outgoingLinks.map((l) => ({ op: "setLinkMuted" as const, linkId: l.id, muted: !outMuted })),
+            });
+            state.refresh();
+          },
+        });
+      }
+      entries.push(
+        {
+          kind: "item",
+          label: "Fork Case from Current State",
+          onClick: () => {
+            const n = state.doc.cases.length + 1;
+            const id = `case-${n}`;
+            state.dispatch({
+              expectedRevision: state.engine.revision(),
+              summary: `Fork Case ${tag.toUpperCase()} Trade`,
+              commands: [
+                {
+                  op: "upsertCase",
+                  case: {
+                    id,
+                    name: `${tag.toUpperCase()} Trade ${n}`,
+                    status: "draft",
+                    kind: { kind: "overlay" },
+                    overrides: {},
+                    tabSelections: {},
+                    mutedCards: [],
+                    activeCounts: {},
+                    addedCards: [],
+                    addedLinks: [],
+                  },
+                },
+                { op: "setActiveCases", caseIds: [id] },
+              ],
+            });
+            state.refresh();
+            state.showToast(`Forked Case: ${tag.toUpperCase()} Trade ${n}`);
+          },
+        },
+        "sep",
+        {
+          kind: "item",
+          label: `Delete ${tag.toUpperCase()} (${ids.length} cards)`,
+          danger: true,
+          onClick: () => {
+            state.dispatch({
+              expectedRevision: state.engine.revision(),
+              summary: `Delete subsystem ${tag}`,
+              commands: [{ op: "deleteCards", cardIds: ids }],
+            });
+            state.selectedCardIds.clear();
+            state.refresh();
+          },
+        },
+      );
+
+      showContextMenu(state, e.clientX, e.clientY, entries);
+      return;
+    }
+  }
 
   // 1. Link hit
   for (let i = state.hitRegions.length - 1; i >= 0; i--) {

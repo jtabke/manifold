@@ -62,9 +62,13 @@ export interface HitRegion {
     | "resize"
     | "link"
     | "plot"
-    | "subsystem";
+    | "subsystem"
+    | "subsystemHeader"
+    | "bundle";
   cardId: string;
   subsystemTag?: string;
+  bundleKey?: string;
+  linkIds?: string[];
   tabId?: string;
   linkId?: string;
   lineIndex?: number;
@@ -99,6 +103,10 @@ export interface RenderState {
   selectedCardIds: Set<string>;
   selectedLinkId: string | null;
   hoveredCardId: string | null;
+  hoveredSubsystemTag?: string | null;
+  hoveredBundleKey?: string | null;
+  selectedBundleLinkIds?: string[] | null;
+  gateFlipRipples?: Map<string, { startMs: number; pass: boolean }>;
   impact: ImpactGraph | null;
   activeTag: string | null;
   globalPlanes: [boolean, boolean, boolean];
@@ -216,14 +224,35 @@ export function renderCanvas(
   const hulls = computeSubsystemHulls(doc, snap, state.cardPlots, computeCardHeight);
   const hullByTag = new Map(hulls.map((h) => [h.tag, h]));
 
-  // 0. Architectural Subsystem Hulls (background layer; at LOD 2 they show triage header + ghosted child mini-cards)
+  // 0. Architectural Subsystem Hulls (background layer; at LOD 2 they show live 2-line mini-cards + budget rollups)
   if (hulls.length >= 2) {
+    // Compute connected subsystems for zero-click supply-chain spotlight when hovering a hull or bundle
+    const focusSub = state.hoveredSubsystemTag ?? null;
+    const connectedSubs = new Set<string>();
+    if (focusSub) {
+      connectedSubs.add(focusSub);
+      for (const link of Object.values(doc.links)) {
+        const ft = doc.cards[link.from.cardId]?.tags[0];
+        const tt = doc.cards[link.to.cardId]?.tags[0];
+        if (ft === focusSub && tt) connectedSubs.add(tt);
+        if (tt === focusSub && ft) connectedSubs.add(ft);
+      }
+    }
     for (const hull of hulls) {
+      const isSelectedHull =
+        hull.cardIds.length > 0 && hull.cardIds.every((id) => state.selectedCardIds.has(id));
+      const dimByHover = lod === 2 && focusSub !== null && !connectedSubs.has(hull.tag);
       drawSubsystemHull(ctx, hull, doc, snap, state.cardPlots, computeCardHeight, {
         theme,
         zoom: camera.zoom,
         lod,
-        dimmed: state.activeTag !== null && state.activeTag !== hull.tag,
+        dimmed: (state.activeTag !== null && state.activeTag !== hull.tag) || dimByHover,
+        isSelected: isSelectedHull,
+        isHovered: state.hoveredSubsystemTag === hull.tag,
+        selectedCardIds: state.selectedCardIds,
+        upstreamSet,
+        downstreamSet,
+        gateFlipRipples: state.gateFlipRipples,
         hitRegions,
       });
     }
@@ -489,7 +518,12 @@ export function renderCanvas(
 
   // 2b. Bundled Inter-Subsystem Flow Highways at LOD 2 (corridor-routed cleanly around hulls)
   if (lod === 2 && hulls.length >= 2) {
-    drawSubsystemFlowBundles(ctx, doc, hulls, hullByTag, linkEvalMap, theme, camera.zoom);
+    drawSubsystemFlowBundles(ctx, doc, hulls, hullByTag, linkEvalMap, theme, camera.zoom, {
+      hoveredSubsystemTag: state.hoveredSubsystemTag ?? null,
+      hoveredBundleKey: state.hoveredBundleKey ?? null,
+      selectedBundleLinkIds: state.selectedBundleLinkIds ?? null,
+      hitRegions,
+    });
   }
 
   if (state.marquee) {

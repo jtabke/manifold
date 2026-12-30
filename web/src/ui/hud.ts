@@ -381,7 +381,8 @@ export function initHud(state: AppState): HudController {
   }
 
   function positionSelectionBar(): void {
-    if (state.selectedCardIds.size === 0 || state.isDragging) {
+    const ctxOpen = !document.getElementById("context-menu")?.classList.contains("hidden");
+    if (state.selectedCardIds.size === 0 || state.isDragging || ctxOpen) {
       selectionBar.classList.add("hidden");
       return;
     }

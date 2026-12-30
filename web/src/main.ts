@@ -36,8 +36,19 @@ async function boot(): Promise<void> {
     toastEl,
     btnZoom,
     (caseOverride?: string[]) => {
+      const prevSnap = state.snap;
       state.doc = state.engine.document();
       state.snap = state.engine.evaluateActive(caseOverride);
+      const now = performance.now();
+      for (const [cid, nextCe] of Object.entries(state.snap.cards)) {
+        const prevCe = prevSnap?.cards[cid];
+        if (!prevCe || nextCe.gates.length === 0) continue;
+        const prevFail = prevCe.gates.some((g) => !g.pass);
+        const nextFail = nextCe.gates.some((g) => !g.pass);
+        if (prevFail !== nextFail) {
+          state.gateFlipRipples.set(cid, { startMs: now, pass: !nextFail });
+        }
+      }
       if (state.selectedCardIds.size === 1) {
         const [onlyId] = state.selectedCardIds;
         state.impact = state.doc.cards[onlyId] ? state.engine.impactGraph(onlyId) : null;
@@ -78,6 +89,10 @@ async function boot(): Promise<void> {
           selectedCardIds: state.selectedCardIds,
           selectedLinkId: state.selectedLinkId,
           hoveredCardId: state.hoveredCardId,
+          hoveredSubsystemTag: state.hoveredSubsystemTag,
+          hoveredBundleKey: state.hoveredBundleKey,
+          selectedBundleLinkIds: state.selectedBundleLinkIds,
+          gateFlipRipples: state.gateFlipRipples,
           impact: state.impact,
           activeTag: state.activeTag,
           globalPlanes: state.globalPlanes,
@@ -96,6 +111,13 @@ async function boot(): Promise<void> {
           showMinimap: state.showMinimap,
         });
         hud.positionSelectionBar();
+        const nowMs = performance.now();
+        let hasActiveRipple = false;
+        for (const [cid, r] of state.gateFlipRipples.entries()) {
+          if (nowMs - r.startMs < 280) hasActiveRipple = true;
+          else state.gateFlipRipples.delete(cid);
+        }
+        if (hasActiveRipple) state.scheduleDraw();
       });
     },
   );
