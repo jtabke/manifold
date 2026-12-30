@@ -29,6 +29,7 @@ pub struct DaemonState {
 pub fn build_router(state: Arc<DaemonState>) -> Router {
     Router::new()
         .route("/api/state", get(get_state))
+        .route("/api/archive", get(get_archive))
         .route("/api/dispatch", post(post_dispatch))
         .route("/api/proposals", post(post_proposal))
         .route("/api/proposals/{id}/apply", post(post_apply_proposal))
@@ -66,6 +67,17 @@ async fn get_state(State(state): State<Arc<DaemonState>>) -> Json<JsonValue> {
         "snapshot": snap,
         "proposals": proposals
     }))
+}
+
+async fn get_archive(
+    State(state): State<Arc<DaemonState>>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let bytes = {
+        let eng = state.engine.lock().unwrap();
+        eng.save_archive()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    };
+    Ok(([(axum::http::header::CONTENT_TYPE, "application/zip")], bytes))
 }
 
 async fn post_dispatch(

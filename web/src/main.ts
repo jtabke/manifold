@@ -1287,15 +1287,28 @@ async function boot(): Promise<void> {
   // Optional live `manifoldd` WebSocket Proposal Diff overlay (`?daemon=http://127.0.0.1:7742`)
   const daemonUrl = new URLSearchParams(window.location.search).get("daemon");
   if (daemonUrl) {
+    const syncArchiveFromDaemon = async () => {
+      const res = await fetch(`${daemonUrl}/api/archive`);
+      if (!res.ok) return;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      engine.loadArchive(bytes);
+      refreshFromEngine();
+    };
+    const showProposal = (p: Proposal) => {
+      activeProposal = p;
+      proposalSummary.textContent = `Proposal: ${p.batch.summary ?? p.proposalId} (${p.gateDeltas.length} gate deltas)`;
+      proposalBar.classList.remove("hidden");
+    };
+    void syncArchiveFromDaemon();
     const wsUrl = daemonUrl.replace(/^http/, "ws") + "/ws";
     const ws = new WebSocket(wsUrl);
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(String(ev.data));
-        if (msg.type === "proposal" && msg.proposal) {
-          activeProposal = msg.proposal as Proposal;
-          proposalSummary.textContent = `Proposal: ${activeProposal.batch.summary ?? activeProposal.proposalId} (${activeProposal.gateDeltas.length} gate deltas)`;
-          proposalBar.classList.remove("hidden");
+        if (msg.type === "state") {
+          void syncArchiveFromDaemon();
+        } else if (msg.type === "proposal" && msg.proposal) {
+          showProposal(msg.proposal as Proposal);
         } else if (msg.type === "proposalDismissed") {
           activeProposal = null;
           proposalBar.classList.add("hidden");
@@ -1306,10 +1319,15 @@ async function boot(): Promise<void> {
     };
     btnApplyProposal.onclick = async () => {
       if (!activeProposal) return;
-      await fetch(`${daemonUrl}/api/proposals/${activeProposal.proposalId}/apply`, { method: "POST" });
-      activeProposal = null;
-      proposalBar.classList.add("hidden");
-      showToast("Proposal applied");
+      const res = await fetch(`${daemonUrl}/api/proposals/${activeProposal.proposalId}/apply`, {
+        method: "POST",
+      });
+      if (res.ok) {
+        activeProposal = null;
+        proposalBar.classList.add("hidden");
+        await syncArchiveFromDaemon();
+        showToast("Proposal applied");
+      }
     };
     btnDismissProposal.onclick = async () => {
       if (!activeProposal) return;
