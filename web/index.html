@@ -11,14 +11,22 @@
       <header id="hud-top">
         <div class="hud-group">
           <span class="brand">MANIFOLD <span class="badge">v2</span></span>
+          <button id="btn-new" class="hud-btn" title="Start a Blank Canvas">New</button>
+          <button id="btn-demo" class="hud-btn" title="Load Lunar Base Example">Lunar</button>
           <div id="case-pills" class="pill-row"></div>
+          <button id="btn-add-case" class="pill-btn" title="Create New Case">+</button>
           <span id="blink-indicator" class="blink-tag hidden">BLINK COMPARE</span>
         </div>
         <div class="hud-group">
           <div id="tag-pills" class="pill-row"></div>
+          <div id="plane-pills" class="pill-row" title="Toggle 3 Non-Destructive Planes (Base | Ink | Live)">
+            <button data-plane="0" class="pill-btn active">Base</button>
+            <button data-plane="1" class="pill-btn active">Ink</button>
+            <button data-plane="2" class="pill-btn active">Live</button>
+          </div>
         </div>
         <div class="hud-group">
-          <button id="btn-lens" class="hud-btn" title="Viewport Shading Lens (Z)">Lens: Schematic</button>
+          <button id="btn-lens" class="hud-btn" title="Viewport Shading Lens (Hold Z)">Lens: Schematic</button>
           <button id="btn-ink" class="hud-btn" title="Ink Markup Tool (I)">Ink</button>
           <button id="btn-compare" class="hud-btn" title="Toggle Compare Matrix (C)">Compare</button>
           <button id="btn-undo" class="hud-btn" title="Undo (Ctrl+Z)">Undo</button>
@@ -29,10 +37,18 @@
           </label>
         </div>
       </header>
+      <div id="proposal-bar" class="proposal-bar hidden">
+        <span id="proposal-summary"></span>
+        <div class="pill-row">
+          <button id="btn-apply-proposal" class="hud-btn active">Apply</button>
+          <button id="btn-dismiss-proposal" class="hud-btn">Dismiss</button>
+        </div>
+      </div>
+      <div id="toast" class="toast hidden"></div>
       <footer id="hud-bottom">
         <span id="status-gates" class="status-pill">0/0 gates</span>
         <span id="status-perf" class="status-muted">WASM ready</span>
-        <span class="status-muted">Double-click line to edit · Drag number to scrub · Shift+A add card · G grab · M mute · Z lens · Space blink-compare</span>
+        <span class="status-muted">Shift+A new card · Dbl-click edit · Drag value to scrub · G grab (X/Y lock) · Del remove · M mute · Hold Z lens · Hold Space blink · Alt hover probe</span>
       </footer>
       <section id="compare-drawer" class="drawer hidden" aria-label="Compare Cases Matrix">
         <div class="drawer-header">
@@ -43,7 +59,7 @@
       </section>
       <div id="inline-editor-host" class="hidden"></div>
       <div id="spawn-palette" class="palette hidden">
-        <input id="spawn-input" type="text" placeholder="Quick-spawn card (e.g. Radiator 18 kW, or Battery 500 kWh)..." />
+        <input id="spawn-input" type="text" placeholder="Spawn card (e.g. Radiator 18 kW, or blank for scratchpad)..." />
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

@@ -2,18 +2,19 @@ import "./style.css";
 import { EngineClient } from "./engine/client.ts";
 import { DEFAULT_PLANES, seedLunarBase } from "./engine/lunarStarter.ts";
 import type {
-  Card,
   Document,
   EvaluatedSnapshot,
   ImpactGraph,
   MarkupPoint,
+  Proposal,
   Rect,
-  RoutedLink,
 } from "./engine/generated/index.ts";
 import {
+  LITERAL_SCRUB_RE,
   renderCanvas,
   type Camera,
   type DraftLinkState,
+  type GrabAxisState,
   type HitRegion,
   type PieMenuState,
   type ProbeHudState,
@@ -23,13 +24,17 @@ import {
 const LENSES: ShadingLens[] = ["schematic", "margin", "provenance", "time"];
 
 async function boot(): Promise<void> {
-  const engine = await EngineClient.create("lunar-south-pole");
+  let engine = await EngineClient.create("lunar-south-pole");
   seedLunarBase(engine);
 
   const canvas = document.getElementById("canvas") as HTMLCanvasElement;
   const ctx = canvas.getContext("2d")!;
+  const btnNew = document.getElementById("btn-new") as HTMLButtonElement;
+  const btnDemo = document.getElementById("btn-demo") as HTMLButtonElement;
   const casePillsEl = document.getElementById("case-pills")!;
+  const btnAddCase = document.getElementById("btn-add-case") as HTMLButtonElement;
   const tagPillsEl = document.getElementById("tag-pills")!;
+  const planePillsEl = document.getElementById("plane-pills")!;
   const blinkEl = document.getElementById("blink-indicator")!;
   const btnLens = document.getElementById("btn-lens") as HTMLButtonElement;
   const btnInk = document.getElementById("btn-ink") as HTMLButtonElement;
@@ -46,15 +51,23 @@ async function boot(): Promise<void> {
   const inlineHost = document.getElementById("inline-editor-host")!;
   const spawnPalette = document.getElementById("spawn-palette")!;
   const spawnInput = document.getElementById("spawn-input") as HTMLInputElement;
+  const proposalBar = document.getElementById("proposal-bar")!;
+  const proposalSummary = document.getElementById("proposal-summary")!;
+  const btnApplyProposal = document.getElementById("btn-apply-proposal") as HTMLButtonElement;
+  const btnDismissProposal = document.getElementById("btn-dismiss-proposal") as HTMLButtonElement;
+  const toastEl = document.getElementById("toast")!;
 
   const camera: Camera = { x: 40, y: 30, zoom: 1 };
   const selectedCardIds = new Set<string>();
   const imageCache = new Map<string, HTMLImageElement>();
+  const globalPlanes: [boolean, boolean, boolean] = [true, true, true];
 
   let doc: Document = engine.document();
   let snap: EvaluatedSnapshot = engine.evaluateActive();
-  let routedLinks: RoutedLink[] = engine.routeLinks();
+  let baselineSnap: EvaluatedSnapshot | null = null;
   let hitRegions: HitRegion[] = [];
+  let selectedLinkId: string | null = null;
+  let hoveredCardId: string | null = null;
   let impact: ImpactGraph | null = null;
   let activeTag: string | null = null;
   let lensIdx = 0;
@@ -62,16 +75,20 @@ async function boot(): Promise<void> {
   let blinkActive = false;
   let marquee: Rect | null = null;
   let draftLink: DraftLinkState | null = null;
+  let grabAxis: GrabAxisState | null = null;
   let pieMenu: PieMenuState | null = null;
   let probe: ProbeHudState | null = null;
   let scrubLabel: string | null = null;
   let lastMouseScreen = { x: 400, y: 300 };
+  let activeProposal: Proposal | null = null;
+  let toastTimer: number | null = null;
 
-  // Drag / ink / scrub / wire state
-  let dragMode: "none" | "pan" | "move" | "marquee" | "ink" | "scrub" | "wire" = "none";
+  let dragMode: "none" | "pan" | "move" | "grab" | "resize" | "marquee" | "ink" | "scrub" | "wire" =
+    "none";
   let dragStartScreen = { x: 0, y: 0 };
   let dragStartWorld = { x: 0, y: 0 };
   let dragOrigBounds = new Map<string, Rect>();
+  let resizeCardId: string | null = null;
   let inkTargetCardId: string | null = null;
   let inkPoints: MarkupPoint[] = [];
   let scrubState: {
@@ -79,10 +96,20 @@ async function boot(): Promise<void> {
     tabId: string;
     lineIndex: number;
     symbol: string;
+    op: string;
     baseNum: number;
+    tolOp: string;
+    tolStr: string;
     unit: string;
     currentNum: number;
   } | null = null;
+
+  function showToast(msg: string): void {
+    toastEl.textContent = msg;
+    toastEl.classList.remove("hidden");
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => toastEl.classList.add("hidden"), 2400);
+  }
 
   function screenToWorld(sx: number, sy: number) {
     return { x: (sx - camera.x) / camera.zoom, y: (sy - camera.y) / camera.zoom };
@@ -95,7 +122,6 @@ async function boot(): Promise<void> {
   function refreshFromEngine(caseOverride?: string[]): void {
     doc = engine.document();
     snap = engine.evaluateActive(caseOverride);
-    routedLinks = engine.routeLinks();
     if (selectedCardIds.size === 1) {
       const [onlyId] = selectedCardIds;
       impact = doc.cards[onlyId] ? engine.impactGraph(onlyId) : null;
@@ -124,14 +150,17 @@ async function boot(): Promise<void> {
   }
 
   function renderHud(): void {
-    // Case pills
     casePillsEl.innerHTML = "";
     const activeCaseId = snap.activeCases[0] ?? doc.cases[0]?.id;
     for (const c of doc.cases) {
       const btn = document.createElement("button");
       btn.className = `pill-btn${c.id === activeCaseId ? " active" : ""}`;
-      btn.textContent = c.name;
+      btn.textContent = c.status === "proposed" ? `★ ${c.name}` : c.name;
       btn.dataset.caseId = c.id;
+      btn.title =
+        c.status === "proposed"
+          ? "Click to view · Right-click to Adopt or Delete"
+          : "Click to view · Right-click to Delete";
       btn.onclick = () => {
         engine.dispatch({
           expectedRevision: engine.revision(),
@@ -139,10 +168,29 @@ async function boot(): Promise<void> {
         });
         refreshFromEngine();
       };
+      btn.oncontextmenu = (e) => {
+        e.preventDefault();
+        if (c.status === "proposed") {
+          engine.dispatch({
+            expectedRevision: engine.revision(),
+            summary: `Adopt ${c.name}`,
+            commands: [{ op: "adoptCase", caseId: c.id }],
+          });
+          showToast(`Adopted Case: ${c.name}`);
+          refreshFromEngine();
+        } else if (doc.cases.length > 1) {
+          engine.dispatch({
+            expectedRevision: engine.revision(),
+            summary: `Delete ${c.name}`,
+            commands: [{ op: "deleteCase", caseId: c.id }],
+          });
+          showToast(`Deleted Case: ${c.name}`);
+          refreshFromEngine();
+        }
+      };
       casePillsEl.appendChild(btn);
     }
 
-    // Discipline Reference Set tag pills
     const tags = new Set<string>();
     for (const card of Object.values(doc.cards)) {
       for (const t of card.tags) tags.add(t);
@@ -161,6 +209,11 @@ async function boot(): Promise<void> {
       };
       tagPillsEl.appendChild(btn);
     }
+
+    planePillsEl.querySelectorAll<HTMLButtonElement>("button[data-plane]").forEach((btn) => {
+      const idx = Number(btn.dataset.plane);
+      btn.classList.toggle("active", globalPlanes[idx]);
+    });
 
     blinkEl.classList.toggle("hidden", !blinkActive);
     btnLens.textContent = `Lens: ${LENSES[lensIdx][0].toUpperCase()}${LENSES[lensIdx].slice(1)}`;
@@ -216,15 +269,19 @@ async function boot(): Promise<void> {
       hitRegions = renderCanvas(ctx, w, h, {
         doc,
         snap,
-        routedLinks,
+        baselineSnap,
         camera,
         selectedCardIds,
+        selectedLinkId,
+        hoveredCardId,
         impact,
         activeTag,
+        globalPlanes,
         lens: LENSES[lensIdx],
         blinkActive,
         marquee,
         draftLink,
+        grabAxis,
         pieMenu,
         probe,
         scrubLabel,
@@ -233,50 +290,38 @@ async function boot(): Promise<void> {
     });
   }
 
-  function openInlineEditor(region: HitRegion): void {
-    const card = doc.cards[region.cardId];
-    const tab = card?.model?.tabs.find((t) => t.id === region.tabId);
-    if (!tab || region.lineIndex === undefined) return;
-    const screenPos = worldToScreen(region.rect.x, region.rect.y);
+  function openTransientInput(
+    rect: Rect,
+    initialValue: string,
+    onCommit: (val: string) => void,
+  ): void {
+    const screenPos = worldToScreen(rect.x, rect.y);
     inlineHost.style.left = `${screenPos.x}px`;
     inlineHost.style.top = `${screenPos.y}px`;
-    inlineHost.style.width = `${Math.max(180, region.rect.width * camera.zoom)}px`;
-    inlineHost.style.height = `${Math.max(24, region.rect.height * camera.zoom)}px`;
+    inlineHost.style.width = `${Math.max(180, rect.width * camera.zoom)}px`;
+    inlineHost.style.height = `${Math.max(24, rect.height * camera.zoom)}px`;
     inlineHost.innerHTML = "";
     inlineHost.classList.remove("hidden");
 
     const input = document.createElement("input");
-    input.value = tab.lines[region.lineIndex] ?? "";
+    input.value = initialValue;
     inlineHost.appendChild(input);
     input.focus();
     input.select();
 
+    let closed = false;
     const close = () => {
+      if (closed) return;
+      closed = true;
       inlineHost.classList.add("hidden");
       inlineHost.innerHTML = "";
-    };
-    const commit = () => {
-      const nextLines = [...tab.lines];
-      nextLines[region.lineIndex!] = input.value;
-      engine.dispatch({
-        expectedRevision: engine.revision(),
-        summary: `Edit line ${region.lineIndex! + 1} on ${card.name}`,
-        commands: [
-          {
-            op: "patchTabLines",
-            cardId: card.id,
-            tabId: tab.id,
-            lines: nextLines,
-          },
-        ],
-      });
-      close();
-      refreshFromEngine();
     };
     input.onkeydown = (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        commit();
+        const val = input.value;
+        close();
+        onCommit(val);
       } else if (e.key === "Escape") {
         e.preventDefault();
         close();
@@ -285,27 +330,157 @@ async function boot(): Promise<void> {
     input.onblur = () => close();
   }
 
+  function cancelActiveDrag(): void {
+    if (dragMode === "move" || dragMode === "grab" || dragMode === "resize") {
+      for (const [id, orig] of dragOrigBounds) {
+        if (doc.cards[id]) doc.cards[id].bounds = { ...orig };
+      }
+    }
+    dragMode = "none";
+    grabAxis = null;
+    scrubState = null;
+    scrubLabel = null;
+    draftLink = null;
+    marquee = null;
+    resizeCardId = null;
+    refreshFromEngine();
+  }
+
+  function commitMoveDrag(): void {
+    const moves = [];
+    for (const [id, orig] of dragOrigBounds) {
+      const cur = doc.cards[id]?.bounds;
+      if (
+        cur &&
+        (Math.abs(cur.x - orig.x) > 0.5 ||
+          Math.abs(cur.y - orig.y) > 0.5 ||
+          Math.abs(cur.width - orig.width) > 0.5 ||
+          Math.abs(cur.height - orig.height) > 0.5)
+      ) {
+        moves.push({
+          cardId: id,
+          x: Math.round(cur.x),
+          y: Math.round(cur.y),
+          width: Math.round(cur.width),
+          height: Math.round(cur.height),
+        });
+      }
+    }
+    dragMode = "none";
+    grabAxis = null;
+    resizeCardId = null;
+    if (moves.length > 0) {
+      engine.dispatch({
+        expectedRevision: engine.revision(),
+        summary: "Move/resize cards",
+        commands: [{ op: "moveCards", moves }],
+      });
+      refreshFromEngine();
+    } else {
+      scheduleDraw();
+    }
+  }
+
   // Pointer interactions
   canvas.addEventListener("pointerdown", (e) => {
     const world = screenToWorld(e.clientX, e.clientY);
     dragStartScreen = { x: e.clientX, y: e.clientY };
     dragStartWorld = world;
 
-    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+    if (dragMode === "grab") {
+      if (e.button === 2) cancelActiveDrag();
+      else commitMoveDrag();
+      return;
+    }
+
+    if (e.button === 1) {
       dragMode = "pan";
       canvas.setPointerCapture(e.pointerId);
       return;
     }
 
-    // Check tab pill, gate (1-click Goal-Seek!), outHandle (direct wiring), and scrub handles first
+    // Check specific interactive HitRegions top-down
     for (const r of hitRegions) {
       if (!pointInRect(world.x, world.y, r.rect)) continue;
-      if (r.kind === "tab") {
+
+      if (r.kind === "resize") {
+        dragMode = "resize";
+        resizeCardId = r.cardId;
+        dragOrigBounds.clear();
+        dragOrigBounds.set(r.cardId, { ...doc.cards[r.cardId].bounds });
+        canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (r.kind === "tab" && r.tabId) {
         engine.dispatch({
           expectedRevision: engine.revision(),
           commands: [{ op: "setActiveTab", cardId: r.cardId, tabId: r.tabId }],
         });
         refreshFromEngine();
+        return;
+      }
+      if (r.kind === "addTab") {
+        const card = doc.cards[r.cardId];
+        const count = (card?.model?.tabs.length ?? 0) + 1;
+        const activeTab = card?.model?.tabs.find((t) => t.id === card.model?.activeTab);
+        engine.dispatch({
+          expectedRevision: engine.revision(),
+          summary: `Add Tab ${count}`,
+          commands: [
+            {
+              op: "upsertTab",
+              cardId: r.cardId,
+              tab: {
+                id: `tab-${Date.now()}`,
+                name: `Option ${count}`,
+                fidelity: { kind: "equations" },
+                lines: activeTab ? [...activeTab.lines] : ["x = 1"],
+              },
+              activate: true,
+            },
+          ],
+        });
+        refreshFromEngine();
+        return;
+      }
+      if (r.kind === "addLine" && r.tabId) {
+        const card = doc.cards[r.cardId];
+        const tab = card?.model?.tabs.find((t) => t.id === r.tabId);
+        if (tab) {
+          openTransientInput(r.rect, "", (val) => {
+            if (!val.trim()) return;
+            engine.dispatch({
+              expectedRevision: engine.revision(),
+              summary: `Add equation on ${card.name}`,
+              commands: [
+                {
+                  op: "patchTabLines",
+                  cardId: r.cardId,
+                  tabId: r.tabId!,
+                  lines: [...tab.lines, val.trim()],
+                },
+              ],
+            });
+            refreshFromEngine();
+          });
+        }
+        return;
+      }
+      if (r.kind === "count") {
+        const card = doc.cards[r.cardId];
+        if (card) {
+          openTransientInput(r.rect, String(card.count), (val) => {
+            const n = Number(val);
+            if (Number.isFinite(n) && n >= 0) {
+              engine.dispatch({
+                expectedRevision: engine.revision(),
+                summary: `Set ${card.name} count = ${n}`,
+                commands: [{ op: "setCount", cardId: card.id, count: n }],
+              });
+              refreshFromEngine();
+            }
+          });
+        }
         return;
       }
       if (r.kind === "outHandle" && r.symbol) {
@@ -315,60 +490,36 @@ async function boot(): Promise<void> {
           fromSymbol: r.symbol,
           startWorld: { x: r.rect.x + r.rect.width / 2, y: r.rect.y + r.rect.height / 2 },
           cursorWorld: world,
+          snappedTarget: null,
         };
         canvas.setPointerCapture(e.pointerId);
         scheduleDraw();
         return;
       }
-      if (r.kind === "gate" && r.lineIndex !== undefined) {
-        // 1-Click Goal-Seek on a failing gate!
+      if (r.kind === "link" && r.linkId) {
+        selectedLinkId = r.linkId;
+        selectedCardIds.clear();
+        impact = null;
+        scheduleDraw();
+        return;
+      }
+      if (r.kind === "gate" && r.lineIndex !== undefined && r.tabId) {
         const ce = snap.cards[r.cardId];
         const gate = ce?.gates.find((g) => g.lineIndex === r.lineIndex);
         if (gate && !gate.pass) {
-          const card = doc.cards[r.cardId];
-          const tab = card?.model?.tabs.find((t) => t.id === r.tabId);
-          // Find first tunable literal assignment on this card to solve for
-          const litIdx = tab?.lines.findIndex((l) => /^\s*[A-Za-z_]\w*\s*=\s*[\d.]/.test(l)) ?? -1;
-          if (tab && litIdx >= 0) {
-            const m = tab.lines[litIdx].match(/^\s*([A-Za-z_]\w*)\s*=\s*([\d.]+)\s*(.*)$/);
-            if (m) {
-              const [, sym, numStr, unitRaw] = m;
-              const baseVal = Number(numStr);
-              const unit = unitRaw.trim() || "1";
-              const mult = unit === "kW" ? 1000 : 1;
-              const seek = engine.solveFor(
-                r.cardId,
-                r.lineIndex,
-                r.cardId,
-                sym,
-                baseVal * mult * 0.1,
-                baseVal * mult * 2.5,
-              );
-              if (seek.converged) {
-                const nextLines = [...tab.lines];
-                nextLines[litIdx] = `${sym} = ${seek.inputFormatted}`;
-                engine.dispatch({
-                  expectedRevision: engine.revision(),
-                  summary: `Goal-seek ${sym} for ${gate.raw}`,
-                  commands: [
-                    { op: "patchTabLines", cardId: r.cardId, tabId: r.tabId, lines: nextLines },
-                  ],
-                });
-                refreshFromEngine();
-                return;
-              }
-            }
-          }
+          runUnitSafeGoalSeek(r.cardId, r.tabId, r.lineIndex, gate.raw);
+          return;
         }
       }
-      if (r.kind === "scrub" && r.lineIndex !== undefined && r.symbol) {
+      if (r.kind === "scrub" && r.lineIndex !== undefined && r.symbol && r.tabId) {
         const card = doc.cards[r.cardId];
         const tab = card?.model?.tabs.find((t) => t.id === r.tabId);
         const line = tab?.lines[r.lineIndex] ?? "";
-        const m = line.match(/^\s*[A-Za-z_]\w*\s*(?::=|=)\s*(-?[\d.]+)\s*([A-Za-z°/%^*0-9\s]*)$/);
+        const m = line.match(LITERAL_SCRUB_RE);
         if (m) {
-          const baseNum = Number(m[1]);
-          const unit = m[2].trim() || "1";
+          const [, , op, numStr, tolOp = "", tolStr = "", unitRaw = ""] = m;
+          const baseNum = Number(numStr);
+          const unit = unitRaw.trim() || "1";
           if (Number.isFinite(baseNum)) {
             dragMode = "scrub";
             scrubState = {
@@ -376,7 +527,10 @@ async function boot(): Promise<void> {
               tabId: r.tabId,
               lineIndex: r.lineIndex,
               symbol: r.symbol,
+              op,
               baseNum,
+              tolOp,
+              tolStr,
               unit,
               currentNum: baseNum,
             };
@@ -397,6 +551,7 @@ async function boot(): Promise<void> {
       return;
     }
 
+    selectedLinkId = null;
     if (hits.length > 0) {
       const topId = hits[0];
       if (!e.shiftKey && !selectedCardIds.has(topId)) selectedCardIds.clear();
@@ -419,6 +574,56 @@ async function boot(): Promise<void> {
     }
   });
 
+  function runUnitSafeGoalSeek(
+    cardId: string,
+    tabId: string,
+    gateLineIdx: number,
+    gateRaw: string,
+  ): void {
+    const card = doc.cards[cardId];
+    const tab = card?.model?.tabs.find((t) => t.id === tabId);
+    const ce = snap.cards[cardId];
+    if (!card || !tab || !ce) return;
+
+    // Pick first tunable (non-sacred) literal on this card using evaluated SI value directly (no unit hacks!)
+    for (let i = 0; i < tab.lines.length; i++) {
+      const m = tab.lines[i].match(LITERAL_SCRUB_RE);
+      if (!m) continue;
+      const [, sym, op] = m;
+      if (card.model?.symbols[sym]?.lock === "sacred") continue;
+      const symEval = ce.symbols[sym];
+      const siVal =
+        symEval?.value.kind === "scalar"
+          ? symEval.value.value
+          : symEval?.value.kind === "ensemble"
+            ? symEval.value.nominal
+            : null;
+      if (siVal === null || !Number.isFinite(siVal)) continue;
+
+      const seek = engine.solveFor(
+        cardId,
+        gateLineIdx,
+        cardId,
+        sym,
+        siVal * 0.05,
+        Math.max(siVal * 3.0, 10),
+      );
+      if (seek.converged) {
+        const nextLines = [...tab.lines];
+        nextLines[i] = `${sym} ${op} ${seek.inputFormatted}`;
+        engine.dispatch({
+          expectedRevision: engine.revision(),
+          summary: `Goal-seek ${sym} for ${gateRaw}`,
+          commands: [{ op: "patchTabLines", cardId, tabId, lines: nextLines }],
+        });
+        showToast(`Solved ${sym} = ${seek.inputFormatted}`);
+        refreshFromEngine();
+        return;
+      }
+    }
+    showToast(`Goal-seek could not bracket a solution for ${gateRaw}`);
+  }
+
   canvas.addEventListener("pointermove", (e) => {
     lastMouseScreen = { x: e.clientX, y: e.clientY };
     const world = screenToWorld(e.clientX, e.clientY);
@@ -427,11 +632,14 @@ async function boot(): Promise<void> {
       const dx = e.clientX - pieMenu.screenX;
       const dy = e.clientY - pieMenu.screenY;
       if (Math.hypot(dx, dy) > 22) {
-        if (Math.abs(dx) > Math.abs(dy)) {
-          pieMenu.hovered = dx > 0 ? "margin" : "time";
-        } else {
-          pieMenu.hovered = dy < 0 ? "schematic" : "provenance";
-        }
+        pieMenu.hovered =
+          Math.abs(dx) > Math.abs(dy)
+            ? dx > 0
+              ? "margin"
+              : "time"
+            : dy < 0
+              ? "schematic"
+              : "provenance";
       } else {
         pieMenu.hovered = null;
       }
@@ -440,34 +648,65 @@ async function boot(): Promise<void> {
     }
 
     if (dragMode === "none") {
-      // Live Probe HUD when holding Alt and hovering a Card or Link!
-      if (e.altKey) {
-        const hits = engine.hitTest(world.x, world.y);
-        if (hits.length > 0) {
-          const cid = hits[0];
-          const card = doc.cards[cid];
-          const ce = snap.cards[cid];
-          if (card && ce) {
-            const symList = Object.values(ce.symbols).slice(0, 3);
-            const ensSym = symList.find((s) => s.value.kind === "ensemble");
-            probe = {
-              worldX: world.x,
-              worldY: world.y,
-              title: `Probe · ${card.name}`,
-              lines: symList.map((s) => `${s.symbol}: ${s.formatted}`),
-              ensemble:
-                ensSym && ensSym.value.kind === "ensemble"
-                  ? {
-                      min: ensSym.value.min,
-                      nominal: ensSym.value.nominal,
-                      max: ensSym.value.max,
-                      draws: ensSym.value.draws,
-                    }
-                  : undefined,
-            };
-            scheduleDraw();
-            return;
-          }
+      // Update cursor & hovered card for crisp affordances
+      const hoveredHit = hitRegions.find((r) => pointInRect(world.x, world.y, r.rect));
+      canvas.style.cursor =
+        hoveredHit?.kind === "scrub"
+          ? "ew-resize"
+          : hoveredHit?.kind === "outHandle" || hoveredHit?.kind === "inHandle"
+            ? "crosshair"
+            : hoveredHit?.kind === "resize"
+              ? "nwse-resize"
+              : hoveredHit?.kind === "tab" ||
+                  hoveredHit?.kind === "addTab" ||
+                  hoveredHit?.kind === "addLine" ||
+                  hoveredHit?.kind === "gate" ||
+                  hoveredHit?.kind === "count" ||
+                  hoveredHit?.kind === "link"
+                ? "pointer"
+                : inkMode
+                  ? "crosshair"
+                  : "default";
+
+      const hits = engine.hitTest(world.x, world.y);
+      const nextHover = hits[0] ?? null;
+      if (nextHover !== hoveredCardId) {
+        hoveredCardId = nextHover;
+        scheduleDraw();
+      }
+
+      // Live Alt-Hover Probe HUD (Ensemble + Sensitivity tornado bars!)
+      if (e.altKey && nextHover) {
+        const card = doc.cards[nextHover];
+        const ce = snap.cards[nextHover];
+        if (card && ce) {
+          const symList = Object.values(ce.symbols).slice(0, 3);
+          const ensSym = symList.find((s) => s.value.kind === "ensemble");
+          const firstSym = symList[0]?.symbol;
+          const sens = firstSym
+            ? engine
+                .sensitivity(nextHover, firstSym)
+                .slice(0, 3)
+                .map((s) => ({ label: s.inputSymbol, elasticity: s.elasticity }))
+            : [];
+          probe = {
+            worldX: world.x,
+            worldY: world.y,
+            title: `Probe · ${card.name}`,
+            lines: symList.map((s) => `${s.symbol}: ${s.formatted}`),
+            sensitivities: sens,
+            ensemble:
+              ensSym && ensSym.value.kind === "ensemble"
+                ? {
+                    min: ensSym.value.min,
+                    nominal: ensSym.value.nominal,
+                    max: ensSym.value.max,
+                    draws: ensSym.value.draws,
+                  }
+                : undefined,
+          };
+          scheduleDraw();
+          return;
         }
       }
       if (probe) {
@@ -488,7 +727,7 @@ async function boot(): Promise<void> {
       const delta = dx * Math.max(1, Math.abs(scrubState.baseNum)) * stepScale;
       const nextVal = Number((scrubState.baseNum + delta).toPrecision(4));
       scrubState.currentNum = nextVal;
-      scrubLabel = `Scrub ${scrubState.symbol} = ${nextVal} ${scrubState.unit === "1" ? "" : scrubState.unit}`.trim();
+      scrubLabel = `Scrub ${scrubState.symbol} = ${nextVal} ${scrubState.unit === "1" ? "" : scrubState.unit} (Esc cancel)`.trim();
       snap = engine.previewEvaluate([
         {
           cardId: scrubState.cardId,
@@ -501,10 +740,40 @@ async function boot(): Promise<void> {
       scheduleDraw();
     } else if (dragMode === "wire" && draftLink) {
       draftLink.cursorWorld = world;
+      // Snap to hovered input handle on another card!
+      const snapHit = hitRegions.find(
+        (r) =>
+          r.kind === "inHandle" &&
+          r.cardId !== draftLink!.fromCardId &&
+          r.symbol &&
+          pointInRect(world.x, world.y, {
+            x: r.rect.x - 16,
+            y: r.rect.y - 6,
+            width: r.rect.width + 32,
+            height: r.rect.height + 12,
+          }),
+      );
+      draftLink.snappedTarget =
+        snapHit && snapHit.symbol
+          ? {
+              cardId: snapHit.cardId,
+              symbol: snapHit.symbol,
+              point: { x: snapHit.rect.x + 10, y: snapHit.rect.y + 8 },
+            }
+          : null;
       scheduleDraw();
-    } else if (dragMode === "move") {
-      const dx = world.x - dragStartWorld.x;
-      const dy = world.y - dragStartWorld.y;
+    } else if (dragMode === "resize" && resizeCardId) {
+      const orig = dragOrigBounds.get(resizeCardId);
+      if (orig && doc.cards[resizeCardId]) {
+        doc.cards[resizeCardId].bounds.width = Math.max(180, orig.width + (world.x - dragStartWorld.x));
+        doc.cards[resizeCardId].bounds.height = Math.max(100, orig.height + (world.y - dragStartWorld.y));
+        scheduleDraw();
+      }
+    } else if (dragMode === "move" || dragMode === "grab") {
+      let dx = world.x - dragStartWorld.x;
+      let dy = world.y - dragStartWorld.y;
+      if (grabAxis?.axis === "x") dy = 0;
+      if (grabAxis?.axis === "y") dx = 0;
       for (const [id, orig] of dragOrigBounds) {
         if (doc.cards[id]) {
           doc.cards[id].bounds.x = orig.x + dx;
@@ -528,15 +797,17 @@ async function boot(): Promise<void> {
   });
 
   canvas.addEventListener("pointerup", () => {
+    if (dragMode === "grab") return; // G-grab confirms on next click or Enter
     if (dragMode === "scrub" && scrubState) {
       if (Math.abs(scrubState.currentNum - scrubState.baseNum) > 1e-9) {
         const card = doc.cards[scrubState.cardId];
         const tab = card?.model?.tabs.find((t) => t.id === scrubState!.tabId);
         if (tab) {
           const nextLines = [...tab.lines];
-          const unitSuffix = scrubState.unit === "1" ? "" : ` ${scrubState.unit}`;
+          const tolPart = scrubState.tolOp ? ` ${scrubState.tolOp} ${scrubState.tolStr}` : "";
+          const unitPart = scrubState.unit === "1" ? "" : ` ${scrubState.unit}`;
           nextLines[scrubState.lineIndex] =
-            `${scrubState.symbol} = ${scrubState.currentNum}${unitSuffix}`;
+            `${scrubState.symbol} ${scrubState.op} ${scrubState.currentNum}${tolPart}${unitPart}`;
           engine.dispatch({
             expectedRevision: engine.revision(),
             summary: `Scrub ${scrubState.symbol}`,
@@ -553,14 +824,17 @@ async function boot(): Promise<void> {
       }
       scrubState = null;
       scrubLabel = null;
+      dragMode = "none";
       refreshFromEngine();
     } else if (dragMode === "wire" && draftLink) {
+      const snapped = draftLink.snappedTarget;
       const hits = engine.hitTest(draftLink.cursorWorld.x, draftLink.cursorWorld.y);
-      const targetId = hits.find((id) => id !== draftLink!.fromCardId);
+      const targetId = snapped?.cardId ?? hits.find((id) => id !== draftLink!.fromCardId);
+      const targetSym = snapped?.symbol ?? draftLink.fromSymbol;
       if (targetId) {
         engine.dispatch({
           expectedRevision: engine.revision(),
-          summary: `Link ${draftLink.fromCardId}.${draftLink.fromSymbol} -> ${targetId}`,
+          summary: `Link ${draftLink.fromCardId}.${draftLink.fromSymbol} -> ${targetId}.${targetSym}`,
           commands: [
             {
               op: "addLink",
@@ -574,7 +848,7 @@ async function boot(): Promise<void> {
                 to: {
                   anchor: "symbol",
                   cardId: targetId,
-                  symbol: draftLink.fromSymbol,
+                  symbol: targetSym,
                 },
                 kind: { type: "flow" },
                 muted: false,
@@ -586,28 +860,16 @@ async function boot(): Promise<void> {
         refreshFromEngine();
       }
       draftLink = null;
+      dragMode = "none";
       scheduleDraw();
-    } else if (dragMode === "move") {
-      const moves = [];
-      for (const [id, orig] of dragOrigBounds) {
-        const cur = doc.cards[id]?.bounds;
-        if (cur && (Math.abs(cur.x - orig.x) > 0.5 || Math.abs(cur.y - orig.y) > 0.5)) {
-          moves.push({ cardId: id, x: Math.round(cur.x), y: Math.round(cur.y) });
-        }
-      }
-      if (moves.length > 0) {
-        engine.dispatch({
-          expectedRevision: engine.revision(),
-          summary: "Move cards",
-          commands: [{ op: "moveCards", moves }],
-        });
-        refreshFromEngine();
-      }
+    } else if (dragMode === "move" || dragMode === "resize") {
+      commitMoveDrag();
     } else if (dragMode === "marquee" && marquee) {
       const hits = engine.queryRect(marquee.x, marquee.y, marquee.width, marquee.height);
       selectedCardIds.clear();
       for (const id of hits) selectedCardIds.add(id);
       marquee = null;
+      dragMode = "none";
       scheduleDraw();
     } else if (dragMode === "ink" && inkTargetCardId && inkPoints.length >= 2) {
       engine.dispatch({
@@ -618,28 +880,57 @@ async function boot(): Promise<void> {
             op: "attachMarkup",
             cardId: inkTargetCardId,
             strokes: [
-              {
-                id: `ink-${Date.now()}`,
-                color: "#dc2626",
-                width: 2.2,
-                points: inkPoints,
-              },
+              { id: `ink-${Date.now()}`, color: "#dc2626", width: 2.2, points: inkPoints },
             ],
           },
         ],
       });
       inkTargetCardId = null;
       inkPoints = [];
+      dragMode = "none";
       refreshFromEngine();
+    } else {
+      dragMode = "none";
     }
-    dragMode = "none";
   });
 
   canvas.addEventListener("dblclick", (e) => {
     const world = screenToWorld(e.clientX, e.clientY);
     for (const r of hitRegions) {
-      if (r.kind === "line" && pointInRect(world.x, world.y, r.rect)) {
-        openInlineEditor(r);
+      if (!pointInRect(world.x, world.y, r.rect)) continue;
+      if (r.kind === "title") {
+        const card = doc.cards[r.cardId];
+        if (card) {
+          openTransientInput(r.rect, card.name, (val) => {
+            if (!val.trim()) return;
+            engine.dispatch({
+              expectedRevision: engine.revision(),
+              summary: `Rename ${card.name} -> ${val.trim()}`,
+              commands: [{ op: "updateCard", cardId: card.id, patch: { name: val.trim() } }],
+            });
+            refreshFromEngine();
+          });
+        }
+        return;
+      }
+      if (r.kind === "line" && r.tabId && r.lineIndex !== undefined) {
+        const card = doc.cards[r.cardId];
+        const tab = card?.model?.tabs.find((t) => t.id === r.tabId);
+        if (tab) {
+          openTransientInput(r.rect, tab.lines[r.lineIndex] ?? "", (val) => {
+            const nextLines = [...tab.lines];
+            if (!val.trim()) nextLines.splice(r.lineIndex!, 1); // empty deletes line!
+            else nextLines[r.lineIndex!] = val.trim();
+            engine.dispatch({
+              expectedRevision: engine.revision(),
+              summary: `Edit line on ${card.name}`,
+              commands: [
+                { op: "patchTabLines", cardId: card.id, tabId: tab.id, lines: nextLines },
+              ],
+            });
+            refreshFromEngine();
+          });
+        }
         return;
       }
     }
@@ -664,7 +955,6 @@ async function boot(): Promise<void> {
     { passive: false },
   );
 
-  // Drag & drop image onto canvas -> Media Card backed by Rust SHA-256 asset store
   canvas.addEventListener("dragover", (e) => e.preventDefault());
   canvas.addEventListener("drop", async (e) => {
     e.preventDefault();
@@ -688,13 +978,7 @@ async function boot(): Promise<void> {
             tags: ["reference"],
             muted: false,
             count: 1,
-            visual: {
-              type: "media",
-              asset: hash,
-              mime: file.type,
-              naturalW: 640,
-              naturalH: 480,
-            },
+            visual: { type: "media", asset: hash, mime: file.type, naturalW: 640, naturalH: 480 },
             markup: [],
             metadata: {},
           },
@@ -704,12 +988,76 @@ async function boot(): Promise<void> {
     refreshFromEngine();
   });
 
-  // Keyboard shortcuts (Blender + Photoshop muscle memory)
+  // Keyboard shortcuts (Blender + Photoshop + NX muscle memory)
   window.addEventListener("keydown", (e) => {
     if (document.activeElement?.tagName === "INPUT") return;
+
+    if (e.key === "Escape" && dragMode !== "none") {
+      e.preventDefault();
+      cancelActiveDrag();
+      return;
+    }
+    if (dragMode === "grab") {
+      if (e.key.toLowerCase() === "x" && grabAxis) {
+        grabAxis.axis = grabAxis.axis === "x" ? "none" : "x";
+        scheduleDraw();
+        return;
+      }
+      if (e.key.toLowerCase() === "y" && grabAxis) {
+        grabAxis.axis = grabAxis.axis === "y" ? "none" : "y";
+        scheduleDraw();
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitMoveDrag();
+        return;
+      }
+    }
+
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
       if (e.shiftKey ? engine.redo() : engine.undo()) refreshFromEngine();
+      return;
+    }
+    if (e.key === "Delete" || e.key === "Backspace") {
+      if (selectedLinkId) {
+        engine.dispatch({
+          expectedRevision: engine.revision(),
+          summary: "Delete link",
+          commands: [{ op: "deleteLinks", linkIds: [selectedLinkId] }],
+        });
+        selectedLinkId = null;
+        refreshFromEngine();
+        return;
+      }
+      if (selectedCardIds.size > 0) {
+        engine.dispatch({
+          expectedRevision: engine.revision(),
+          summary: "Delete cards",
+          commands: [{ op: "deleteCards", cardIds: Array.from(selectedCardIds) }],
+        });
+        selectedCardIds.clear();
+        impact = null;
+        refreshFromEngine();
+        return;
+      }
+    }
+    if (e.key.toLowerCase() === "g" && selectedCardIds.size > 0) {
+      e.preventDefault();
+      dragMode = "grab";
+      dragStartWorld = screenToWorld(lastMouseScreen.x, lastMouseScreen.y);
+      dragOrigBounds.clear();
+      for (const id of selectedCardIds) {
+        if (doc.cards[id]) dragOrigBounds.set(id, { ...doc.cards[id].bounds });
+      }
+      const firstId = Array.from(selectedCardIds)[0];
+      const fb = doc.cards[firstId]?.bounds;
+      grabAxis = {
+        axis: "none",
+        originWorld: fb ? { x: fb.x + fb.width / 2, y: fb.y + fb.height / 2 } : dragStartWorld,
+      };
+      scheduleDraw();
       return;
     }
     if (e.shiftKey && e.key.toLowerCase() === "a") {
@@ -720,12 +1068,7 @@ async function boot(): Promise<void> {
       return;
     }
     if (e.key.toLowerCase() === "z" && !e.repeat) {
-      // Hold Z for Blender-style Radial Shading Pie at cursor; tap Z to cycle!
-      pieMenu = {
-        screenX: lastMouseScreen.x,
-        screenY: lastMouseScreen.y,
-        hovered: null,
-      };
+      pieMenu = { screenX: lastMouseScreen.x, screenY: lastMouseScreen.y, hovered: null };
       scheduleDraw();
       return;
     }
@@ -739,19 +1082,31 @@ async function boot(): Promise<void> {
       if (!compareDrawer.classList.contains("hidden")) renderCompareTable();
       return;
     }
-    if (e.key.toLowerCase() === "m" && selectedCardIds.size > 0) {
-      const cmds = Array.from(selectedCardIds).map((id) => ({
-        op: "setMuted" as const,
-        cardId: id,
-        muted: !doc.cards[id]?.muted,
-      }));
-      engine.dispatch({ expectedRevision: engine.revision(), commands: cmds });
-      refreshFromEngine();
-      return;
+    if (e.key.toLowerCase() === "m") {
+      if (selectedLinkId) {
+        const cur = doc.links[selectedLinkId]?.muted ?? false;
+        engine.dispatch({
+          expectedRevision: engine.revision(),
+          commands: [{ op: "setLinkMuted", linkId: selectedLinkId, muted: !cur }],
+        });
+        refreshFromEngine();
+        return;
+      }
+      if (selectedCardIds.size > 0) {
+        const cmds = Array.from(selectedCardIds).map((id) => ({
+          op: "setMuted" as const,
+          cardId: id,
+          muted: !doc.cards[id]?.muted,
+        }));
+        engine.dispatch({ expectedRevision: engine.revision(), commands: cmds });
+        refreshFromEngine();
+        return;
+      }
     }
     if (e.code === "Space" && !blinkActive) {
       e.preventDefault();
       blinkActive = true;
+      baselineSnap = snap;
       const altCase =
         doc.cases.find((c) => c.id !== (snap.activeCases[0] ?? "nominal"))?.id ?? "nominal";
       refreshFromEngine([altCase]);
@@ -760,11 +1115,7 @@ async function boot(): Promise<void> {
 
   window.addEventListener("keyup", (e) => {
     if (e.key.toLowerCase() === "z" && pieMenu) {
-      if (pieMenu.hovered) {
-        lensIdx = LENSES.indexOf(pieMenu.hovered);
-      } else {
-        lensIdx = (lensIdx + 1) % LENSES.length;
-      }
+      lensIdx = pieMenu.hovered ? LENSES.indexOf(pieMenu.hovered) : (lensIdx + 1) % LENSES.length;
       pieMenu = null;
       renderHud();
       scheduleDraw();
@@ -772,25 +1123,26 @@ async function boot(): Promise<void> {
     }
     if (e.code === "Space" && blinkActive) {
       blinkActive = false;
+      baselineSnap = null;
       refreshFromEngine();
     }
   });
 
-  // Shift+A quick-spawn palette
   spawnInput.onkeydown = (e) => {
     if (e.key === "Escape") {
       spawnPalette.classList.add("hidden");
       return;
     }
-    if (e.key === "Enter" && spawnInput.value.trim()) {
+    if (e.key === "Enter") {
       const raw = spawnInput.value.trim();
-      const parts = raw.split(/\s+/);
+      const parts = raw ? raw.split(/\s+/) : ["Card"];
       const name = parts[0] || "Card";
       const valExpr = parts.slice(1).join(" ") || "100 W";
       const center = screenToWorld(canvas.clientWidth / 2, canvas.clientHeight / 2);
+      const beforeIds = new Set(Object.keys(doc.cards));
       engine.dispatch({
         expectedRevision: engine.revision(),
-        summary: `Quick-spawn ${name}`,
+        summary: `Spawn ${name}`,
         commands: [
           {
             op: "addCard",
@@ -798,7 +1150,12 @@ async function boot(): Promise<void> {
               id: "",
               name,
               revision: 0,
-              bounds: { x: Math.round(center.x - 130), y: Math.round(center.y - 70), width: 260, height: 140 },
+              bounds: {
+                x: Math.round(center.x - 130),
+                y: Math.round(center.y - 70),
+                width: 260,
+                height: 120,
+              },
               planes: DEFAULT_PLANES,
               tags: ["scratch"],
               muted: false,
@@ -822,12 +1179,74 @@ async function boot(): Promise<void> {
           },
         ],
       });
+      spawnInput.blur();
       spawnPalette.classList.add("hidden");
       refreshFromEngine();
+      const newId = Object.keys(doc.cards).find((id) => !beforeIds.has(id));
+      if (newId) {
+        selectedCardIds.clear();
+        selectedCardIds.add(newId);
+        selectedLinkId = null;
+        impact = engine.impactGraph(newId);
+        scheduleDraw();
+      }
     }
   };
 
-  // HUD button handlers
+  // Header button handlers
+  btnNew.onclick = async () => {
+    engine = await EngineClient.create(`blank-${Date.now()}`);
+    selectedCardIds.clear();
+    selectedLinkId = null;
+    impact = null;
+    activeTag = null;
+    refreshFromEngine();
+    showToast("Blank canvas ready — press Shift+A to add a Card");
+  };
+  btnDemo.onclick = async () => {
+    engine = await EngineClient.create("lunar-south-pole");
+    seedLunarBase(engine);
+    selectedCardIds.clear();
+    selectedLinkId = null;
+    impact = null;
+    activeTag = null;
+    refreshFromEngine();
+  };
+  btnAddCase.onclick = () => {
+    const idx = doc.cases.length + 1;
+    const id = `case-${Date.now()}`;
+    engine.dispatch({
+      expectedRevision: engine.revision(),
+      summary: `Create Case ${idx}`,
+      commands: [
+        {
+          op: "upsertCase",
+          case: {
+            id,
+            name: `Case ${idx}`,
+            status: "draft",
+            kind: { kind: "overlay" },
+            overrides: {},
+            tabSelections: {},
+            mutedCards: [],
+            activeCounts: {},
+            addedCards: [],
+            addedLinks: [],
+          },
+        },
+        { op: "setActiveCases", caseIds: [id] },
+      ],
+    });
+    refreshFromEngine();
+  };
+  planePillsEl.querySelectorAll<HTMLButtonElement>("button[data-plane]").forEach((btn) => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.plane);
+      globalPlanes[idx] = !globalPlanes[idx];
+      renderHud();
+      scheduleDraw();
+    };
+  });
   btnLens.onclick = () => {
     lensIdx = (lensIdx + 1) % LENSES.length;
     renderHud();
@@ -865,9 +1284,49 @@ async function boot(): Promise<void> {
     refreshFromEngine();
   };
 
+  // Optional live `manifoldd` WebSocket Proposal Diff overlay (`?daemon=http://127.0.0.1:7742`)
+  const daemonUrl = new URLSearchParams(window.location.search).get("daemon");
+  if (daemonUrl) {
+    const wsUrl = daemonUrl.replace(/^http/, "ws") + "/ws";
+    const ws = new WebSocket(wsUrl);
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.type === "proposal" && msg.proposal) {
+          activeProposal = msg.proposal as Proposal;
+          proposalSummary.textContent = `Proposal: ${activeProposal.batch.summary ?? activeProposal.proposalId} (${activeProposal.gateDeltas.length} gate deltas)`;
+          proposalBar.classList.remove("hidden");
+        } else if (msg.type === "proposalDismissed") {
+          activeProposal = null;
+          proposalBar.classList.add("hidden");
+        }
+      } catch {
+        /* ignore malformed ws frame */
+      }
+    };
+    btnApplyProposal.onclick = async () => {
+      if (!activeProposal) return;
+      await fetch(`${daemonUrl}/api/proposals/${activeProposal.proposalId}/apply`, { method: "POST" });
+      activeProposal = null;
+      proposalBar.classList.add("hidden");
+      showToast("Proposal applied");
+    };
+    btnDismissProposal.onclick = async () => {
+      if (!activeProposal) return;
+      await fetch(`${daemonUrl}/api/proposals/${activeProposal.proposalId}/dismiss`, { method: "POST" });
+      activeProposal = null;
+      proposalBar.classList.add("hidden");
+    };
+  }
+
   window.addEventListener("resize", () => scheduleDraw());
-  // Expose engine handle for Playwright E2E verification
-  (window as unknown as Record<string, unknown>).__MANIFOLD__ = { engine, refreshFromEngine };
+  (window as unknown as Record<string, unknown>).__MANIFOLD__ = {
+    getEngine: () => engine,
+    get engine() {
+      return engine;
+    },
+    refreshFromEngine,
+  };
 
   refreshFromEngine();
 }

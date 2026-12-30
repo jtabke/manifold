@@ -264,6 +264,35 @@ body,
   user-select: text;
 }
 
+.proposal-bar {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #1a1c20;
+  color: #fff;
+  padding: 7px 12px;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  z-index: 45;
+}
+
+.toast {
+  position: fixed;
+  bottom: 48px;
+  right: 16px;
+  background: #1a1c20;
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  z-index: 50;
+}
+
 .hidden {
   display: none !important;
 }
