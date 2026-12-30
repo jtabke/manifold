@@ -47,6 +47,141 @@ impl PluginResultStore {
     pub fn get(&self, input_hash: &str) -> Option<&PluginEvalResponse> {
         self.results.get(input_hash)
     }
+
+    pub fn entries(&self) -> &BTreeMap<String, PluginEvalResponse> {
+        &self.results
+    }
+}
+
+/// Live resolved inputs for a `Card` whose active tab uses `TabFidelity::Plugin`.
+#[derive(Debug, Clone)]
+pub struct ResolvedPluginCard {
+    pub plugin_id: String,
+    pub case_key: String,
+    pub input_hash: String,
+    pub inputs: BTreeMap<String, Quantity>,
+}
+
+/// Resolve the live evaluated inputs and content hash for a compute-plugin Card.
+pub fn resolve_plugin_card_inputs(
+    doc: &Document,
+    card_id: &str,
+    case_ids: Option<&[CaseId]>,
+    plugins: &PluginResultStore,
+) -> Result<ResolvedPluginCard, String> {
+    let active = case_ids.unwrap_or(&doc.active_cases);
+    let overlay = merge_cases(doc, active);
+    let case_key = if active.is_empty() {
+        "nominal".to_string()
+    } else {
+        active.join("+")
+    };
+    let card = doc
+        .cards
+        .get(card_id)
+        .ok_or_else(|| format!("Card '{card_id}' not found."))?;
+    let (_, tab) = active_tab_for_card(card, &overlay)
+        .ok_or_else(|| format!("Card '{card_id}' has no active model tab."))?;
+    let plugin_id = match &tab.fidelity {
+        TabFidelity::Plugin { plugin_id } => plugin_id.clone(),
+        _ => {
+            return Err(format!(
+                "Card '{card_id}' active tab '{}' is not a compute plugin tab.",
+                tab.name
+            ))
+        }
+    };
+
+    // Run core evaluation to get all upstream evaluated symbol values.
+    let internal = evaluate_with_ensemble(doc, active, None, plugins);
+    let mut inputs: BTreeMap<String, Quantity> = BTreeMap::new();
+
+    // 1. Case overrides
+    let tab_refs = collect_tab_symbols(tab);
+    for (sym, &q) in &overlay.global_overrides {
+        if tab_refs.contains(sym) {
+            inputs.insert(sym.clone(), q);
+        }
+    }
+    if let Some(scoped) = overlay.scoped_overrides.get(card_id) {
+        for (sym, &q) in scoped {
+            inputs.insert(sym.clone(), q);
+        }
+    }
+
+    // 2. Incoming Flow Links (aggregated identically to evaluate_card)
+    let mut bus_buckets: BTreeMap<String, Vec<Quantity>> = BTreeMap::new();
+    for link in doc.links.values() {
+        if link.muted || !matches!(link.kind, LinkKind::Flow { .. }) || link.to.card_id() != card_id {
+            continue;
+        }
+        let from_cid = link.from.card_id();
+        let LinkAnchor::Symbol { symbol: src_sym, .. } = &link.from else {
+            continue;
+        };
+        let dst_sym = match &link.to {
+            LinkAnchor::Symbol { symbol, .. } => symbol.as_str(),
+            _ => src_sym.as_str(),
+        };
+        if let Some(&q) = internal
+            .raw_card_values
+            .get(from_cid)
+            .and_then(|m| m.get(src_sym))
+        {
+            bus_buckets.entry(dst_sym.to_string()).or_default().push(q);
+        }
+    }
+    let model = card.model.as_ref();
+    for (dst_sym, vals) in bus_buckets {
+        let op = model
+            .and_then(|m| m.symbols.get(&dst_sym))
+            .and_then(|s| s.bus_op)
+            .unwrap_or(RollupKind::Sum);
+        let mut acc = vals[0];
+        let mut ok = true;
+        for &v in &vals[1..] {
+            if !acc.dimension.same(v.dimension) || acc.absolute != v.absolute {
+                ok = false;
+                break;
+            }
+            match op {
+                RollupKind::Sum => match acc.checked_add(v) {
+                    Ok(s) => acc = s,
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                },
+                RollupKind::Max if v.value > acc.value => acc = v,
+                RollupKind::Min if v.value < acc.value => acc = v,
+                _ => {}
+            }
+        }
+        if ok {
+            inputs.insert(dst_sym, acc);
+        }
+    }
+
+    // 3. Pre-solvable local input equations on the plugin card itself
+    let numbered: Vec<(String, String)> = tab
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+        .map(|(i, l)| (i.to_string(), l.clone()))
+        .collect();
+    let local_solved = solve_lines(&numbered, &inputs);
+    for (sym, q) in local_solved.values {
+        inputs.entry(sym).or_insert(q);
+    }
+
+    let input_hash = plugin_input_hash(&plugin_id, &case_key, &inputs);
+    Ok(ResolvedPluginCard {
+        plugin_id,
+        case_key,
+        input_hash,
+        inputs,
+    })
 }
 
 /// Tolerance-quantized content hash (`1e-9` relative quantization prevents ULP jitter thrashing in SCCs).
@@ -1213,6 +1348,23 @@ fn eval_single_card(
     };
 
     if let TabFidelity::Plugin { plugin_id } = &tab.fidelity {
+        // Include Case overrides and pre-solvable local input equations so both linked and
+        // standalone compute plugin cards produce deterministic, reactive input hashes.
+        for (sym, &q) in &overrides {
+            plugin_inputs.entry(sym.clone()).or_insert(q);
+        }
+        let pre_lines: Vec<(String, String)> = tab
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| !l.trim().is_empty())
+            .map(|(i, l)| (i.to_string(), l.clone()))
+            .collect();
+        let local_solved = solve_lines(&pre_lines, &plugin_inputs);
+        for (sym, q) in local_solved.values {
+            plugin_inputs.entry(sym).or_insert(q);
+        }
+
         let input_hash = plugin_input_hash(plugin_id, case_key, &plugin_inputs);
         if let Some(resp) = plugins.get(&input_hash) {
             for (sym, val) in &resp.outputs {

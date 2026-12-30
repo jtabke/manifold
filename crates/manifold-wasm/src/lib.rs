@@ -187,6 +187,19 @@ impl WasmEngine {
         serde_json::to_string(&proposal).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// Evaluate a CommandBatch on a transient clone without mutating Document or Undo history.
+    #[wasm_bindgen(js_name = previewBatchJson)]
+    pub fn preview_batch_json(&self, batch_json: &str) -> Result<String, JsValue> {
+        let batch: CommandBatch =
+            serde_json::from_str(batch_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mut clone = self.graph.clone();
+        clone
+            .apply_batch(&batch)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let snap = evaluate_active(clone.document(), None, &self.plugins);
+        serde_json::to_string(&snap).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     /// Upstream & downstream causal cones for NX cross-highlighting and Photoshop Focus mode.
     #[wasm_bindgen(js_name = impactGraphJson)]
     pub fn impact_graph_json(&self, focus_card_id: &str) -> Result<String, JsValue> {

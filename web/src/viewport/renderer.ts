@@ -754,14 +754,23 @@ function drawCard(
     }
   }
 
-  // Right header avionics annunciators (crisp framed r=3 status + quiet multiplicity)
+  // Right header avionics annunciators (crisp framed r=3 status + compute plugin + quiet multiplicity)
   let rightCursor = x + w - 10;
+  const activeTabObj = card.model
+    ? card.model.tabs.find((tb) => tb.id === (ce?.activeTab ?? card.model!.activeTab)) ?? card.model.tabs[0]
+    : undefined;
+  const isPluginTab = activeTabObj?.fidelity.kind === "plugin";
   if (card.muted || ce?.status.state === "muted") {
     rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "MUTED", t.badgeNeutralBg, t.badgeNeutralFg, t.divider);
+  } else if (ce?.status.state === "pendingPlugin") {
+    rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "PLUG…", t.amberBg, t.amberFg, t.amberFg);
   } else if (hasFail) {
     rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "FAIL", t.failBg, t.failFg, t.failFg);
   } else if (hasPass) {
     rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "PASS", t.passBg, t.passFg);
+  }
+  if (isPluginTab && ce?.status.state !== "pendingPlugin") {
+    rightCursor = drawRightBadge(ctx, rightCursor - 5, y + 17, "PLUG", t.pillBg, t.accent, t.divider);
   }
   const isDegradedCount = opts.effectiveActiveCount < card.count;
   const countLabel = isDegradedCount ? `${opts.effectiveActiveCount}/${card.count}×` : `${card.count}×`;

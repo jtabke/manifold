@@ -9,6 +9,7 @@ import type {
   ImpactGraph,
   ParetoCandidate,
   ParetoResult,
+  PluginEvalResponse,
   Proposal,
   RoutedLink,
   SensitivityEntry,
@@ -70,12 +71,20 @@ export class EngineClient {
     return snap;
   }
 
+  putPluginResult(inputHash: string, response: PluginEvalResponse): void {
+    this.wasm.putPluginResultJson(inputHash, JSON.stringify(response));
+  }
+
   dispatch(batch: CommandBatch): DispatchResponse {
     return JSON.parse(this.wasm.dispatchBatchJson(JSON.stringify(batch))) as DispatchResponse;
   }
 
   prepareEdit(batch: CommandBatch): Proposal {
     return JSON.parse(this.wasm.prepareEditJson(JSON.stringify(batch))) as Proposal;
+  }
+
+  previewBatch(batch: CommandBatch): EvaluatedSnapshot {
+    return JSON.parse(this.wasm.previewBatchJson(JSON.stringify(batch))) as EvaluatedSnapshot;
   }
 
   impactGraph(cardId: string): ImpactGraph {

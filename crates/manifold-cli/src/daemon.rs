@@ -14,20 +14,27 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
-use manifold_eval::{evaluate_document, prepare_edit};
+use manifold_eval::{
+    evaluate_document_with_plugins, prepare_edit_with_plugins, resolve_plugin_card_inputs,
+    PluginResultStore,
+};
 use manifold_graph::GraphEngine;
-use manifold_protocol::{CommandBatch, Proposal};
+use manifold_protocol::{CaseId, CommandBatch, Proposal};
+use manifold_units::Quantity;
 use serde::Deserialize;
 use serde_json::{json, Value as JsonValue};
 use tokio::sync::broadcast;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use crate::plugin_host::{describe_plugin, run_plugin_cached, PluginRegistry};
 use crate::storage::{generate_session_token, write_file_atomic};
 
 pub struct DaemonState {
     pub engine: Mutex<GraphEngine>,
     pub file_path: PathBuf,
     pub proposals: Mutex<BTreeMap<String, Proposal>>,
+    pub plugin_registry: PluginRegistry,
+    pub plugin_cache: Mutex<PluginResultStore>,
     pub tx: broadcast::Sender<String>,
     pub token: String,
 }
@@ -81,6 +88,8 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
         .route("/api/proposals", post(post_proposal))
         .route("/api/proposals/{id}/apply", post(post_apply_proposal))
         .route("/api/proposals/{id}/dismiss", post(post_dismiss_proposal))
+        .route("/api/plugins", get(get_plugins))
+        .route("/api/plugins/run", post(post_run_plugin))
         .route("/ws", get(ws_handler))
         .layer(cors)
         .with_state(state)
@@ -91,13 +100,17 @@ pub async fn serve(
     file_path: PathBuf,
     port: u16,
     token_override: Option<String>,
+    plugin_registry: PluginRegistry,
 ) -> Result<(), String> {
     let token = token_override.unwrap_or_else(generate_session_token);
     let (tx, _) = broadcast::channel(64);
+    let plugin_count = plugin_registry.plugins.len();
     let state = Arc::new(DaemonState {
         engine: Mutex::new(engine),
         file_path,
         proposals: Mutex::new(BTreeMap::new()),
+        plugin_registry,
+        plugin_cache: Mutex::new(PluginResultStore::new()),
         tx,
         token: token.clone(),
     });
@@ -107,7 +120,7 @@ pub async fn serve(
         .await
         .map_err(|e| format!("Failed to bind {addr}: {e}"))?;
     eprintln!(
-        "manifoldd listening on http://{addr} (token={token}; browser: ?daemon=http://{addr}&token={token})"
+        "manifoldd listening on http://{addr} (token={token}; plugins={plugin_count}; browser: ?daemon=http://{addr}&token={token})"
     );
     axum::serve(listener, app)
         .await
@@ -115,7 +128,13 @@ pub async fn serve(
 }
 
 fn broadcast_state(state: &DaemonState, doc: &manifold_protocol::Document) {
-    let snap = evaluate_document(doc, None);
+    let (snap, plugin_results) = {
+        let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            evaluate_document_with_plugins(doc, None, &cache),
+            cache.entries().clone(),
+        )
+    };
     let proposals: Vec<Proposal> = state
         .proposals
         .lock()
@@ -128,7 +147,9 @@ fn broadcast_state(state: &DaemonState, doc: &manifold_protocol::Document) {
         "revision": doc.revision,
         "document": doc,
         "snapshot": snap,
-        "proposals": proposals
+        "proposals": proposals,
+        "pluginResults": plugin_results,
+        "registeredPlugins": state.plugin_registry.ids()
     }))
     .unwrap_or_default();
     let _ = state.tx.send(msg);
@@ -140,7 +161,13 @@ async fn get_state(
 ) -> Result<Json<JsonValue>, (StatusCode, Json<JsonValue>)> {
     require_auth(&headers, &state)?;
     let eng = state.engine.lock().unwrap_or_else(|e| e.into_inner());
-    let snap = evaluate_document(eng.document(), None);
+    let (snap, plugin_results) = {
+        let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            evaluate_document_with_plugins(eng.document(), None, &cache),
+            cache.entries().clone(),
+        )
+    };
     let proposals: Vec<Proposal> = state
         .proposals
         .lock()
@@ -152,7 +179,9 @@ async fn get_state(
         "revision": eng.revision(),
         "document": eng.document(),
         "snapshot": snap,
-        "proposals": proposals
+        "proposals": proposals,
+        "pluginResults": plugin_results,
+        "registeredPlugins": state.plugin_registry.ids()
     })))
 }
 
@@ -287,7 +316,8 @@ async fn post_proposal(
     require_auth(&headers, &state)?;
     let proposal = {
         let eng = state.engine.lock().unwrap_or_else(|e| e.into_inner());
-        prepare_edit(&eng, &batch)
+        let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
+        prepare_edit_with_plugins(&eng, &batch, &cache)
     };
     if proposal.can_apply {
         state
@@ -406,11 +436,145 @@ async fn ws_handler(
     Ok(ws.on_upgrade(move |socket| handle_socket(socket, state)))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunPluginBody {
+    card_id: Option<String>,
+    plugin_id: Option<String>,
+    case_ids: Option<Vec<CaseId>>,
+    corner: Option<String>,
+    inputs: Option<BTreeMap<String, JsonValue>>,
+    timeout_ms: Option<u32>,
+}
+
+async fn get_plugins(
+    headers: HeaderMap,
+    State(state): State<Arc<DaemonState>>,
+) -> Result<Json<JsonValue>, (StatusCode, Json<JsonValue>)> {
+    require_auth(&headers, &state)?;
+    let mut items = Vec::new();
+    for (id, entry) in &state.plugin_registry.plugins {
+        let manifest = describe_plugin(&entry.program, &entry.args).ok();
+        items.push(json!({
+            "id": id,
+            "manifest": manifest
+        }));
+    }
+    Ok(Json(json!({ "plugins": items })))
+}
+
+async fn post_run_plugin(
+    headers: HeaderMap,
+    State(state): State<Arc<DaemonState>>,
+    Json(body): Json<RunPluginBody>,
+) -> Result<Json<JsonValue>, (StatusCode, Json<JsonValue>)> {
+    require_auth(&headers, &state)?;
+    let timeout_ms = body.timeout_ms.unwrap_or(10_000).min(60_000);
+
+    let (plugin_id, corner, inputs, doc_clone) = if let Some(card_id) = body.card_id.as_deref() {
+        let doc = {
+            let eng = state.engine.lock().unwrap_or_else(|e| e.into_inner());
+            eng.document().clone()
+        };
+        let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let resolved =
+            resolve_plugin_card_inputs(&doc, card_id, body.case_ids.as_deref(), &cache).map_err(
+                |e| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "code": "invalid_plugin_card", "message": e })),
+                    )
+                },
+            )?;
+        (resolved.plugin_id, resolved.case_key, resolved.inputs, doc)
+    } else {
+        let plugin_id = body.plugin_id.clone().ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": "missing_plugin_id", "message": "Provide cardId or pluginId." })),
+            )
+        })?;
+        let mut parsed = BTreeMap::new();
+        if let Some(raw_inputs) = body.inputs {
+            for (k, v) in raw_inputs {
+                let val = v.get("value").and_then(JsonValue::as_f64).ok_or_else(|| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "code": "bad_input", "message": format!("Input '{k}' missing numeric value") })),
+                    )
+                })?;
+                let unit = v.get("unit").and_then(JsonValue::as_str).unwrap_or("1");
+                let q = Quantity::from_unit(val, unit).map_err(|e| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "code": "bad_unit", "message": e.to_string() })),
+                    )
+                })?;
+                parsed.insert(k, q);
+            }
+        }
+        let doc = {
+            let eng = state.engine.lock().unwrap_or_else(|e| e.into_inner());
+            eng.document().clone()
+        };
+        (
+            plugin_id,
+            body.corner.unwrap_or_else(|| "nominal".to_string()),
+            parsed,
+            doc,
+        )
+    };
+
+    let entry = state.plugin_registry.get(&plugin_id).cloned().ok_or_else(|| {
+        (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": "plugin_not_registered",
+                "message": format!("Plugin '{plugin_id}' is not in the human-configured --plugins allowlist."),
+                "registeredPlugins": state.plugin_registry.ids()
+            })),
+        )
+    })?;
+
+    let (hash, resp, cache_hit) = {
+        let mut cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
+        run_plugin_cached(
+            &entry.program,
+            &entry.args,
+            &plugin_id,
+            &corner,
+            &inputs,
+            timeout_ms,
+            &mut cache,
+        )
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": "plugin_exec_error", "message": e })),
+            )
+        })?
+    };
+
+    broadcast_state(&state, &doc_clone);
+    Ok(Json(json!({
+        "pluginId": plugin_id,
+        "inputHash": hash,
+        "cacheHit": cache_hit,
+        "response": resp
+    })))
+}
+
 async fn handle_socket(socket: WebSocket, state: Arc<DaemonState>) {
     let (mut sender, mut receiver) = socket.split();
     let init_msg = {
         let eng = state.engine.lock().unwrap_or_else(|e| e.into_inner());
-        let snap = evaluate_document(eng.document(), None);
+        let (snap, plugin_results) = {
+            let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                evaluate_document_with_plugins(eng.document(), None, &cache),
+                cache.entries().clone(),
+            )
+        };
         let proposals: Vec<Proposal> = state
             .proposals
             .lock()
@@ -423,7 +587,9 @@ async fn handle_socket(socket: WebSocket, state: Arc<DaemonState>) {
             "revision": eng.revision(),
             "document": eng.document(),
             "snapshot": snap,
-            "proposals": proposals
+            "proposals": proposals,
+            "pluginResults": plugin_results,
+            "registeredPlugins": state.plugin_registry.ids()
         }))
         .unwrap_or_default()
     };

@@ -32,6 +32,7 @@ export interface DaemonBridge {
   onDispatch: (batch: CommandBatch) => void;
   onUndo: () => void;
   onRedo: () => void;
+  runPluginCard: (cardId: string) => Promise<void>;
 }
 
 export interface AppState {
@@ -71,6 +72,8 @@ export interface AppState {
   cardPlots: Map<string, CardPlotData>;
   imageCache: Map<string, HTMLImageElement>;
   proposalQueue: Map<string, Proposal>;
+  proposalPreviewActive: boolean;
+  registeredPlugins: string[];
   marquee: Rect | null;
   draftLink: DraftLinkState | null;
   grabAxis: GrabAxisState | null;
@@ -154,6 +157,8 @@ export function createAppState(
     cardPlots: new Map<string, CardPlotData>(),
     imageCache: new Map<string, HTMLImageElement>(),
     proposalQueue: new Map<string, Proposal>(),
+    proposalPreviewActive: false,
+    registeredPlugins: [],
     marquee: null,
     draftLink: null,
     grabAxis: null,

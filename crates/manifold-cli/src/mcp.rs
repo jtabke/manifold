@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use manifold_eval::{
-    evaluate_document_with_plugins, prepare_edit_with_plugins, sensitivity, solve_for, sweep,
-    PluginResultStore,
+    evaluate_document_with_plugins, prepare_edit_with_plugins, resolve_plugin_card_inputs,
+    sensitivity, solve_for, sweep, PluginResultStore,
 };
 use manifold_graph::GraphEngine;
-use manifold_protocol::CommandBatch;
+use manifold_protocol::{CardStatus, CommandBatch, PluginEvalResponse};
 use manifold_units::Quantity;
 use serde_json::{json, Value as JsonValue};
 
@@ -57,6 +57,13 @@ impl McpContext {
                 local_http_request(&url, "GET", "/api/state", self.daemon_token.as_deref(), None)?;
             if st2 == 200 {
                 if let Ok(v) = serde_json::from_slice::<JsonValue>(&state_bytes) {
+                    if let Some(obj) = v.get("pluginResults").and_then(JsonValue::as_object) {
+                        for (h, raw) in obj {
+                            if let Ok(resp) = serde_json::from_value::<PluginEvalResponse>(raw.clone()) {
+                                self.plugin_cache.insert(h.clone(), resp);
+                            }
+                        }
+                    }
                     if let Some(arr) = v.get("proposals").and_then(JsonValue::as_array) {
                         return Ok(arr.clone());
                     }
@@ -148,13 +155,13 @@ pub fn mcp_tools_list() -> JsonValue {
         },
         {
             "name": "run_plugin",
-            "description": "Describe or evaluate a human-registered local compute plugin with SI checks and content-hash caching.",
+            "description": "Describe or evaluate a registered local compute plugin (by cardId or pluginId+inputs) with SI checks and caching.",
             "inputSchema": {
                 "type": "object",
-                "required": ["pluginId"],
                 "properties": {
                     "action": { "type": "string", "enum": ["describe", "evaluate"] },
                     "pluginId": { "type": "string" },
+                    "cardId": { "type": "string" },
                     "corner": { "type": "string" },
                     "inputs": { "type": "object" },
                     "timeoutMs": { "type": "integer" }
@@ -427,6 +434,24 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
             if !pending_proposals.is_empty() {
                 map.insert("pendingProposals".into(), json!(pending_proposals));
             }
+            let pending_plugins: Vec<JsonValue> = snap
+                .cards
+                .iter()
+                .filter_map(|(cid, ce)| match &ce.status {
+                    CardStatus::PendingPlugin { plugin_id, input_hash } => Some(json!({
+                        "cardId": cid,
+                        "pluginId": plugin_id,
+                        "inputHash": input_hash
+                    })),
+                    _ => None,
+                })
+                .collect();
+            if !pending_plugins.is_empty() {
+                map.insert("pendingPlugins".into(), json!(pending_plugins));
+            }
+            if !ctx.plugin_registry.plugins.is_empty() {
+                map.insert("registeredPlugins".into(), json!(ctx.plugin_registry.ids()));
+            }
             Ok((out, false))
         }
         "prepare_edit" => {
@@ -600,20 +625,106 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
             }
         }
         "run_plugin" => {
+            let action = args
+                .get("action")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("evaluate");
+            let timeout_ms = args
+                .get("timeoutMs")
+                .and_then(JsonValue::as_u64)
+                .unwrap_or(10_000)
+                .min(60_000) as u32;
+
+            // Live `manifoldd` mode: when evaluating a graph cardId, delegate to daemon so
+            // browser + daemon plugin caches stay live and synchronized!
+            if action == "evaluate" {
+                if let (Some(url), Some(card_id)) = (
+                    ctx.daemon_url.clone(),
+                    args.get("cardId").and_then(JsonValue::as_str),
+                ) {
+                    let body = serde_json::to_vec(&json!({
+                        "cardId": card_id,
+                        "timeoutMs": timeout_ms
+                    }))
+                    .map_err(|e| e.to_string())?;
+                    let (status, resp_bytes) = local_http_request(
+                        &url,
+                        "POST",
+                        "/api/plugins/run",
+                        ctx.daemon_token.as_deref(),
+                        Some(&body),
+                    )?;
+                    let parsed: JsonValue = serde_json::from_slice(&resp_bytes)
+                        .unwrap_or_else(|_| json!({ "status": status }));
+                    if status >= 400 {
+                        return Ok((parsed, true));
+                    }
+                    if let (Some(h), Some(r)) = (
+                        parsed.get("inputHash").and_then(JsonValue::as_str),
+                        parsed.get("response"),
+                    ) {
+                        if let Ok(pr) = serde_json::from_value::<PluginEvalResponse>(r.clone()) {
+                            ctx.plugin_cache.insert(h.to_string(), pr);
+                        }
+                    }
+                    return Ok((parsed, false));
+                }
+            }
+
+            if let Some(card_id) = args.get("cardId").and_then(JsonValue::as_str) {
+                let _ = ctx.sync_from_source()?;
+                let resolved = resolve_plugin_card_inputs(
+                    ctx.engine.document(),
+                    card_id,
+                    None,
+                    &ctx.plugin_cache,
+                )?;
+                let entry = ctx
+                    .plugin_registry
+                    .get(&resolved.plugin_id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "Plugin '{}' is not registered in --plugins. Registered: {:?}",
+                            resolved.plugin_id,
+                            ctx.plugin_registry.ids()
+                        )
+                    })?;
+                if action == "describe" {
+                    let manifest = describe_plugin(&entry.program, &entry.args)?;
+                    return Ok((serde_json::to_value(manifest).map_err(|e| e.to_string())?, false));
+                }
+                let (hash, resp, cache_hit) = run_plugin_cached(
+                    &entry.program,
+                    &entry.args,
+                    &resolved.plugin_id,
+                    &resolved.case_key,
+                    &resolved.inputs,
+                    timeout_ms,
+                    &mut ctx.plugin_cache,
+                )?;
+                return Ok((
+                    json!({
+                        "cardId": card_id,
+                        "pluginId": resolved.plugin_id,
+                        "inputHash": hash,
+                        "cacheHit": cache_hit,
+                        "response": resp
+                    }),
+                    false,
+                ));
+            }
+
             let plugin_id = args
                 .get("pluginId")
                 .and_then(JsonValue::as_str)
-                .ok_or_else(|| "Missing 'pluginId'".to_string())?;
+                .ok_or_else(|| "Missing 'pluginId' or 'cardId'".to_string())?;
             let entry = ctx.plugin_registry.get(plugin_id).cloned().ok_or_else(|| {
                 format!(
                     "Plugin '{plugin_id}' is not registered in the human-configured plugin registry. Registered plugins: {:?}",
                     ctx.plugin_registry.ids()
                 )
             })?;
-            let action = args
-                .get("action")
-                .and_then(JsonValue::as_str)
-                .unwrap_or("evaluate");
             if action == "describe" {
                 let manifest = describe_plugin(&entry.program, &entry.args)?;
                 return Ok((serde_json::to_value(manifest).map_err(|e| e.to_string())?, false));
@@ -622,11 +733,6 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                 .get("corner")
                 .and_then(JsonValue::as_str)
                 .unwrap_or("nominal");
-            let timeout_ms = args
-                .get("timeoutMs")
-                .and_then(JsonValue::as_u64)
-                .unwrap_or(10_000)
-                .min(60_000) as u32;
             let raw_inputs = args
                 .get("inputs")
                 .and_then(JsonValue::as_object)

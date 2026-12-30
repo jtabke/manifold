@@ -537,6 +537,19 @@ export function handleCanvasContextMenu(
 
     const activeTabId = card.model?.activeTab ?? card.model?.tabs[0]?.id;
     const activeTab = card.model?.tabs.find((t) => t.id === activeTabId);
+    if (activeTab?.fidelity.kind === "plugin") {
+      entries.push({
+        kind: "item",
+        label: `Run Compute Plugin (${activeTab.fidelity.pluginId})`,
+        onClick: () => {
+          if (state.daemonBridge) {
+            void state.daemonBridge.runPluginCard(cardId);
+          } else {
+            state.showToast("Connect to manifoldd (--plugins) to execute out-of-process compute plugins");
+          }
+        },
+      });
+    }
     if (activeTab) {
       entries.push({
         kind: "item",
@@ -555,6 +568,50 @@ export function handleCanvasContextMenu(
         },
       });
     }
+    const attachPluginTab = (pluginId: string) => {
+      const tabId = `plug-${Date.now().toString(36)}`;
+      const short = pluginId.split(".").pop() ?? pluginId;
+      state.dispatch({
+        expectedRevision: state.engine.revision(),
+        summary: `Attach compute plugin ${pluginId} to ${card.name}`,
+        commands: [
+          {
+            op: "upsertTab",
+            cardId,
+            tab: {
+              id: tabId,
+              name: short,
+              fidelity: { kind: "plugin", pluginId },
+              lines: activeTab?.lines ?? [],
+              note: null,
+            },
+            activate: true,
+          },
+        ],
+      });
+      state.refresh();
+      if (state.daemonBridge) void state.daemonBridge.runPluginCard(cardId);
+    };
+    const pluginSubmenu: ContextMenuEntry[] = state.registeredPlugins.map((pid) => ({
+      kind: "item",
+      label: pid,
+      onClick: () => attachPluginTab(pid),
+    }));
+    pluginSubmenu.push({
+      kind: "item",
+      label: "+ Custom Plugin ID…",
+      onClick: () => {
+        hud.openTransientInput(
+          { x: card.bounds.x + 8, y: card.bounds.y + 4, width: Math.max(200, card.bounds.width - 24), height: 24 },
+          "structural.cantilever_beam",
+          (val) => {
+            const pid = val.trim();
+            if (pid) attachPluginTab(pid);
+          },
+        );
+      },
+    });
+    entries.push({ kind: "item", label: "Compute Plugin Tab", submenu: pluginSubmenu });
     entries.push({
       kind: "item",
       label: "Rename Card…",

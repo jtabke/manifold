@@ -72,6 +72,8 @@ enum Commands {
         port: u16,
         #[arg(long)]
         token: Option<String>,
+        #[arg(long)]
+        plugins: Option<PathBuf>,
     },
     /// Describe or execute a trusted local compute plugin (JSON-RPC 2.0 over stdio).
     Plugin {
@@ -197,10 +199,19 @@ async fn main() {
                 mcp::run_mcp_stdio(&mut ctx).map_err(|e| e.to_string())
             })
         }
-        Commands::Serve { file, port, token } => {
+        Commands::Serve {
+            file,
+            port,
+            token,
+            plugins,
+        } => {
             let token = token.or_else(|| std::env::var("MANIFOLD_DAEMON_TOKEN").ok());
-            match load_or_create_for_server(&file) {
-                Ok(eng) => daemon::serve(eng, file, port, token).await,
+            let registry = match plugins {
+                Some(p) => PluginRegistry::load_file(&p),
+                None => Ok(PluginRegistry::default()),
+            };
+            match registry.and_then(|reg| load_or_create_for_server(&file).map(|eng| (eng, reg))) {
+                Ok((eng, reg)) => daemon::serve(eng, file, port, token, reg).await,
                 Err(e) => Err(e),
             }
         }
@@ -471,5 +482,104 @@ mod tests {
         .unwrap();
         assert_eq!(eval_resp["result"]["isError"], false);
         assert!(eval_resp["result"]["content"][0]["text"].as_str().unwrap().contains("A_rad"));
+
+        // 4. Verify real end-to-end Compute Plugin Card lifecycle via MCP inspect_graph + run_plugin(cardId)
+        let beam_script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/python-sdk/examples/cantilever_beam.py");
+        let mut beam_eng = GraphEngine::new("beam-plugin-card");
+        beam_eng
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Add cantilever beam plugin card".into()),
+                commands: vec![Command::AddCard {
+                    alias: None,
+                    card: Card {
+                        id: "beam".into(),
+                        name: "Cantilever Beam".into(),
+                        parent_id: None,
+                        revision: 0,
+                        bounds: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 280.0,
+                            height: 180.0,
+                        },
+                        planes: [
+                            PlaneState { visible: true, opacity: 1.0 },
+                            PlaneState { visible: true, opacity: 1.0 },
+                            PlaneState { visible: true, opacity: 1.0 },
+                        ],
+                        tags: vec!["structures".into()],
+                        muted: false,
+                        count: 1.0,
+                        active_count: None,
+                        visual: None,
+                        model: Some(ModelLayer {
+                            tabs: vec![Tab {
+                                id: "fea".into(),
+                                name: "Cantilever".into(),
+                                fidelity: TabFidelity::Plugin {
+                                    plugin_id: "structural.cantilever_beam".into(),
+                                },
+                                lines: vec![
+                                    "F = 1200 N".into(),
+                                    "L = 1.5 m".into(),
+                                    "E = 69 GPa".into(),
+                                    "b = 0.04 m".into(),
+                                    "h = 0.06 m".into(),
+                                    "sigma_max <= 100 MPa".into(),
+                                ],
+                                note: None,
+                            }],
+                            active_tab: "fea".into(),
+                            symbols: BTreeMap::new(),
+                            iterative: false,
+                        }),
+                        data: None,
+                        markup: vec![],
+                        metadata: BTreeMap::new(),
+                    },
+                }],
+            })
+            .expect("add beam card");
+
+        let mut beam_ctx = McpContext::new(beam_eng, None);
+        beam_ctx.plugin_registry.plugins.insert(
+            "structural.cantilever_beam".into(),
+            plugin_host::RegisteredPlugin {
+                program: "python3".into(),
+                args: vec![beam_script.to_string_lossy().to_string()],
+            },
+        );
+        // Before running plugin: inspect_graph must report pendingPlugins
+        let insp1 = mcp::handle_mcp_request(
+            &json!({ "jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": { "name": "inspect_graph", "arguments": {} } }),
+            &mut beam_ctx,
+        )
+        .unwrap();
+        let insp1_json: serde_json::Value =
+            serde_json::from_str(insp1["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(insp1_json["pendingPlugins"].as_array().unwrap().len(), 1);
+        assert_eq!(insp1_json["pendingPlugins"][0]["cardId"], "beam");
+
+        // Run plugin by cardId (auto-resolving local inputs!)
+        let run_card = mcp::handle_mcp_request(
+            &json!({ "jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": { "name": "run_plugin", "arguments": { "cardId": "beam" } } }),
+            &mut beam_ctx,
+        )
+        .unwrap();
+        assert_eq!(run_card["result"]["isError"], false);
+
+        // After running plugin: pendingPlugins is empty and sigma_max <= 100 MPa passes!
+        let insp2 = mcp::handle_mcp_request(
+            &json!({ "jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": { "name": "inspect_graph", "arguments": {} } }),
+            &mut beam_ctx,
+        )
+        .unwrap();
+        let insp2_json: serde_json::Value =
+            serde_json::from_str(insp2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(insp2_json.get("pendingPlugins").is_none());
+        assert_eq!(insp2_json["passingGates"], 1);
+        assert_eq!(insp2_json["totalGates"], 1);
     }
 }
