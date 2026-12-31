@@ -267,7 +267,7 @@ export function createAppState(
       const vh = Math.max(240, state.canvas.clientHeight - padY * 2);
       const bw = Math.max(1, maxX - minX);
       const bh = Math.max(1, maxY - minY);
-      state.camera.zoom = Math.min(1.12, Math.max(0.12, Math.min(vw / bw, vh / bh)));
+      state.camera.zoom = Math.min(1.0, Math.max(0.12, Math.min(vw / bw, vh / bh)));
       state.camera.x = state.canvas.clientWidth / 2 - ((minX + maxX) / 2) * state.camera.zoom;
       state.camera.y = state.canvas.clientHeight / 2 - ((minY + maxY) / 2) * state.camera.zoom;
       btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`;

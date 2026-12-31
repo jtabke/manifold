@@ -312,13 +312,13 @@ export function applyTheme(id: ThemeId): ThemeDefinition {
   return def;
 }
 
-export const FONT_SANS = '600 12px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+export const FONT_SANS = '600 12.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
 export const FONT_SMALL = '500 10.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
 export const FONT_SMALL_BOLD = '600 10.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
-export const FONT_MONO = '400 11.5px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
-export const FONT_MONO_SEMIBOLD = '600 11.5px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
-export const FONT_MONO_ITALIC = 'italic 400 11.5px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
-export const FONT_MONO_BOLD = '600 10.5px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
+export const FONT_MONO = '400 11px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
+export const FONT_MONO_SEMIBOLD = '600 11px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
+export const FONT_MONO_ITALIC = 'italic 400 11px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
+export const FONT_MONO_BOLD = '600 10px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
 
 const TAG_PALETTE = [
   "#5ca8ff",
@@ -377,7 +377,7 @@ export function drawRightBadge(
   }
   ctx.fillStyle = fg;
   ctx.textBaseline = "middle";
-  ctx.fillText(text, px + 5, centerY + 0.5);
+  ctx.fillText(text, px + 5, centerY);
   return px;
 }
 

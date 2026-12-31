@@ -441,7 +441,7 @@ export function renderCanvas(
           ? theme.failFg
           : theme.ink;
       ctx.textBaseline = "middle";
-      ctx.fillText(label, px + 6, py + ph / 2 + 0.5);
+      ctx.fillText(label, px + 6, py + ph / 2);
 
       hitRegions.push({
         kind: "link",
@@ -816,7 +816,7 @@ function drawCard(
     countX = rightCursor - 7 - cw;
     ctx.fillStyle = t.inkSubtle;
     ctx.textBaseline = "middle";
-    ctx.fillText(countLabel, countX, y + 17.5);
+    ctx.fillText(countLabel, countX, y + 17);
   }
   opts.hitRegions.push({
     kind: "count",
@@ -827,7 +827,7 @@ function drawCard(
   // Left header: Engraved monospace domain keycap + 4x4px square status pip + clean title
   let titleLeftX = x + 11;
   if (domainCode) {
-    ctx.font = '700 9px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
+    ctx.font = '700 9.5px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
     const codeW = ctx.measureText(domainCode).width;
     const keyW = codeW + 17;
     const keyH = 16;
@@ -845,7 +845,7 @@ function drawCard(
 
     ctx.fillStyle = t.inkMuted;
     ctx.textBaseline = "middle";
-    ctx.fillText(domainCode, titleLeftX + 12, y + 17.5);
+    ctx.fillText(domainCode, titleLeftX + 12, y + 17);
     titleLeftX += keyW + 8;
   } else {
     // Minimal 4x4px square status pip when no domain tag is set
@@ -858,7 +858,7 @@ function drawCard(
   ctx.font = FONT_SANS;
   ctx.fillStyle = t.ink;
   ctx.textBaseline = "middle";
-  ctx.fillText(truncateToWidth(ctx, card.name, maxTitleW), titleLeftX, y + 17.5);
+  ctx.fillText(truncateToWidth(ctx, card.name, maxTitleW), titleLeftX, y + 17);
   opts.hitRegions.push({
     kind: "title",
     cardId: card.id,
@@ -1006,7 +1006,7 @@ function drawCard(
             const tw = ctx.measureText(badgeLabel).width;
             const pw = tw + 12;
             const px = x + w - 11 - pw;
-            roundRect(ctx, px, curY + 1, pw, 17, 4.5);
+            roundRect(ctx, px, curY + 1, pw, 16, 4.5);
             ctx.fillStyle = t.pillBg;
             ctx.fill();
             ctx.strokeStyle = opts.isHovered ? t.pillHoverBorder : t.pillBorder;
@@ -1014,7 +1014,7 @@ function drawCard(
             ctx.stroke();
             ctx.fillStyle = t.ink;
             ctx.textBaseline = "middle";
-            ctx.fillText(badgeLabel, px + 6, curY + 9.5);
+            ctx.fillText(badgeLabel, px + 6, curY + 9);
             badgeLeftX = px - 2;
           } else {
             ctx.font = FONT_MONO_BOLD;
@@ -1024,13 +1024,13 @@ function drawCard(
             if (hasUncertainty) {
               const [mainPart, uncPart] = badgeLabel.split("±");
               ctx.fillStyle = t.ink;
-              ctx.fillText(mainPart, px, curY + 9.5);
+              ctx.fillText(mainPart, px, curY + 9);
               const mw = ctx.measureText(mainPart).width;
               ctx.fillStyle = t.inkMuted;
-              ctx.fillText(`±${uncPart}`, px + mw, curY + 9.5);
+              ctx.fillText(`±${uncPart}`, px + mw, curY + 9);
             } else {
               ctx.fillStyle = t.ink;
-              ctx.fillText(badgeLabel, px, curY + 9.5);
+              ctx.fillText(badgeLabel, px, curY + 9);
             }
             badgeLeftX = px - 4;
           }
@@ -1084,7 +1084,7 @@ function drawCard(
         }
 
         const maxTextW = Math.max(40, badgeLeftX - x - 18);
-        drawEquationText(ctx, line, x + 12, curY + 9.5, maxTextW, {
+        drawEquationText(ctx, line, x + 12, curY + 9, maxTextW, {
           theme: t,
           isError: Boolean(err),
           isDerived: !isLiteral && !gate,

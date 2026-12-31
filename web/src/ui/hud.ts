@@ -361,26 +361,44 @@ export function initHud(state: AppState): HudController {
     const matrix = state.engine.compareCases();
     const colsHtml = matrix.columns
       .map(
-        (c) =>
-          `<th>${escapeHtml(c.name)} <span style="color:${c.passingGates === c.totalGates ? "#15803d" : "#dc2626"}">(${c.passingGates}/${c.totalGates})</span></th>`,
+        (c, ci) =>
+          `<th data-col="${ci + 1}">${escapeHtml(c.name)} <span style="color:${c.passingGates === c.totalGates ? "var(--pass)" : "var(--fail)"}">(${c.passingGates}/${c.totalGates})</span></th>`,
       )
       .join("");
     const rowsHtml = matrix.rows
       .map((r) => {
         const cls = r.kind === "rollup" ? ' class="rollup-row"' : "";
         const cells = r.cells
-          .map((cell) => {
+          .map((cell, ci) => {
             const delta =
               cell.deltaPct !== undefined && cell.deltaPct !== null && Math.abs(cell.deltaPct) > 0.05
                 ? `<span class="${cell.deltaPct > 0 ? "delta-pos" : "delta-neg"}">${cell.deltaPct > 0 ? "+" : ""}${cell.deltaPct.toFixed(1)}%</span>`
                 : "";
-            return `<td>${escapeHtml(cell.formatted)}${delta}</td>`;
+            return `<td data-col="${ci + 1}">${escapeHtml(cell.formatted)}${delta}</td>`;
           })
           .join("");
-        return `<tr${cls}><td>${escapeHtml(r.label)}</td>${cells}</tr>`;
+        return `<tr${cls}><td data-col="0">${escapeHtml(r.label)}</td>${cells}</tr>`;
       })
       .join("");
-    compareTableWrap.innerHTML = `<table class="compare-table"><thead><tr><th>Metric</th>${colsHtml}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
+    compareTableWrap.innerHTML = `<table class="compare-table"><thead><tr><th data-col="0">Metric</th>${colsHtml}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
+
+    const table = compareTableWrap.querySelector<HTMLTableElement>(".compare-table");
+    if (!table) return;
+    const clearCrosshair = () => {
+      for (const el of table.querySelectorAll(".crosshair-row, .crosshair-col, .crosshair-cell")) {
+        el.classList.remove("crosshair-row", "crosshair-col", "crosshair-cell");
+      }
+    };
+    table.onmouseover = (ev) => {
+      const cell = (ev.target as HTMLElement | null)?.closest<HTMLTableCellElement>("td, th");
+      if (!cell || !cell.dataset.col) return;
+      clearCrosshair();
+      const col = cell.dataset.col;
+      cell.parentElement?.classList.add("crosshair-row");
+      for (const el of table.querySelectorAll(`[data-col="${col}"]`)) el.classList.add("crosshair-col");
+      if (cell.tagName === "TD") cell.classList.add("crosshair-cell");
+    };
+    table.onmouseleave = clearCrosshair;
   }
 
   function positionSelectionBar(): void {
