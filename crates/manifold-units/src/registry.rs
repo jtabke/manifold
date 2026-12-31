@@ -8,9 +8,13 @@ const LB_TO_KG: f64 = 0.45359237;
 const IN_TO_M: f64 = 0.0254;
 const FT_TO_M: f64 = 0.3048;
 const NMI_TO_M: f64 = 1852.0;
+const MILE_TO_M: f64 = 1609.344;
 const G_STD: f64 = 9.80665;
 const LBF_TO_N: f64 = LB_TO_KG * G_STD;
 const PSI_TO_PA: f64 = LBF_TO_N / (IN_TO_M * IN_TO_M);
+const GAL_TO_M3: f64 = 231.0 * IN_TO_M * IN_TO_M * IN_TO_M;
+const HP_TO_W: f64 = 550.0 * FT_TO_M * LBF_TO_N;
+const ATM_TO_PA: f64 = 101_325.0;
 
 /// Look up a single named unit (excluding affine `degC`/`degF`).
 pub fn lookup_unit(name: &str) -> Option<Quantity> {
@@ -21,11 +25,13 @@ pub fn lookup_unit(name: &str) -> Option<Quantity> {
         "MW" => Quantity::new(1e6, Dimension::POWER),
         "mW" => Quantity::new(1e-3, Dimension::POWER),
         "uW" | "µW" => Quantity::new(1e-6, Dimension::POWER),
+        "hp" => Quantity::new(HP_TO_W, Dimension::POWER),
 
         "N" => Quantity::new(1.0, Dimension::FORCE),
         "kN" => Quantity::new(1e3, Dimension::FORCE),
         "MN" => Quantity::new(1e6, Dimension::FORCE),
         "lbf" => Quantity::new(LBF_TO_N, Dimension::FORCE),
+        "kgf" => Quantity::new(G_STD, Dimension::FORCE),
 
         "J" => Quantity::new(1.0, Dimension::ENERGY),
         "kJ" => Quantity::new(1e3, Dimension::ENERGY),
@@ -33,6 +39,9 @@ pub fn lookup_unit(name: &str) -> Option<Quantity> {
         "Wh" => Quantity::new(3600.0, Dimension::ENERGY),
         "kWh" => Quantity::new(3_600_000.0, Dimension::ENERGY),
         "Nm" => Quantity::new(1.0, Dimension::ENERGY),
+        "BTU" => Quantity::new(1055.05585262, Dimension::ENERGY),
+        "cal" => Quantity::new(4.184, Dimension::ENERGY),
+        "eV" => Quantity::new(1.602_176_634e-19, Dimension::ENERGY),
 
         "Pa" => Quantity::new(1.0, Dimension::PRESSURE),
         "kPa" => Quantity::new(1e3, Dimension::PRESSURE),
@@ -41,6 +50,9 @@ pub fn lookup_unit(name: &str) -> Option<Quantity> {
         "bar" => Quantity::new(1e5, Dimension::PRESSURE),
         "mbar" => Quantity::new(1e2, Dimension::PRESSURE),
         "psi" => Quantity::new(PSI_TO_PA, Dimension::PRESSURE),
+        "ksi" => Quantity::new(1e3 * PSI_TO_PA, Dimension::PRESSURE),
+        "atm" => Quantity::new(ATM_TO_PA, Dimension::PRESSURE),
+        "torr" => Quantity::new(ATM_TO_PA / 760.0, Dimension::PRESSURE),
 
         "m" => Quantity::new(1.0, Dimension::LENGTH),
         "km" => Quantity::new(1e3, Dimension::LENGTH),
@@ -52,17 +64,30 @@ pub fn lookup_unit(name: &str) -> Option<Quantity> {
         "ft" => Quantity::new(FT_TO_M, Dimension::LENGTH),
         "nmi" => Quantity::new(NMI_TO_M, Dimension::LENGTH),
 
+        // Volume
+        "L" => Quantity::new(1e-3, Dimension::VOLUME),
+        "mL" => Quantity::new(1e-6, Dimension::VOLUME),
+        "gal" => Quantity::new(GAL_TO_M3, Dimension::VOLUME),
+
+        // Speed
+        "mph" => Quantity::new(MILE_TO_M / 3600.0, Dimension::VELOCITY),
+        "knot" => Quantity::new(NMI_TO_M / 3600.0, Dimension::VELOCITY),
+
         "s" => Quantity::new(1.0, Dimension::TIME),
         "ms" => Quantity::new(1e-3, Dimension::TIME),
         "us" | "µs" => Quantity::new(1e-6, Dimension::TIME),
         "ns" => Quantity::new(1e-9, Dimension::TIME),
         "min" => Quantity::new(60.0, Dimension::TIME),
         "h" => Quantity::new(3600.0, Dimension::TIME),
+        "day" => Quantity::new(86_400.0, Dimension::TIME),
+        "yr" => Quantity::new(365.25 * 86_400.0, Dimension::TIME),
 
         "kg" => Quantity::new(1.0, Dimension::MASS),
         "g" => Quantity::new(1e-3, Dimension::MASS),
         "mg" => Quantity::new(1e-6, Dimension::MASS),
+        "tonne" => Quantity::new(1e3, Dimension::MASS),
         "lb" => Quantity::new(LB_TO_KG, Dimension::MASS),
+        "oz" => Quantity::new(LB_TO_KG / 16.0, Dimension::MASS),
 
         "K" => Quantity::new(1.0, Dimension::TEMPERATURE),
 
@@ -108,6 +133,19 @@ pub fn lookup_unit(name: &str) -> Option<Quantity> {
         "C" => Quantity::new(1.0, Dimension::CHARGE),
         "Ah" => Quantity::new(3600.0, Dimension::CHARGE),
         "mAh" => Quantity::new(3.6, Dimension::CHARGE),
+
+        // Electromagnetics & Conductance
+        "T" => Quantity::new(1.0, Dimension::MAGNETIC_FLUX_DENSITY),
+        "Wb" => Quantity::new(1.0, Dimension::MAGNETIC_FLUX),
+        "S" => Quantity::new(1.0, Dimension::CONDUCTANCE),
+
+        // Information & Dimensionless ratios
+        "bit" => Quantity::scalar(1.0),
+        "B" => Quantity::scalar(8.0),
+        "kbps" => Quantity::new(1e3, Dimension::FREQUENCY),
+        "Mbps" => Quantity::new(1e6, Dimension::FREQUENCY),
+        "Gbps" => Quantity::new(1e9, Dimension::FREQUENCY),
+        "ppm" => Quantity::scalar(1e-6),
 
         // Other SI base
         "mol" => Quantity::new(1.0, Dimension::AMOUNT),

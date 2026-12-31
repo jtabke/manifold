@@ -18,6 +18,7 @@ const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 4096;
 const ARCHIVE_FORMAT_VERSION: u32 = 2;
+const CANONICAL_JSON_FORMAT: &str = "manifold-json-v2";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,8 +29,127 @@ struct ArchiveManifest {
     min_reader_version: u32,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CanonicalJsonEnvelope {
+    format: String,
+    version: u32,
+    #[serde(
+        default = "default_min_reader",
+        skip_serializing_if = "is_default_min_reader"
+    )]
+    min_reader_version: u32,
+    document: Document,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    assets: BTreeMap<AssetHash, String>,
+}
+
 fn default_min_reader() -> u32 {
     2
+}
+
+fn is_default_min_reader(v: &u32) -> bool {
+    *v == ARCHIVE_FORMAT_VERSION
+}
+
+/// Returns true when the first non-ASCII-whitespace byte is `{`, indicating JSON rather than ZIP.
+pub fn is_canonical_json_bytes(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .copied()
+        .find(|b| !b.is_ascii_whitespace())
+        == Some(b'{')
+}
+
+const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn encode_base64(input: &[u8]) -> String {
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64_TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(B64_TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(B64_TABLE[((n >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(B64_TABLE[(n & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn decode_base64_val(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, GraphError> {
+    let cleaned: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if cleaned.len() % 4 != 0 {
+        return Err(GraphError::Archive(
+            "Invalid base64 asset payload length.".to_string(),
+        ));
+    }
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    let (chunks, _) = cleaned.as_chunks::<4>();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let is_last = (idx + 1) * 4 == cleaned.len();
+        let c0 = decode_base64_val(chunk[0])
+            .ok_or_else(|| GraphError::Archive("Invalid base64 character in asset.".to_string()))?;
+        let c1 = decode_base64_val(chunk[1])
+            .ok_or_else(|| GraphError::Archive("Invalid base64 character in asset.".to_string()))?;
+        let pad2 = chunk[2] == b'=';
+        let pad3 = chunk[3] == b'=';
+        if (pad2 || pad3) && !is_last {
+            return Err(GraphError::Archive(
+                "Invalid base64 padding before end of asset.".to_string(),
+            ));
+        }
+        if pad2 && !pad3 {
+            return Err(GraphError::Archive(
+                "Malformed base64 padding in asset.".to_string(),
+            ));
+        }
+        let c2 = if pad2 {
+            0
+        } else {
+            decode_base64_val(chunk[2]).ok_or_else(|| {
+                GraphError::Archive("Invalid base64 character in asset.".to_string())
+            })?
+        };
+        let c3 = if pad3 {
+            0
+        } else {
+            decode_base64_val(chunk[3]).ok_or_else(|| {
+                GraphError::Archive("Invalid base64 character in asset.".to_string())
+            })?
+        };
+        out.push((c0 << 2) | (c1 >> 4));
+        if !pad2 {
+            out.push((c1 << 4) | (c2 >> 2));
+        }
+        if !pad3 {
+            out.push((c2 << 6) | c3);
+        }
+    }
+    Ok(out)
 }
 
 fn collect_card_assets<'a>(card: &'a Card, out: &mut HashSet<&'a str>) {
@@ -270,6 +390,102 @@ pub fn read_archive(bytes: &[u8]) -> Result<(Document, BTreeMap<AssetHash, Vec<u
         .ok_or_else(|| GraphError::Archive("Missing document.json in archive.".to_string()))?;
     validate_loaded_document(&doc, &assets)?;
     Ok((doc, assets))
+}
+
+/// Serialize a workspace into a deterministic, pretty-printed, trailing-newline canonical JSON
+/// file (`manifold-json-v2`) suitable for Git diffs and code review.
+pub fn write_canonical_json(
+    doc: &Document,
+    assets: &BTreeMap<AssetHash, Vec<u8>>,
+) -> Result<String, GraphError> {
+    let referenced_assets = collect_referenced_assets(doc);
+    let mut serialized_doc = doc.clone();
+    serialized_doc
+        .assets
+        .retain(|hash, _| referenced_assets.contains(hash.as_str()));
+
+    let mut encoded_assets = BTreeMap::new();
+    for (hash, bytes) in assets {
+        if referenced_assets.contains(hash.as_str()) {
+            encoded_assets.insert(hash.clone(), encode_base64(bytes));
+        }
+    }
+
+    let envelope = CanonicalJsonEnvelope {
+        format: CANONICAL_JSON_FORMAT.to_string(),
+        version: ARCHIVE_FORMAT_VERSION,
+        min_reader_version: ARCHIVE_FORMAT_VERSION,
+        document: serialized_doc,
+        assets: encoded_assets,
+    };
+    let mut json = serde_json::to_string_pretty(&envelope)
+        .map_err(|e| GraphError::Archive(e.to_string()))?;
+    json.push('\n');
+    Ok(json)
+}
+
+/// Read and strictly validate a canonical JSON workspace (`manifold-json-v2`),
+/// enforcing the same `MAX_DOCUMENT_BYTES`, asset SHA-256 integrity, and
+/// `validate_loaded_document` hardening as `read_archive`.
+pub fn read_canonical_json(
+    bytes: &[u8],
+) -> Result<(Document, BTreeMap<AssetHash, Vec<u8>>), GraphError> {
+    if bytes.is_empty() {
+        return Err(GraphError::Archive(
+            "Canonical JSON file is empty (0 bytes).".to_string(),
+        ));
+    }
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+        return Err(GraphError::Archive(format!(
+            "Canonical JSON file exceeds maximum allowed size ({MAX_DOCUMENT_BYTES} bytes)."
+        )));
+    }
+
+    let envelope: CanonicalJsonEnvelope = serde_json::from_slice(bytes)
+        .map_err(|e| GraphError::Archive(format!("Invalid canonical JSON workspace: {e}")))?;
+    if envelope.format != CANONICAL_JSON_FORMAT
+        || envelope.version == 0
+        || envelope.version < envelope.min_reader_version
+        || envelope.min_reader_version > ARCHIVE_FORMAT_VERSION
+    {
+        return Err(GraphError::Archive(format!(
+            "Unsupported canonical JSON format {} v{} (requires reader >= v{}).",
+            envelope.format, envelope.version, envelope.min_reader_version
+        )));
+    }
+    if envelope.assets.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(GraphError::Archive(format!(
+            "Canonical JSON has {} assets, exceeding limit of {MAX_ARCHIVE_ENTRIES}.",
+            envelope.assets.len()
+        )));
+    }
+
+    let mut decoded_assets: BTreeMap<AssetHash, Vec<u8>> = BTreeMap::new();
+    let mut total_bytes: u64 = 0;
+    for (hash, b64) in &envelope.assets {
+        let buf = decode_base64(b64)?;
+        if buf.len() as u64 > MAX_ENTRY_BYTES {
+            return Err(GraphError::Archive(format!(
+                "Canonical JSON asset '{hash}' exceeds size limit ({MAX_ENTRY_BYTES} bytes)."
+            )));
+        }
+        total_bytes = total_bytes.saturating_add(buf.len() as u64);
+        if total_bytes > MAX_TOTAL_BYTES {
+            return Err(GraphError::Archive(
+                "Canonical JSON assets exceeded total size limit.".to_string(),
+            ));
+        }
+        let actual_hash = sha256_hex(&buf);
+        if actual_hash != *hash {
+            return Err(GraphError::Archive(format!(
+                "Asset hash mismatch for '{hash}': expected {hash}, got {actual_hash}."
+            )));
+        }
+        decoded_assets.insert(hash.clone(), buf);
+    }
+
+    validate_loaded_document(&envelope.document, &decoded_assets)?;
+    Ok((envelope.document, decoded_assets))
 }
 
 fn validate_card_assets(

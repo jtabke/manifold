@@ -1,10 +1,15 @@
 import initWasm, { WasmEngine } from "./wasm/manifold_wasm.js";
 import type {
+  AdversarialStressResult,
+  BackSolveResult,
+  CalibrateResult,
+  CalibrateTarget,
   CommandBatch,
   CompareMatrix,
   DispatchResponse,
   Document,
   EvaluatedSnapshot,
+  FeasibleMap2DResult,
   GoalSeekResult,
   ImpactGraph,
   ParetoCandidate,
@@ -15,6 +20,42 @@ import type {
   SensitivityEntry,
   SweepResult,
 } from "./generated/index.ts";
+
+export interface FeasibleMap2DOptions {
+  xCardId?: string;
+  xSymbol?: string;
+  xMin?: number;
+  xMax?: number;
+  yCardId?: string;
+  ySymbol?: string;
+  yMin?: number;
+  yMax?: number;
+  resolution?: number;
+  caseIds?: string[];
+}
+
+export interface BackSolveOptions {
+  gateCardId?: string;
+  gateLineIndex?: number;
+  targetMarginPct?: number;
+  maxDeltaPct?: number;
+  caseIds?: string[];
+}
+
+export interface CalibrateOptions {
+  targets: CalibrateTarget[];
+  knobs?: string[];
+  maxDeltaPct?: number;
+  caseIds?: string[];
+}
+
+export interface CaseOverlayPreview {
+  summary?: string;
+  overrides?: Record<string, string>;
+  tabSelections?: Record<string, string>;
+  mutedCards?: string[];
+  activeCounts?: Record<string, number>;
+}
 
 export interface TransientOverride {
   cardId: string;
@@ -133,8 +174,30 @@ export class EngineClient {
     ) as ParetoResult;
   }
 
-  previewCaseOverlay(candidate: ParetoCandidate): EvaluatedSnapshot {
+  previewCaseOverlay(candidate: ParetoCandidate | CaseOverlayPreview): EvaluatedSnapshot {
     return JSON.parse(this.wasm.previewCaseOverlayJson(JSON.stringify(candidate))) as EvaluatedSnapshot;
+  }
+
+  feasibleMap2D(opts?: FeasibleMap2DOptions): FeasibleMap2DResult {
+    return JSON.parse(
+      this.wasm.feasibleMap2DJson(opts ? JSON.stringify(opts) : undefined),
+    ) as FeasibleMap2DResult;
+  }
+
+  backSolve(opts?: BackSolveOptions): BackSolveResult {
+    return JSON.parse(
+      this.wasm.backSolveJson(opts ? JSON.stringify(opts) : undefined),
+    ) as BackSolveResult;
+  }
+
+  calibrate(opts: CalibrateOptions): CalibrateResult {
+    return JSON.parse(this.wasm.calibrateJson(JSON.stringify(opts))) as CalibrateResult;
+  }
+
+  adversarialStress(caseIds?: string[]): AdversarialStressResult {
+    return JSON.parse(
+      this.wasm.adversarialStressJson(caseIds ? JSON.stringify(caseIds) : undefined),
+    ) as AdversarialStressResult;
   }
 
   autoOrganizeBatch(cardIds?: string[]): CommandBatch {

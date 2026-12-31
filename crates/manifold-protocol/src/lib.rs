@@ -43,6 +43,11 @@ mod tests {
         SensitivityEntry::export_all(&cfg).expect("export SensitivityEntry");
         GoalSeekResult::export_all(&cfg).expect("export GoalSeekResult");
         ParetoResult::export_all(&cfg).expect("export ParetoResult");
+        FeasibleMap2DResult::export_all(&cfg).expect("export FeasibleMap2DResult");
+        BackSolveResult::export_all(&cfg).expect("export BackSolveResult");
+        AdversarialStressResult::export_all(&cfg).expect("export AdversarialStressResult");
+        CalibrateTarget::export_all(&cfg).expect("export CalibrateTarget");
+        CalibrateResult::export_all(&cfg).expect("export CalibrateResult");
         ComputePluginManifest::export_all(&cfg).expect("export ComputePluginManifest");
         PluginEvalRequest::export_all(&cfg).expect("export PluginEvalRequest");
         PluginEvalResponse::export_all(&cfg).expect("export PluginEvalResponse");

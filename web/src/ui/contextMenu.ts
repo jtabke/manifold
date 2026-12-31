@@ -1,7 +1,21 @@
-import { DEFAULT_PLANES } from "../engine/lunarStarter.ts";
-import { escapeHtml, pointInRect, type AppState } from "../state.ts";
+import type { MultiplicityScale, RollupKind, SymbolMeta } from "../engine/generated/index.ts";
+import {
+  activeTabOf,
+  addCardLine,
+  cardsByTag,
+  el,
+  escapeHtml,
+  makeCard,
+  makeCase,
+  muteCards,
+  parseAssignSym,
+  pointInRect,
+  uniqueCaseId,
+  type AppState,
+} from "../state.ts";
 import { shortModuleName } from "../viewport/mathFormat.ts";
 import { THEME_LIST, subsystemAccent } from "../viewport/theme.ts";
+import { ACTIONS } from "./actions.ts";
 import type { HudController } from "./hud.ts";
 
 export interface ContextMenuItem {
@@ -30,6 +44,19 @@ export type ContextMenuEntry =
   | { kind: "icons"; items: ContextIconAction[] }
   | "sep";
 
+const item = (
+  label: string,
+  onClick?: () => void,
+  opts?: Omit<ContextMenuItem, "kind" | "label" | "onClick">,
+): ContextMenuItem => ({ kind: "item", label, ...(onClick ? { onClick } : {}), ...opts });
+
+const hdr = (text: string): ContextMenuEntry => ({ kind: "header", text });
+
+const actionItem = (id: string, state: AppState, hud: HudController, label?: string): ContextMenuItem => {
+  const act = ACTIONS.find((a) => a.id === id)!;
+  return item(label ?? act.label, () => act.run(state, hud), act.shortcut ? { shortcut: act.shortcut } : undefined);
+};
+
 const ICON_PLOT = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 13.5H13.5M3.5 11L6.5 7.5L9.5 9L13 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ICON_MUTE = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 2.5L13.5 13.5M6.5 4.2A5.5 5.5 0 0 1 13.5 8c-.6 1.2-1.5 2.1-2.5 2.7M9.5 11.8A5.5 5.5 0 0 1 2.5 8c.6-1.2 1.5-2.1 2.5-2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
 const ICON_DUP = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" stroke="currentColor" stroke-width="1.4"/></svg>`;
@@ -38,10 +65,9 @@ const ICON_DEL = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><p
 let activeKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 
 function detachMenuKeys(): void {
-  if (activeKeyHandler) {
-    window.removeEventListener("keydown", activeKeyHandler, true);
-    activeKeyHandler = null;
-  }
+  if (!activeKeyHandler) return;
+  window.removeEventListener("keydown", activeKeyHandler, true);
+  activeKeyHandler = null;
 }
 
 function buildMenuContainer(
@@ -52,88 +78,51 @@ function buildMenuContainer(
   const focusables: HTMLButtonElement[] = [];
 
   for (const entry of entries) {
-    if (entry === "sep") {
-      const sep = document.createElement("div");
-      sep.className = "menu-sep";
-      container.appendChild(sep);
-      continue;
-    }
-    if (entry.kind === "header") {
-      const hdr = document.createElement("div");
-      hdr.className = "ctx-header";
-      hdr.textContent = entry.text;
-      container.appendChild(hdr);
-      continue;
-    }
+    if (entry === "sep") { container.appendChild(el("div", "menu-sep")); continue; }
+    if (entry.kind === "header") { container.appendChild(el("div", "ctx-header", entry.text)); continue; }
     if (entry.kind === "icons") {
-      const strip = document.createElement("div");
-      strip.className = "ctx-icon-strip";
+      const strip = el("div", "ctx-icon-strip");
       for (const act of entry.items) {
-        const b = document.createElement("button");
-        b.className = `ctx-icon-btn${act.danger ? " danger" : ""}${act.active ? " active" : ""}`;
+        const b = el("button", `ctx-icon-btn${act.danger ? " danger" : ""}${act.active ? " active" : ""}`);
         b.title = act.title;
         b.innerHTML = act.svg;
-        b.onclick = () => {
-          closeMenu();
-          act.onClick();
-        };
+        b.onclick = () => { closeMenu(); act.onClick(); };
         strip.appendChild(b);
       }
       container.appendChild(strip);
       continue;
     }
 
-    const rowWrap = document.createElement("div");
-    rowWrap.className = "ctx-row-wrap";
-
-    const btn = document.createElement("button");
-    btn.className = `menu-item${entry.danger ? " danger" : ""}`;
+    const rowWrap = el("div", "ctx-row-wrap");
+    const btn = el("button", `menu-item${entry.danger ? " danger" : ""}`);
     const leftPrefix = entry.swatches
       ? `<span class="theme-swatch-row">${entry.swatches.map((c) => `<span class="theme-swatch-dot" style="background:${c}"></span>`).join("")}</span>`
-      : entry.dotColor
-        ? `<span class="case-dot" style="background:${entry.dotColor}"></span>`
-        : "";
+      : entry.dotColor ? `<span class="case-dot" style="background:${entry.dotColor}"></span>` : "";
     const rightSuffix = entry.submenu
       ? `<span class="ctx-arrow">▸</span>`
-      : entry.checked
-        ? `<span class="ctx-check">✓</span>`
-        : entry.shortcut
-          ? `<span class="menu-shortcut">${escapeHtml(entry.shortcut)}</span>`
-          : "";
+      : entry.checked ? `<span class="ctx-check">✓</span>`
+      : entry.shortcut ? `<span class="menu-shortcut">${escapeHtml(entry.shortcut)}</span>` : "";
     btn.innerHTML = `<span class="ctx-label">${leftPrefix}${escapeHtml(entry.label)}</span>${rightSuffix}`;
+    rowWrap.appendChild(btn);
 
     if (entry.submenu) {
       const subEl = document.createElement("div");
       subEl.className = "popover context-menu ctx-submenu hidden";
       buildMenuContainer(subEl, entry.submenu, closeMenu);
-      rowWrap.appendChild(btn);
       rowWrap.appendChild(subEl);
-
       const openSub = () => {
-        container.querySelectorAll(".ctx-submenu").forEach((s) => {
-          if (s !== subEl) s.classList.add("hidden");
-        });
+        container.querySelectorAll(".ctx-submenu").forEach((s) => { if (s !== subEl) s.classList.add("hidden"); });
         subEl.classList.remove("hidden");
         const pr = rowWrap.getBoundingClientRect();
         const sr = subEl.getBoundingClientRect();
-        const flipLeft = pr.right + sr.width + 10 > window.innerWidth;
-        subEl.style.left = flipLeft ? `${-sr.width - 4}px` : `${pr.width + 4}px`;
+        subEl.style.left = pr.right + sr.width + 10 > window.innerWidth ? `${-sr.width - 4}px` : `${pr.width + 4}px`;
         subEl.style.top = `${Math.min(0, window.innerHeight - pr.top - sr.height - 10)}px`;
       };
       rowWrap.onmouseenter = openSub;
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        openSub();
-      };
+      btn.onclick = (e) => { e.stopPropagation(); openSub(); };
     } else {
-      btn.onmouseenter = () => {
-        container.querySelectorAll(".ctx-submenu").forEach((s) => s.classList.add("hidden"));
-      };
-      btn.onclick = () => {
-        closeMenu();
-        entry.onClick?.();
-      };
-      rowWrap.appendChild(btn);
+      btn.onmouseenter = () => container.querySelectorAll(".ctx-submenu").forEach((s) => s.classList.add("hidden"));
+      btn.onclick = () => { closeMenu(); entry.onClick?.(); };
     }
 
     focusables.push(btn);
@@ -152,196 +141,94 @@ export function showContextMenu(
   detachMenuKeys();
   state.closeAllPopovers();
   menu.innerHTML = "";
-
-  const closeMenu = () => {
-    menu.classList.add("hidden");
-    detachMenuKeys();
-  };
-
+  const closeMenu = () => { menu.classList.add("hidden"); detachMenuKeys(); };
   const focusables = buildMenuContainer(menu, entries, closeMenu);
   menu.classList.remove("hidden");
   const rect = menu.getBoundingClientRect();
-  const left = Math.min(screenX, window.innerWidth - rect.width - 10);
-  const top = Math.min(screenY, window.innerHeight - rect.height - 10);
-  menu.style.left = `${Math.max(8, left)}px`;
-  menu.style.top = `${Math.max(8, top)}px`;
+  menu.style.left = `${Math.max(8, Math.min(screenX, window.innerWidth - rect.width - 10))}px`;
+  menu.style.top = `${Math.max(8, Math.min(screenY, window.innerHeight - rect.height - 10))}px`;
 
-  // Full keyboard navigation (↑ / ↓ / → / ← / Enter / Esc)
   let focusIdx = -1;
   const setFocus = (idx: number) => {
     focusables.forEach((b, i) => b.classList.toggle("focused", i === idx));
     focusIdx = idx;
   };
   activeKeyHandler = (e: KeyboardEvent) => {
-    if (menu.classList.contains("hidden")) {
-      detachMenuKeys();
-      return;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      closeMenu();
-    } else if (e.key === "ArrowDown" && focusables.length > 0) {
-      e.preventDefault();
-      setFocus((focusIdx + 1) % focusables.length);
-    } else if (e.key === "ArrowUp" && focusables.length > 0) {
-      e.preventDefault();
-      setFocus((focusIdx - 1 + focusables.length) % focusables.length);
-    } else if (e.key === "ArrowRight" && focusIdx >= 0) {
-      e.preventDefault();
-      focusables[focusIdx].click();
-    } else if (e.key === "ArrowLeft") {
-      menu.querySelectorAll(".ctx-submenu").forEach((s) => s.classList.add("hidden"));
-    } else if (e.key === "Enter" && focusIdx >= 0) {
-      e.preventDefault();
-      focusables[focusIdx].click();
-    }
+    if (menu.classList.contains("hidden")) { detachMenuKeys(); return; }
+    if (e.key === "Escape") { e.preventDefault(); closeMenu(); }
+    else if (e.key === "ArrowDown" && focusables.length) { e.preventDefault(); setFocus((focusIdx + 1) % focusables.length); }
+    else if (e.key === "ArrowUp" && focusables.length) { e.preventDefault(); setFocus((focusIdx - 1 + focusables.length) % focusables.length); }
+    else if ((e.key === "ArrowRight" || e.key === "Enter") && focusIdx >= 0) { e.preventDefault(); focusables[focusIdx].click(); }
+    else if (e.key === "ArrowLeft") menu.querySelectorAll(".ctx-submenu").forEach((s) => s.classList.add("hidden"));
   };
   window.addEventListener("keydown", activeKeyHandler, true);
 }
 
-export function handleCanvasContextMenu(
-  e: MouseEvent,
-  state: AppState,
-  hud: HudController,
-): void {
+export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: HudController): void {
   e.preventDefault();
   const world = state.screenToWorld(e.clientX, e.clientY);
 
-  // 1b. Subsystem Hull hit (LOD 2 / Header right-click)
+  // 1. Subsystem Hull hit (LOD 2 / Header right-click)
   for (let i = state.hitRegions.length - 1; i >= 0; i--) {
     const r = state.hitRegions[i];
     if ((r.kind === "subsystem" || r.kind === "subsystemHeader") && r.subsystemTag && pointInRect(world.x, world.y, r.rect)) {
       const tag = r.subsystemTag;
-      const cards = Object.values(state.doc.cards).filter((c) => c.tags[0] === tag);
+      const cards = cardsByTag(state.doc, tag);
       const ids = cards.map((c) => c.id);
       if (ids.length === 0) break;
       const allMuted = cards.every((c) => c.muted);
       const failingCard = cards.find((c) => state.snap.cards[c.id]?.gates.some((g) => !g.pass));
-      const outgoingLinks = Object.values(state.doc.links).filter(
-        (l) => ids.includes(l.from.cardId) && !ids.includes(l.to.cardId),
-      );
+      const outgoingLinks = Object.values(state.doc.links).filter((l) => ids.includes(l.from.cardId) && !ids.includes(l.to.cardId));
 
-      state.selectedCardIds.clear();
-      for (const id of ids) state.selectedCardIds.add(id);
+      state.selectedCardIds = new Set(ids);
       state.selectedLinkId = null;
       state.scheduleDraw();
 
       const entries: ContextMenuEntry[] = [
-        { kind: "header", text: `SUBSYSTEM · ${tag.toUpperCase()} (${ids.length})` },
-        {
-          kind: "item",
-          label: "Zoom Into Subsystem",
-          shortcut: "F",
-          onClick: () => state.fitCameraToCards(ids),
-        },
-        {
-          kind: "item",
-          label: allMuted ? "Restore Subsystem" : "Shed / Mute Subsystem",
-          shortcut: "M",
-          onClick: () => {
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: `${!allMuted ? "Shed" : "Restore"} ${tag.toUpperCase()}`,
-              commands: ids.map((cardId) => ({ op: "setMuted" as const, cardId, muted: !allMuted })),
-            });
-            state.showToast(`${!allMuted ? "Shed" : "Restored"} ${tag.toUpperCase()}`);
-            state.refresh();
-          },
-        },
-        {
-          kind: "item",
-          label: "Organize Subsystem",
-          shortcut: "Shift+L",
-          onClick: () => state.organizeLayout(ids),
-        },
+        hdr(`SUBSYSTEM · ${tag.toUpperCase()} (${ids.length})`),
+        item("Zoom Into Subsystem", () => state.fitCameraToCards(ids), { shortcut: "F" }),
+        item(allMuted ? "Restore Subsystem" : "Shed / Mute Subsystem", () => {
+          const muted = muteCards(state, ids, `${!allMuted ? "Shed" : "Restore"} ${tag.toUpperCase()}`);
+          state.showToast(`${muted ? "Shed" : "Restored"} ${tag.toUpperCase()}`);
+        }, { shortcut: "M" }),
+        item("Organize Subsystem", () => state.organizeLayout(ids), { shortcut: "Shift+L" }),
         "sep",
       ];
-
       if (failingCard) {
-        entries.push({
-          kind: "item",
-          label: `Inspect Failing (${shortModuleName(failingCard.name)})`,
-          onClick: () => {
-            state.selectedCardIds.clear();
-            state.selectedCardIds.add(failingCard.id);
-            state.impact = state.engine.impactGraph(failingCard.id);
-            state.fitCameraToCards([failingCard.id]);
-            hud.renderHud();
-            state.scheduleDraw();
-          },
-        });
+        entries.push(item(`Inspect Failing (${shortModuleName(failingCard.name)})`, () => {
+          state.selectCard(failingCard.id, true);
+          hud.renderHud();
+        }));
       }
       if (outgoingLinks.length > 0) {
         const outMuted = outgoingLinks.every((l) => l.muted);
-        entries.push({
-          kind: "item",
-          label: outMuted ? "Restore Outgoing Flows" : `Isolate (Mute ${outgoingLinks.length} Outgoing)`,
-          onClick: () => {
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: `${!outMuted ? "Mute" : "Restore"} outgoing flows from ${tag.toUpperCase()}`,
-              commands: outgoingLinks.map((l) => ({ op: "setLinkMuted" as const, linkId: l.id, muted: !outMuted })),
-            });
-            state.refresh();
-          },
-        });
+        entries.push(item(outMuted ? "Restore Outgoing Flows" : `Isolate (Mute ${outgoingLinks.length} Outgoing)`, () => {
+          state.commit(
+            outgoingLinks.map((l) => ({ op: "setLinkMuted" as const, linkId: l.id, muted: !outMuted })),
+            `${!outMuted ? "Mute" : "Restore"} outgoing flows from ${tag.toUpperCase()}`,
+          );
+        }));
       }
       entries.push(
-        {
-          kind: "item",
-          label: "Fork Case from Current State",
-          onClick: () => {
-            const n = state.doc.cases.length + 1;
-            const id = `case-${n}`;
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: `Fork Case ${tag.toUpperCase()} Trade`,
-              commands: [
-                {
-                  op: "upsertCase",
-                  case: {
-                    id,
-                    name: `${tag.toUpperCase()} Trade ${n}`,
-                    status: "draft",
-                    kind: { kind: "overlay" },
-                    overrides: {},
-                    tabSelections: {},
-                    mutedCards: [],
-                    activeCounts: {},
-                    addedCards: [],
-                    addedLinks: [],
-                  },
-                },
-                { op: "setActiveCases", caseIds: [id] },
-              ],
-            });
-            state.refresh();
-            state.showToast(`Forked Case: ${tag.toUpperCase()} Trade ${n}`);
-          },
-        },
+        item("Fork Case from Current State", () => {
+          const id = uniqueCaseId(state.doc, "case");
+          const num = id.slice(5);
+          const name = `${tag.toUpperCase()} Trade ${num}`;
+          state.commit([{ op: "upsertCase", case: makeCase(id, name) }, { op: "setActiveCases", caseIds: [id] }], `Fork Case ${tag.toUpperCase()} Trade`);
+          state.showToast(`Forked Case: ${name}`);
+        }),
         "sep",
-        {
-          kind: "item",
-          label: `Delete ${tag.toUpperCase()} (${ids.length} cards)`,
-          danger: true,
-          onClick: () => {
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: `Delete subsystem ${tag}`,
-              commands: [{ op: "deleteCards", cardIds: ids }],
-            });
-            state.selectedCardIds.clear();
-            state.refresh();
-          },
-        },
+        item(`Delete ${tag.toUpperCase()} (${ids.length} cards)`, () => {
+          state.selectedCardIds.clear();
+          state.commit([{ op: "deleteCards", cardIds: ids }], `Delete subsystem ${tag}`);
+        }, { danger: true }),
       );
-
       showContextMenu(state, e.clientX, e.clientY, entries);
       return;
     }
   }
 
-  // 1. Link hit
+  // 2. Link hit
   for (let i = state.hitRegions.length - 1; i >= 0; i--) {
     const r = state.hitRegions[i];
     if (r.kind === "link" && r.linkId && pointInRect(world.x, world.y, r.rect)) {
@@ -351,471 +238,236 @@ export function handleCanvasContextMenu(
       state.selectedCardIds.clear();
       state.scheduleDraw();
       showContextMenu(state, e.clientX, e.clientY, [
-        { kind: "header", text: "LINK" },
-        {
-          kind: "item",
-          label: link.muted ? "Unmute Link" : "Mute Link",
-          shortcut: "M",
-          onClick: () => {
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              commands: [{ op: "setLinkMuted", linkId: link.id, muted: !link.muted }],
-            });
-            state.refresh();
-          },
-        },
+        hdr("LINK"),
+        item(link.muted ? "Unmute Link" : "Mute Link", () => state.commit([{ op: "setLinkMuted", linkId: link.id, muted: !link.muted }]), { shortcut: "M" }),
         "sep",
-        {
-          kind: "item",
-          label: "Delete Link",
-          shortcut: "Del",
-          danger: true,
-          onClick: () => {
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: "Delete link",
-              commands: [{ op: "deleteLinks", linkIds: [link.id] }],
-            });
-            state.selectedLinkId = null;
-            state.refresh();
-          },
-        },
+        item("Delete Link", () => {
+          state.selectedLinkId = null;
+          state.commit([{ op: "deleteLinks", linkIds: [link.id] }], "Delete link");
+        }, { shortcut: "Del", danger: true }),
       ]);
       return;
     }
   }
 
-  // 2. Card / Multi-Card / Equation row hit
+  // 3. Card / Multi-Card / Equation row hit
   const hits = state.engine.hitTest(world.x, world.y);
   if (hits.length > 0) {
-    const cardId = hits[0];
-    const card = state.doc.cards[cardId];
+    const cardId = hits[0], card = state.doc.cards[cardId];
     if (!card) return;
-    if (!state.selectedCardIds.has(cardId)) {
-      state.selectedCardIds.clear();
-      state.selectedCardIds.add(cardId);
-      state.selectedLinkId = null;
-      state.impact = state.engine.impactGraph(cardId);
-      state.scheduleDraw();
-    }
+    if (!state.selectedCardIds.has(cardId)) state.selectCard(cardId);
+    const titleRect = { x: card.bounds.x + 8, y: card.bounds.y + 4, width: Math.max(180, card.bounds.width - 24), height: 24 };
 
-    const entries: ContextMenuEntry[] = [];
-
-    // Compact 4-icon strip for universal Card verbs
-    entries.push({
+    const entries: ContextMenuEntry[] = [{
       kind: "icons",
       items: [
+        { title: state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot (P)" : "Toggle Sweep Plot (P)", svg: ICON_PLOT, active: state.plotEnabledCards.has(cardId), onClick: () => state.toggleCardPlot(cardId) },
+        { title: card.muted ? "Unmute Card (M)" : "Mute Card (M)", svg: ICON_MUTE, active: card.muted, onClick: () => state.commit([{ op: "setMuted", cardId, muted: !card.muted }]) },
+        { title: "Duplicate Card (⌘D)", svg: ICON_DUP, onClick: () => hud.duplicateSelectedCards() },
         {
-          title: state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot (P)" : "Toggle Sweep Plot (P)",
-          svg: ICON_PLOT,
-          active: state.plotEnabledCards.has(cardId),
+          title: "Delete Card (Del)", svg: ICON_DEL, danger: true,
           onClick: () => {
-            if (state.plotEnabledCards.has(cardId)) state.plotEnabledCards.delete(cardId);
-            else state.plotEnabledCards.add(cardId);
-            state.recomputeCardPlots();
-            state.scheduleDraw();
-          },
-        },
-        {
-          title: card.muted ? "Unmute Card (M)" : "Mute Card (M)",
-          svg: ICON_MUTE,
-          active: card.muted,
-          onClick: () => {
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              commands: [{ op: "setMuted", cardId, muted: !card.muted }],
-            });
-            state.refresh();
-          },
-        },
-        {
-          title: "Duplicate Card (⌘D)",
-          svg: ICON_DUP,
-          onClick: () => hud.duplicateSelectedCards(),
-        },
-        {
-          title: "Delete Card (Del)",
-          svg: ICON_DEL,
-          danger: true,
-          onClick: () => {
-            const ids = Array.from(state.selectedCardIds);
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: "Delete card(s)",
-              commands: [{ op: "deleteCards", cardIds: ids }],
-            });
-            state.selectedCardIds.clear();
-            state.impact = null;
-            state.refresh();
+            const ids = Array.from(state.selectedCardIds); state.selectedCardIds.clear(); state.impact = null;
+            state.commit([{ op: "deleteCards", cardIds: ids }], "Delete card(s)");
           },
         },
       ],
-    });
+    }];
 
-    // Scoped Equation Row actions if right-clicked on a line
-    const lineHit = state.hitRegions.find(
-      (r) =>
-        r.cardId === cardId &&
-        (r.kind === "line" || r.kind === "scrub") &&
-        r.tabId &&
-        r.lineIndex !== undefined &&
-        pointInRect(world.x, world.y, r.rect),
+    // Scoped Gate or Equation Row actions
+    const gateHit = state.hitRegions.find(
+      (r) => r.cardId === cardId && r.kind === "gate" && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect),
     );
-    if (lineHit && lineHit.tabId && lineHit.lineIndex !== undefined) {
+    if (gateHit && gateHit.lineIndex !== undefined) {
+      entries.push(
+        hdr("GATE"),
+        item("Back-Solve Gate (Multi-Knob)", () => {
+          if (!state.previewBackSolve({ gateCardId: cardId, gateLineIndex: gateHit.lineIndex! })) {
+            state.showToast("Back-Solve: no tunable upstream knobs found for this gate");
+          }
+        }),
+        "sep",
+      );
+    }
+
+    const lineHit = state.hitRegions.find(
+      (r) => r.cardId === cardId && (r.kind === "line" || r.kind === "scrub") && r.tabId && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect),
+    );
+    if (lineHit?.tabId && lineHit.lineIndex !== undefined) {
       const tab = card.model?.tabs.find((t) => t.id === lineHit.tabId);
       const rawLine = tab?.lines[lineHit.lineIndex] ?? "";
-      const sym = rawLine.match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|=)/)?.[1];
+      const sym = parseAssignSym(rawLine);
       if (tab) {
-        entries.push({ kind: "header", text: sym ? `EQUATION · ${sym}` : "EQUATION" });
-        entries.push({
-          kind: "item",
-          label: "Edit Equation…",
-          shortcut: "2× Click",
-          onClick: () => {
+        entries.push(
+          hdr(sym ? `EQUATION · ${sym}` : "EQUATION"),
+          item("Edit Equation…", () => {
             hud.openTransientInput(lineHit.rect, rawLine, (val) => {
               const next = [...tab.lines];
               if (!val.trim()) next.splice(lineHit.lineIndex!, 1);
               else next[lineHit.lineIndex!] = val.trim();
-              state.dispatch({
-                expectedRevision: state.engine.revision(),
-                summary: `Edit line on ${card.name}`,
-                commands: [{ op: "patchTabLines", cardId, tabId: tab.id, lines: next }],
-              });
-              state.refresh();
-            });
-          },
-        });
+              state.commit([{ op: "patchTabLines", cardId, tabId: tab.id, lines: next }], `Edit line on ${card.name}`);
+            }, { autocomplete: true });
+          }, { shortcut: "2× Click" }),
+        );
         if (sym && card.model) {
+          const activeCase = state.getNonNominalCase();
+          if (activeCase) {
+            const ovKey = `${cardId}.${sym}`;
+            const curOv = activeCase.overrides[ovKey];
+            const eqIdx = rawLine.indexOf("=");
+            const defaultRhs = curOv ?? (eqIdx >= 0 ? rawLine.slice(eqIdx + 1).trim() : "");
+            entries.push(item(`Override in ${activeCase.name}…`, () => {
+              hud.openTransientInput(lineHit.rect, defaultRhs, (val) => {
+                const rhs = val.trim();
+                if (!rhs) return;
+                state.commit([{ op: "upsertCase", case: { ...activeCase, overrides: { ...activeCase.overrides, [ovKey]: rhs } } }], `Override ${sym} in ${activeCase.name}`);
+                state.showToast(`Override ${sym} = ${rhs} in ${activeCase.name}`);
+              }, { autocomplete: true });
+            }));
+            if (curOv !== undefined) {
+              entries.push(item(`Clear Override (${activeCase.name})`, () => {
+                const nextOv = { ...activeCase.overrides };
+                delete nextOv[ovKey];
+                state.commit([{ op: "upsertCase", case: { ...activeCase, overrides: nextOv } }], `Clear ${sym} override in ${activeCase.name}`);
+              }));
+            }
+          }
           const meta = card.model.symbols[sym];
+          const baseMeta: SymbolMeta = meta ?? { scaleBy: "none", lock: "tunable" };
+          const patchMeta = (patch: Partial<SymbolMeta>, desc: string) =>
+            state.commit([{ op: "setSymbolMeta", cardId, symbol: sym, meta: { ...baseMeta, ...patch } }], `${desc} ${sym}`);
           const isSacred = meta?.lock === "sacred";
-          entries.push({
-            kind: "item",
-            label: isSacred ? `Unlock ${sym}` : `Lock ${sym} as Sacred`,
-            shortcut: "🔒",
-            onClick: () => {
-              state.dispatch({
-                expectedRevision: state.engine.revision(),
-                summary: `${isSacred ? "Unlock" : "Lock"} ${sym}`,
-                commands: [
-                  {
-                    op: "setSymbolMeta",
-                    cardId,
-                    symbol: sym,
-                    meta: { ...(meta ?? { scaleBy: "none" }), lock: isSacred ? "tunable" : "sacred" },
-                  },
-                ],
-              });
-              state.refresh();
-            },
-          });
+          const curRollup = meta?.rollup ?? null;
+          const curScale = meta?.scaleBy ?? "none";
+          const curBusOp = meta?.busOp ?? "sum";
+          const rollupOpts: [RollupKind | null, string][] = [[null, "None"], ["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
+          const scaleOpts: [MultiplicityScale, string][] = [["none", "None"], ["installedCount", "Installed Count"], ["activeCount", "Active Count"]];
+          const busOpts: [RollupKind, string][] = [["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
+          entries.push(
+            item("Rollup", undefined, {
+              submenu: rollupOpts.map(([v, lbl]) => item(`${curRollup === v ? "✓ " : ""}${lbl}`, () => patchMeta({ rollup: v }, `Set rollup ${lbl}`))),
+            }),
+            item("Scale By", undefined, {
+              submenu: scaleOpts.map(([v, lbl]) => item(`${curScale === v ? "✓ " : ""}${lbl}`, () => patchMeta({ scaleBy: v }, `Set scaleBy ${lbl}`))),
+            }),
+            item("Bus Op", undefined, {
+              submenu: busOpts.map(([v, lbl]) => item(`${curBusOp === v ? "✓ " : ""}${lbl}`, () => patchMeta({ busOp: v }, `Set busOp ${lbl}`))),
+            }),
+            item(isSacred ? `Unlock ${sym}` : `Lock ${sym} as Sacred`, () => {
+              patchMeta({ lock: isSacred ? "tunable" : "sacred" }, isSacred ? "Unlock" : "Lock");
+            }, { shortcut: "🔒" }),
+          );
         }
-        entries.push({
-          kind: "item",
-          label: "Delete Equation",
-          danger: true,
-          onClick: () => {
+        entries.push(
+          item("Delete Equation", () => {
             const next = [...tab.lines];
             next.splice(lineHit.lineIndex!, 1);
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: `Delete line on ${card.name}`,
-              commands: [{ op: "patchTabLines", cardId, tabId: tab.id, lines: next }],
-            });
-            state.refresh();
-          },
-        });
-        entries.push("sep");
+            state.commit([{ op: "patchTabLines", cardId, tabId: tab.id, lines: next }], `Delete line on ${card.name}`);
+          }, { danger: true }),
+          "sep",
+        );
       }
     }
 
-    // Scoped Card / Selection section (kept strictly <= 6 rows via submenus!)
     const multiCount = state.selectedCardIds.size;
-    entries.push({
-      kind: "header",
-      text: multiCount > 1 ? `${multiCount} CARDS SELECTED` : `CARD · ${card.name}`,
-    });
+    entries.push(hdr(multiCount > 1 ? `${multiCount} CARDS SELECTED` : `CARD · ${card.name}`));
 
-    const activeTabId = card.model?.activeTab ?? card.model?.tabs[0]?.id;
-    const activeTab = card.model?.tabs.find((t) => t.id === activeTabId);
+    const activeTab = activeTabOf(card);
     if (activeTab?.fidelity.kind === "plugin") {
-      entries.push({
-        kind: "item",
-        label: `Run Compute Plugin (${activeTab.fidelity.pluginId})`,
-        onClick: () => {
-          if (state.daemonBridge) {
-            void state.daemonBridge.runPluginCard(cardId);
-          } else {
-            state.showToast("Connect to manifoldd (--plugins) to execute out-of-process compute plugins");
-          }
-        },
-      });
+      entries.push(item(`Run Compute Plugin (${activeTab.fidelity.pluginId})`, () => {
+        if (state.daemonBridge) void state.daemonBridge.runPluginCard(cardId);
+        else state.showToast("Connect to manifoldd (--plugins) to execute out-of-process compute plugins");
+      }));
     }
     if (activeTab) {
-      entries.push({
-        kind: "item",
-        label: "Add Equation…",
-        onClick: () => {
-          const y = card.bounds.y + 62 + activeTab.lines.length * 25;
-          hud.openTransientInput({ x: card.bounds.x + 8, y, width: card.bounds.width - 16, height: 22 }, "", (val) => {
-            if (!val.trim()) return;
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: `Add equation on ${card.name}`,
-              commands: [{ op: "patchTabLines", cardId, tabId: activeTab.id, lines: [...activeTab.lines, val.trim()] }],
-            });
-            state.refresh();
-          });
-        },
-      });
+      entries.push(item("Add Equation…", () => {
+        const y = card.bounds.y + (card.model!.tabs.length > 1 ? 64 : 40) + activeTab.lines.length * 25;
+        hud.openTransientInput({ x: card.bounds.x + 8, y, width: card.bounds.width - 16, height: 22 }, "", (val) => {
+          addCardLine(state, cardId, activeTab.id, val);
+        }, { autocomplete: true });
+      }));
     }
     const attachPluginTab = (pluginId: string) => {
-      const tabId = `plug-${Date.now().toString(36)}`;
-      const short = pluginId.split(".").pop() ?? pluginId;
-      state.dispatch({
-        expectedRevision: state.engine.revision(),
-        summary: `Attach compute plugin ${pluginId} to ${card.name}`,
-        commands: [
-          {
-            op: "upsertTab",
-            cardId,
-            tab: {
-              id: tabId,
-              name: short,
-              fidelity: { kind: "plugin", pluginId },
-              lines: activeTab?.lines ?? [],
-              note: null,
-            },
-            activate: true,
-          },
-        ],
-      });
-      state.refresh();
+      state.commit([{
+        op: "upsertTab", cardId, activate: true,
+        tab: { id: `plug-${Date.now().toString(36)}`, name: pluginId.split(".").pop() ?? pluginId, fidelity: { kind: "plugin", pluginId }, lines: activeTab?.lines ?? [], note: null },
+      }], `Attach compute plugin ${pluginId} to ${card.name}`);
       if (state.daemonBridge) void state.daemonBridge.runPluginCard(cardId);
     };
-    const pluginSubmenu: ContextMenuEntry[] = state.registeredPlugins.map((pid) => ({
-      kind: "item",
-      label: pid,
-      onClick: () => attachPluginTab(pid),
-    }));
-    pluginSubmenu.push({
-      kind: "item",
-      label: "+ Custom Plugin ID…",
-      onClick: () => {
-        hud.openTransientInput(
-          { x: card.bounds.x + 8, y: card.bounds.y + 4, width: Math.max(200, card.bounds.width - 24), height: 24 },
-          "structural.cantilever_beam",
-          (val) => {
-            const pid = val.trim();
-            if (pid) attachPluginTab(pid);
-          },
-        );
-      },
-    });
-    entries.push({ kind: "item", label: "Compute Plugin Tab", submenu: pluginSubmenu });
-    entries.push({
-      kind: "item",
-      label: "Rename Card…",
-      onClick: () => {
-        hud.openTransientInput(
-          { x: card.bounds.x + 8, y: card.bounds.y + 4, width: card.bounds.width - 24, height: 24 },
-          card.name,
-          (val) => {
-            if (!val.trim()) return;
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: `Rename ${card.name}`,
-              commands: [{ op: "updateCard", cardId, patch: { name: val.trim() } }],
-            });
-            state.refresh();
-          },
-        );
-      },
-    });
+    const pluginSubmenu: ContextMenuEntry[] = [
+      ...state.registeredPlugins.map((pid) => item(pid, () => attachPluginTab(pid))),
+      item("+ Custom Plugin ID…", () => hud.openTransientInput(titleRect, "", (val) => { if (val.trim()) attachPluginTab(val.trim()); })),
+    ];
+    entries.push(
+      item("Edit CSV Table…", () => hud.openCsvEditor(cardId)),
+      item("Compute Plugin Tab", undefined, { submenu: pluginSubmenu }),
+      item("Rename Card…", () => hud.openTransientInput(titleRect, card.name, (val) => {
+        if (val.trim()) state.commit([{ op: "updateCard", cardId, patch: { name: val.trim() } }], `Rename ${card.name}`);
+      })),
+    );
 
-    // Submenu: Subsystem Tag (100% dynamic — zero hardcoded domain names)
     const allTags = new Set<string>();
     for (const c of Object.values(state.doc.cards)) for (const t of c.tags) allTags.add(t);
-    const tagSubmenu: ContextMenuEntry[] = Array.from(allTags)
-      .sort()
-      .map((tag) => {
+    const tagSubmenu: ContextMenuEntry[] = [
+      ...Array.from(allTags).sort().map((tag) => {
         const has = card.tags.includes(tag);
-        return {
-          kind: "item",
-          label: tag,
-          dotColor: subsystemAccent([tag]),
-          checked: has,
-          onClick: () => {
-            const nextTags = has ? card.tags.filter((t) => t !== tag) : [...card.tags, tag];
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: `${has ? "Remove" : "Add"} tag ${tag}`,
-              commands: [{ op: "setTags", cardId, tags: nextTags }],
-            });
-            state.refresh();
-          },
-        };
-      });
-    tagSubmenu.push({
-      kind: "item",
-      label: "+ New Tag…",
-      onClick: () => {
-        hud.openTransientInput(
-          { x: card.bounds.x + 8, y: card.bounds.y + 4, width: Math.max(180, card.bounds.width - 24), height: 24 },
-          "",
-          (val) => {
-            const tag = val.trim().toLowerCase().replace(/\s+/g, "-");
-            if (!tag || card.tags.includes(tag)) return;
-            state.dispatch({
-              expectedRevision: state.engine.revision(),
-              summary: `Add tag ${tag}`,
-              commands: [{ op: "setTags", cardId, tags: [...card.tags, tag] }],
-            });
-            state.refresh();
-          },
-        );
-      },
-    });
-    entries.push({ kind: "item", label: "Subsystem Tag", submenu: tagSubmenu });
-
-    // Submenu: Explore
-    entries.push({
-      kind: "item",
-      label: "Explore",
-      submenu: [
-        {
-          kind: "item",
-          label: state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot" : "Show Sweep Plot",
-          shortcut: "P",
-          onClick: () => {
-            if (state.plotEnabledCards.has(cardId)) state.plotEnabledCards.delete(cardId);
-            else state.plotEnabledCards.add(cardId);
-            state.recomputeCardPlots();
-            state.scheduleDraw();
-          },
-        },
-        {
-          kind: "item",
-          label: "Frame Card",
-          shortcut: "F",
-          onClick: () => state.fitCameraToCards([cardId]),
-        },
-        {
-          kind: "item",
-          label: "Compare Cases",
-          shortcut: "C",
-          onClick: () => {
-            const drawer = document.getElementById("compare-drawer")!;
-            drawer.classList.remove("hidden");
+        return item(tag, () => {
+          const nextTags = has ? card.tags.filter((t) => t !== tag) : [...card.tags, tag];
+          state.commit([{ op: "setTags", cardId, tags: nextTags }], `${has ? "Remove" : "Add"} tag ${tag}`);
+        }, { dotColor: subsystemAccent([tag]), checked: has });
+      }),
+      item("+ New Tag…", () => hud.openTransientInput(titleRect, "", (val) => {
+        const tag = val.trim().toLowerCase().replace(/\s+/g, "-");
+        if (tag && !card.tags.includes(tag)) state.commit([{ op: "setTags", cardId, tags: [...card.tags, tag] }], `Add tag ${tag}`);
+      })),
+    ];
+    entries.push(
+      item("Subsystem Tag", undefined, { submenu: tagSubmenu }),
+      item("Explore", undefined, {
+        submenu: [
+          item("Back-Solve All Failing Gates…", () => {
+            if (!state.previewBackSolve()) state.showToast("Back-Solve: all gates passing or no tunable knobs found");
+          }),
+          item(state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot" : "Show Sweep Plot", () => state.toggleCardPlot(cardId), { shortcut: "P" }),
+          item("Frame Card", () => state.fitCameraToCards([cardId]), { shortcut: "F" }),
+          item("Compare Cases", () => {
+            document.getElementById("compare-drawer")!.classList.remove("hidden");
             hud.renderCompareTable();
-          },
-        },
-      ],
-    });
+          }, { shortcut: "C" }),
+        ],
+      }),
+    );
 
     showContextMenu(state, e.clientX, e.clientY, entries);
     return;
   }
 
-  // 3. Empty Canvas context menu
+  // 4. Empty Canvas context menu
   showContextMenu(state, e.clientX, e.clientY, [
-    { kind: "header", text: "CANVAS" },
-    {
-      kind: "item",
-      label: "+ New Card here",
-      shortcut: "2× Click",
-      onClick: () => {
-        const beforeIds = new Set(Object.keys(state.doc.cards));
-        state.dispatch({
-          expectedRevision: state.engine.revision(),
-          summary: "Create Card from context menu",
-          commands: [
-            {
-              op: "addCard",
-              card: {
-                id: "",
-                name: "Component",
-                revision: 0,
-                bounds: { x: Math.round(world.x - 130), y: Math.round(world.y - 40), width: 270, height: 120 },
-                planes: DEFAULT_PLANES,
-                tags: ["scratch"],
-                muted: false,
-                count: 1,
-                model: {
-                  tabs: [{ id: "default", name: "Default", fidelity: { kind: "equations" }, lines: ["x = 10 kW"] }],
-                  activeTab: "default",
-                  symbols: {},
-                  iterative: false,
-                },
-                markup: [],
-                metadata: {},
-              },
-            },
-          ],
-        });
-        state.refresh();
-        const newId = Object.keys(state.doc.cards).find((id) => !beforeIds.has(id));
-        if (newId) {
-          state.selectedCardIds.clear();
-          state.selectedCardIds.add(newId);
-          state.scheduleDraw();
-        }
-      },
-    },
-    {
-      kind: "item",
-      label: "Command & Jump Palette…",
-      shortcut: "⌘K",
-      onClick: () => hud.openPalette(),
-    },
+    hdr("CANVAS"),
+    item("+ New Card here", () => {
+      const beforeIds = new Set(Object.keys(state.doc.cards));
+      state.commit([{ op: "addCard", card: makeCard("", "Component", { x: world.x - 130, y: world.y - 40 }, ["x = 10"]) }], "Create Card from context menu");
+      const newId = Object.keys(state.doc.cards).find((id) => !beforeIds.has(id));
+      if (newId) state.selectCard(newId);
+    }, { shortcut: "2× Click" }),
+    item("Command & Jump Palette…", () => hud.openPalette(), { shortcut: "⌘K" }),
+    item("Back-Solve All Failing Gates…", () => {
+      if (!state.previewBackSolve()) state.showToast("Back-Solve: all gates passing or no tunable knobs found");
+    }),
     "sep",
-    {
-      kind: "item",
-      label: "Viewport",
+    item("Viewport", undefined, {
       submenu: [
-        { kind: "item", label: "Fit All Cards", shortcut: "F", onClick: () => state.fitCameraToCards() },
-        {
-          kind: "item",
-          label: "Reset Zoom (100%)",
-          onClick: () => {
-            state.camera.zoom = 1;
-            hud.renderHud();
-            state.scheduleDraw();
-          },
-        },
-        {
-          kind: "item",
-          label:
-            state.selectedCardIds.size >= 2
-              ? `Organize ${state.selectedCardIds.size} Selected`
-              : "Auto-Organize Workspace",
-          shortcut: "Shift+L",
-          onClick: () => state.organizeLayout(),
-        },
-        {
-          kind: "item",
-          label: "Toggle Outliner",
-          shortcut: "Alt+O",
-          onClick: () => {
-            const rail = document.getElementById("outliner-rail")!;
-            rail.classList.toggle("hidden");
-            if (!rail.classList.contains("hidden")) hud.renderOutliner();
-          },
-        },
-        {
-          kind: "item",
-          label: "Theme",
-          submenu: THEME_LIST.map((t) => ({
-            kind: "item" as const,
-            label: t.name,
-            swatches: t.swatches,
-            checked: state.theme === t.id,
-            onClick: () => {
-              state.setTheme(t.id);
-              hud.renderHud();
-            },
-          })),
-        },
+        actionItem("fit-all", state, hud, "Fit All Cards"),
+        actionItem("reset-zoom", state, hud, "Reset Zoom (100%)"),
+        actionItem("auto-organize", state, hud, state.selectedCardIds.size >= 2 ? `Organize ${state.selectedCardIds.size} Selected` : "Auto-Organize Workspace"),
+        actionItem("toggle-outliner", state, hud, "Toggle Outliner"),
+        item("Theme", undefined, {
+          submenu: THEME_LIST.map((t) =>
+            item(t.name, () => { state.setTheme(t.id); hud.renderHud(); }, { swatches: t.swatches, checked: state.theme === t.id }),
+          ),
+        }),
       ],
-    },
+    }),
   ]);
 }

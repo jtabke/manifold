@@ -8,8 +8,7 @@ use manifold_eval::{
 };
 use manifold_graph::GraphEngine;
 use manifold_protocol::{
-    Case, CaseId, CaseKind, CaseStatus, CommandBatch, DispatchResponse, ParetoCandidate,
-    PluginEvalResponse, Rect,
+    Case, CaseId, CaseKind, CaseStatus, CommandBatch, DispatchResponse, PluginEvalResponse, Rect,
 };
 use manifold_spatial::{route_all_links, SpatialIndex};
 use manifold_units::Quantity;
@@ -23,6 +22,74 @@ struct TransientOverride {
     symbol: String,
     value: f64,
     unit: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct CaseOverlayPreview {
+    summary: Option<String>,
+    overrides: BTreeMap<String, String>,
+    tab_selections: BTreeMap<String, String>,
+    muted_cards: Vec<String>,
+    active_counts: BTreeMap<String, f64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct FeasibleMap2DOptions {
+    x_card_id: Option<String>,
+    x_symbol: Option<String>,
+    x_min: Option<f64>,
+    x_max: Option<f64>,
+    y_card_id: Option<String>,
+    y_symbol: Option<String>,
+    y_min: Option<f64>,
+    y_max: Option<f64>,
+    resolution: Option<usize>,
+    case_ids: Option<Vec<CaseId>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct BackSolveOptions {
+    gate_card_id: Option<String>,
+    gate_line_index: Option<u32>,
+    target_margin_pct: Option<f64>,
+    max_delta_pct: Option<f64>,
+    case_ids: Option<Vec<CaseId>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CalibrateKnobSpec {
+    Pair(String, String),
+    Obj {
+        #[serde(rename = "cardId")]
+        card_id: String,
+        symbol: String,
+    },
+    Dotted(String),
+}
+
+impl CalibrateKnobSpec {
+    fn into_pair(self) -> Option<(String, String)> {
+        match self {
+            Self::Pair(c, s) => Some((c, s)),
+            Self::Obj { card_id, symbol } => Some((card_id, symbol)),
+            Self::Dotted(raw) => raw
+                .split_once('.')
+                .map(|(c, s)| (c.to_string(), s.to_string())),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct CalibrateOptions {
+    targets: Vec<manifold_protocol::CalibrateTarget>,
+    knobs: Option<Vec<CalibrateKnobSpec>>,
+    max_delta_pct: Option<f64>,
+    case_ids: Option<Vec<CaseId>>,
 }
 
 #[wasm_bindgen]
@@ -282,16 +349,98 @@ impl WasmEngine {
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// Evaluates a candidate Pareto `Case` overlay transiently without mutating the document or Undo stack.
+    #[wasm_bindgen(js_name = feasibleMap2DJson)]
+    pub fn feasible_map_2d_json(&self, options_json: Option<String>) -> Result<String, JsValue> {
+        let opts: FeasibleMap2DOptions = match options_json {
+            Some(s) if !s.trim().is_empty() => {
+                serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?
+            }
+            _ => FeasibleMap2DOptions::default(),
+        };
+        let res = manifold_eval::feasible_map_2d_with_plugins(
+            self.graph.document(),
+            opts.x_card_id.as_deref(),
+            opts.x_symbol.as_deref(),
+            opts.x_min,
+            opts.x_max,
+            opts.y_card_id.as_deref(),
+            opts.y_symbol.as_deref(),
+            opts.y_min,
+            opts.y_max,
+            opts.resolution,
+            opts.case_ids.as_deref(),
+            &self.plugins,
+        );
+        serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = backSolveJson)]
+    pub fn back_solve_json(&self, options_json: Option<String>) -> Result<String, JsValue> {
+        let opts: BackSolveOptions = match options_json {
+            Some(s) if !s.trim().is_empty() => {
+                serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?
+            }
+            _ => BackSolveOptions::default(),
+        };
+        let res = manifold_eval::back_solve_with_plugins(
+            self.graph.document(),
+            opts.gate_card_id.as_deref(),
+            opts.gate_line_index,
+            opts.target_margin_pct,
+            opts.max_delta_pct,
+            opts.case_ids.as_deref(),
+            &self.plugins,
+        );
+        serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = adversarialStressJson)]
+    pub fn adversarial_stress_json(&self, case_ids_json: Option<String>) -> Result<String, JsValue> {
+        let parsed: Option<Vec<CaseId>> = match case_ids_json {
+            Some(s) if !s.trim().is_empty() => {
+                Some(serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?)
+            }
+            _ => None,
+        };
+        let res = manifold_eval::adversarial_stress_with_plugins(
+            self.graph.document(),
+            parsed.as_deref(),
+            &self.plugins,
+        );
+        serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = calibrateJson)]
+    pub fn calibrate_json(&self, options_json: &str) -> Result<String, JsValue> {
+        let opts: CalibrateOptions =
+            serde_json::from_str(options_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let knob_pairs: Option<Vec<(String, String)>> = opts.knobs.map(|list| {
+            list.into_iter()
+                .filter_map(CalibrateKnobSpec::into_pair)
+                .collect()
+        });
+        let res = manifold_eval::calibrate_with_plugins(
+            self.graph.document(),
+            &opts.targets,
+            knob_pairs.as_deref(),
+            opts.max_delta_pct,
+            opts.case_ids.as_deref(),
+            &self.plugins,
+        );
+        serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Evaluates any candidate `Case` overlay (Pareto, 2D Map, Back-Solve, Stress Test)
+    /// transiently without mutating the document or Undo stack.
     #[wasm_bindgen(js_name = previewCaseOverlayJson)]
-    pub fn preview_case_overlay_json(&self, candidate_json: &str) -> Result<String, JsValue> {
-        let cand: ParetoCandidate =
-            serde_json::from_str(candidate_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    pub fn preview_case_overlay_json(&self, overlay_json: &str) -> Result<String, JsValue> {
+        let cand: CaseOverlayPreview =
+            serde_json::from_str(overlay_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
         let mut temp_doc = self.graph.document().clone();
-        let probe_id = "__pareto_preview__".to_string();
+        let probe_id = "__overlay_preview__".to_string();
         temp_doc.cases.push(Case {
             id: probe_id.clone(),
-            name: cand.summary,
+            name: cand.summary.unwrap_or_else(|| "Preview Overlay".to_string()),
             status: CaseStatus::Draft,
             author: None,
             kind: CaseKind::Overlay,

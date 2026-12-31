@@ -6,6 +6,10 @@ pub mod archive;
 pub mod commands;
 pub mod layout;
 
+pub use archive::{
+    is_canonical_json_bytes, read_archive, read_canonical_json, write_archive, write_canonical_json,
+};
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -296,6 +300,23 @@ impl GraphEngine {
         let (document, assets) = archive::read_archive(bytes)?;
         Ok(Self::from_parts(document, assets))
     }
+
+    pub fn save_canonical_json(&self) -> Result<String, GraphError> {
+        archive::write_canonical_json(&self.document, &self.assets)
+    }
+
+    pub fn load_canonical_json(bytes: &[u8]) -> Result<Self, GraphError> {
+        let (document, assets) = archive::read_canonical_json(bytes)?;
+        Ok(Self::from_parts(document, assets))
+    }
+
+    pub fn load_workspace_bytes(bytes: &[u8]) -> Result<Self, GraphError> {
+        if archive::is_canonical_json_bytes(bytes) {
+            Self::load_canonical_json(bytes)
+        } else {
+            Self::load_archive(bytes)
+        }
+    }
 }
 
 pub fn impact_graph_for_doc(doc: &Document, focus_card_id: &str) -> ImpactGraph {
@@ -497,5 +518,101 @@ mod tests {
         let saved = engine.save_archive().unwrap();
         let reopened = GraphEngine::load_archive(&saved).unwrap();
         assert_eq!(reopened.document(), engine.document());
+    }
+
+    #[test]
+    fn canonical_json_deterministic_roundtrip_assets_and_validation() {
+        let mut engine = GraphEngine::new("git-diff-doc");
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Add two cards".into()),
+                commands: vec![
+                    Command::AddCard {
+                        card: make_card("c-b", "Module B", vec!["y = 2 m"]),
+                        alias: None,
+                    },
+                    Command::AddCard {
+                        card: make_card("c-a", "Module A", vec!["x = 1 m"]),
+                        alias: None,
+                    },
+                ],
+            })
+            .unwrap();
+
+        // 1. Deterministic output, trailing newline, and "assets" omitted when empty
+        let json1 = engine.save_canonical_json().unwrap();
+        let json2 = engine.save_canonical_json().unwrap();
+        assert_eq!(json1, json2);
+        assert!(json1.ends_with('\n'));
+        let parsed: serde_json::Value = serde_json::from_str(&json1).unwrap();
+        assert_eq!(parsed["format"], "manifold-json-v2");
+        assert_eq!(parsed["version"], 2);
+        assert!(
+            parsed.get("assets").is_none(),
+            "top-level empty assets map should be omitted:\n{json1}"
+        );
+
+        let reopened = GraphEngine::load_canonical_json(json1.as_bytes()).unwrap();
+        assert_eq!(reopened.document(), engine.document());
+        assert!(reopened.assets().is_empty());
+
+        // Auto-detection handles both canonical JSON and ZIP
+        let auto_json = GraphEngine::load_workspace_bytes(json1.as_bytes()).unwrap();
+        assert_eq!(auto_json.document(), engine.document());
+        let zip_bytes = engine.save_archive().unwrap();
+        let auto_zip = GraphEngine::load_workspace_bytes(&zip_bytes).unwrap();
+        assert_eq!(auto_zip.document(), engine.document());
+
+        // 2. Binary asset round-trip (with all byte values 0..=255) + unreferenced asset GC
+        let binary_blob: Vec<u8> = (0u8..=255u8).collect();
+        let ref_hash = engine.put_asset(
+            binary_blob.clone(),
+            "application/octet-stream",
+            Some("curve.bin".into()),
+        );
+        let _unreferenced_hash = engine.put_asset(b"orphan".to_vec(), "text/plain", None);
+        let mut media_card = make_card("c-media", "Media Card", vec!["k = 3"]);
+        media_card.visual = Some(manifold_protocol::VisualLayer::Media {
+            asset: ref_hash.clone(),
+            mime: "application/octet-stream".into(),
+            natural_w: 16,
+            natural_h: 16,
+        });
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Attach binary asset".into()),
+                commands: vec![Command::AddCard {
+                    card: media_card,
+                    alias: None,
+                }],
+            })
+            .unwrap();
+
+        let json_with_asset = engine.save_canonical_json().unwrap();
+        assert!(json_with_asset.contains(&ref_hash));
+        let reopened_asset = GraphEngine::load_canonical_json(json_with_asset.as_bytes()).unwrap();
+        assert_eq!(reopened_asset.assets().len(), 1);
+        assert_eq!(reopened_asset.get_asset(&ref_hash), Some(binary_blob.as_slice()));
+
+        // 3. Reject corrupted asset hash
+        let tampered = json_with_asset.replace("AAEC", "AAED");
+        assert!(read_canonical_json(tampered.as_bytes()).is_err());
+
+        // 4. Reject cyclic parent_id chain via validate_loaded_document
+        let mut cyclic_doc = engine.document().clone();
+        cyclic_doc.cards.get_mut("c-a").unwrap().parent_id = Some("c-b".into());
+        cyclic_doc.cards.get_mut("c-b").unwrap().parent_id = Some("c-a".into());
+        let cyclic_json = write_canonical_json(&cyclic_doc, engine.assets()).unwrap();
+        let cyclic_err = read_canonical_json(cyclic_json.as_bytes()).unwrap_err();
+        assert!(
+            cyclic_err.to_string().contains("cyclic parent_id"),
+            "unexpected error: {cyclic_err}"
+        );
+
+        // 5. Reject unsupported format & empty input
+        assert!(read_canonical_json(b"").is_err());
+        assert!(read_canonical_json(br#"{"format":"wrong","version":2,"document":{}}"#).is_err());
     }
 }

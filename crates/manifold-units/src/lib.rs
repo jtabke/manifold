@@ -49,6 +49,11 @@ impl Dimension {
     pub const CAPACITANCE: Self = Self([-1.0, -2.0, 4.0, 0.0, 2.0, 0.0, 0.0, 0.0]);
     pub const INDUCTANCE: Self = Self([1.0, 2.0, -2.0, 0.0, -2.0, 0.0, 0.0, 0.0]);
     pub const CHARGE: Self = Self([0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    pub const VOLUME: Self = Self([0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    pub const VELOCITY: Self = Self([0.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    pub const MAGNETIC_FLUX_DENSITY: Self = Self([1.0, 0.0, -2.0, 0.0, -1.0, 0.0, 0.0, 0.0]);
+    pub const MAGNETIC_FLUX: Self = Self([1.0, 2.0, -2.0, 0.0, -1.0, 0.0, 0.0, 0.0]);
+    pub const CONDUCTANCE: Self = Self([-1.0, -2.0, 3.0, 0.0, 2.0, 0.0, 0.0, 0.0]);
 
     pub const fn new(exponents: [f64; 8]) -> Self {
         Self(exponents)
@@ -635,5 +640,85 @@ mod tests {
             ),
             "1.23 × 10⁰"
         );
+    }
+
+    #[test]
+    fn everyday_engineering_units_conversions_and_dimensions() {
+        // Volume
+        let l = Quantity::from_unit(1.0, "L").unwrap();
+        assert_eq!(l.dimension, Dimension::VOLUME);
+        assert!((l.value - 1e-3).abs() < 1e-15);
+        assert!((l.to_unit("mL").unwrap() - 1000.0).abs() < 1e-9);
+        let gal = Quantity::from_unit(1.0, "gal").unwrap();
+        assert!((gal.to_unit("L").unwrap() - 3.785411784).abs() < 1e-9);
+
+        // Pressure
+        let atm = Quantity::from_unit(1.0, "atm").unwrap();
+        assert_eq!(atm.dimension, Dimension::PRESSURE);
+        assert!((atm.value - 101_325.0).abs() < 1e-9);
+        assert!((atm.to_unit("torr").unwrap() - 760.0).abs() < 1e-9);
+        let ksi = Quantity::from_unit(1.0, "ksi").unwrap();
+        assert!((ksi.to_unit("psi").unwrap() - 1000.0).abs() < 1e-9);
+
+        // Power & Energy
+        let hp = Quantity::from_unit(1.0, "hp").unwrap();
+        assert_eq!(hp.dimension, Dimension::POWER);
+        assert!((hp.value - 745.6998715822702).abs() < 1e-9);
+        let btu = Quantity::from_unit(1.0, "BTU").unwrap();
+        assert_eq!(btu.dimension, Dimension::ENERGY);
+        assert!((btu.value - 1055.05585262).abs() < 1e-9);
+        let cal = Quantity::from_unit(1.0, "cal").unwrap();
+        assert!((cal.value - 4.184).abs() < 1e-12);
+        let ev = Quantity::from_unit(1.0, "eV").unwrap();
+        assert!((ev.value - 1.602_176_634e-19).abs() < 1e-31);
+
+        // Time
+        let day = Quantity::from_unit(1.0, "day").unwrap();
+        assert_eq!(day.dimension, Dimension::TIME);
+        assert!((day.to_unit("h").unwrap() - 24.0).abs() < 1e-12);
+        let yr = Quantity::from_unit(1.0, "yr").unwrap();
+        assert!((yr.to_unit("day").unwrap() - 365.25).abs() < 1e-12);
+
+        // Speed
+        let mph = Quantity::from_unit(60.0, "mph").unwrap();
+        assert_eq!(mph.dimension, Dimension::VELOCITY);
+        assert!((mph.value - 60.0 * 0.44704).abs() < 1e-12);
+        let kt = Quantity::from_unit(1.0, "knot").unwrap();
+        assert!((kt.value - 1852.0 / 3600.0).abs() < 1e-12);
+
+        // Electromagnetics & Conductance
+        let b_field = Quantity::from_unit(2.0, "T").unwrap();
+        let area = Quantity::from_unit(0.5, "m^2").unwrap();
+        let flux = b_field.checked_mul(area).unwrap();
+        assert_eq!(flux.dimension, Dimension::MAGNETIC_FLUX);
+        assert!((flux.to_unit("Wb").unwrap() - 1.0).abs() < 1e-12);
+
+        let r = Quantity::from_unit(4.0, "ohm").unwrap();
+        let g = Quantity::scalar(1.0).checked_div(r).unwrap();
+        assert_eq!(g.dimension, Dimension::CONDUCTANCE);
+        assert!((g.to_unit("S").unwrap() - 0.25).abs() < 1e-12);
+
+        // Mass & Force
+        let t = Quantity::from_unit(1.5, "tonne").unwrap();
+        assert!((t.to_unit("kg").unwrap() - 1500.0).abs() < 1e-12);
+        let oz = Quantity::from_unit(16.0, "oz").unwrap();
+        assert!((oz.to_unit("lb").unwrap() - 1.0).abs() < 1e-12);
+        let kgf = Quantity::from_unit(1.0, "kgf").unwrap();
+        assert_eq!(kgf.dimension, Dimension::FORCE);
+        assert!((kgf.value - 9.80665).abs() < 1e-12);
+
+        // Information & Dimensionless ratios
+        let bytes = Quantity::from_unit(1000.0, "B").unwrap();
+        assert_eq!(bytes.dimension, Dimension::SCALAR);
+        assert!((bytes.to_unit("bit").unwrap() - 8000.0).abs() < 1e-12);
+        let rate = Quantity::from_unit(1.0, "Mbps").unwrap();
+        let dur = Quantity::from_unit(8.0, "s").unwrap();
+        let transferred = rate.checked_mul(dur).unwrap();
+        assert!((transferred.to_unit("B").unwrap() - 1_000_000.0).abs() < 1e-9);
+        let gbps = Quantity::from_unit(1.0, "Gbps").unwrap();
+        assert!((gbps.to_unit("kbps").unwrap() - 1_000_000.0).abs() < 1e-6);
+        let ppm = Quantity::from_unit(250.0, "ppm").unwrap();
+        assert_eq!(ppm.dimension, Dimension::SCALAR);
+        assert!((ppm.value - 250e-6).abs() < 1e-15);
     }
 }

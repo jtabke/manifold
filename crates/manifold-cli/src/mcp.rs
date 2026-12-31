@@ -133,12 +133,12 @@ pub fn mcp_tools_list() -> JsonValue {
         },
         {
             "name": "explore",
-            "description": "Run Rust physics queries: impact, sensitivity, sweep, or solve_for (with optional unit & caseIds).",
+            "description": "Run Rust physics queries: impact, sensitivity, sweep, solve_for, pareto, feasible_map_2d, back_solve, adversarial_stress, or calibrate.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
                 "properties": {
-                    "action": { "type": "string", "enum": ["impact", "sensitivity", "sweep", "solve_for", "pareto"] },
+                    "action": { "type": "string", "enum": ["impact", "sensitivity", "sweep", "solve_for", "pareto", "feasible_map_2d", "back_solve", "adversarial_stress", "calibrate"] },
                     "cardId": { "type": "string" },
                     "symbol": { "type": "string" },
                     "gateLineIndex": { "type": "integer" },
@@ -148,6 +148,19 @@ pub fn mcp_tools_list() -> JsonValue {
                     "max": { "type": "number" },
                     "unit": { "type": "string" },
                     "steps": { "type": "integer" },
+                    "xCardId": { "type": "string" },
+                    "xSymbol": { "type": "string" },
+                    "xMin": { "type": "number" },
+                    "xMax": { "type": "number" },
+                    "yCardId": { "type": "string" },
+                    "ySymbol": { "type": "string" },
+                    "yMin": { "type": "number" },
+                    "yMax": { "type": "number" },
+                    "resolution": { "type": "integer" },
+                    "targetMarginPct": { "type": "number" },
+                    "maxDeltaPct": { "type": "number" },
+                    "targets": { "type": "array", "items": { "type": "object" } },
+                    "knobs": { "type": "array" },
                     "caseIds": { "type": "array", "items": { "type": "string" } },
                     "outputs": { "type": "array", "items": { "type": "string" } }
                 }
@@ -241,7 +254,13 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                     "markup": [], "metadata": {}
                 }
             },
-            "symbolMeta": { "lock": "free|sacred|bound", "rollup": "mass|power|cost|volume", "busOp": "sum|max|min", "scaleBy": "activeCount|count|none" },
+            "symbolMeta": {
+                "unit?": "string",
+                "lock": "tunable|sacred",
+                "rollup": "sum|max|min",
+                "busOp": "sum|max|min",
+                "scaleBy": "none|installedCount|activeCount"
+            },
             "uncertaintySyntax": "x = 10 ± 0.5 kW or x = 25 mOhm ± 10%"
         }),
         "link" => json!({
@@ -250,15 +269,15 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "op": "addLink",
                 "link": {
                     "id": "",
-                    "from": { "anchor": "symbol", "cardId": "@reactor", "symbol": "P" },
-                    "to": { "anchor": "symbol", "cardId": "@bus", "symbol": "P_in" },
+                    "from": { "anchor": "symbol", "cardId": "$reactor", "symbol": "P" },
+                    "to": { "anchor": "symbol", "cardId": "$bus", "symbol": "P_in" },
                     "kind": { "type": "flow" },
                     "muted": false,
                     "waypoints": []
                 }
             },
-            "anchorVariants": ["symbol (cardId, symbol)", "card (cardId)", "region (cardId, rect)"],
-            "kindVariants": ["flow", "provenance (pinnedRevision)"]
+            "anchorVariants": ["symbol (cardId, symbol)", "card (cardId)", "region (cardId, page, rect)"],
+            "kindVariants": ["flow (label?)", "provenance (pinnedRevision, intent)"]
         }),
         "case" => json!({
             "topic": "case",
@@ -266,14 +285,17 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "op": "upsertCase",
                 "case": {
                     "id": "night", "name": "336h Night", "status": "draft",
-                    "kind": { "mode": "overlay" },
-                    "overrides": [{ "cardId": "c1", "symbol": "T_sink", "expr": "120 K" }],
+                    "kind": { "kind": "overlay" },
+                    "overrides": { "c1.T_sink": "120 K" },
                     "tabSelections": {}, "mutedCards": [], "activeCounts": {},
                     "addedCards": [], "addedLinks": []
                 }
             },
             "statusValues": ["draft", "proposed", "adopted", "archived"],
-            "kindVariants": ["overlay", "sequence (steps: [{ caseId, durationS, label }])"]
+            "kindVariants": [
+                { "kind": "overlay" },
+                { "kind": "sequence", "steps": [{ "caseId": "phase1", "durationS": 3600.0, "label": "Optional label" }] }
+            ]
         }),
         "explore" => json!({
             "topic": "explore",
@@ -282,7 +304,11 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "sensitivity": { "required": ["cardId", "symbol"], "optional": ["caseIds"] },
                 "sweep": { "required": ["cardId", "symbol", "min", "max"], "optional": ["unit", "steps", "caseIds", "outputs"] },
                 "solve_for": { "required": ["cardId", "gateLineIndex", "inputCardId", "inputSymbol", "min", "max"], "optional": ["unit", "caseIds"] },
-                "pareto": { "optional": ["symbol", "caseIds"] }
+                "pareto": { "optional": ["symbol", "caseIds"] },
+                "feasible_map_2d": { "optional": ["xCardId", "xSymbol", "xMin", "xMax", "yCardId", "ySymbol", "yMin", "yMax", "resolution", "caseIds"] },
+                "back_solve": { "optional": ["cardId", "gateLineIndex", "targetMarginPct", "maxDeltaPct", "caseIds"] },
+                "adversarial_stress": { "optional": ["caseIds"] },
+                "calibrate": { "required": ["targets"], "optional": ["knobs", "maxDeltaPct", "caseIds"] }
             },
             "registeredPlugins": ctx.plugin_registry.ids()
         }),
@@ -291,7 +317,7 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
             "topic": "commands",
             "batchEnvelope": { "expectedRevision": 0, "summary": "Short human description", "commands": [] },
             "commands": {
-                "addCard": { "card": "Card", "alias?": "string (referenced as @alias in later commands)" },
+                "addCard": { "card": "Card", "alias?": "string (referenced as $alias in later commands)" },
                 "moveCards": { "moves": [{ "cardId": "id", "x": 0, "y": 0, "width?": 280, "height?": 140 }] },
                 "updateCard": { "cardId": "id", "patch": { "name?": "str", "parentId?": "id|null" } },
                 "deleteCards": { "cardIds": ["id"] },
@@ -304,7 +330,7 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "setTags": { "cardId": "id", "tags": ["subsystem"] },
                 "setPlanes": { "cardId": "id", "planes": "PlaneState[3]" },
                 "setCount": { "cardId": "id", "count": 4, "activeCount?": 3 },
-                "addLink": { "link": "Link", "alias?": "string" },
+                "addLink": { "link": "Link", "alias?": "string (referenced as $alias in later commands)" },
                 "setLinkMuted": { "linkId": "id", "muted": true },
                 "deleteLinks": { "linkIds": ["id"] },
                 "upsertCase": { "case": "Case" },
@@ -610,7 +636,8 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                         let keep: HashSet<String> = outputs.into_iter().collect();
                         res.series.retain(|k, _| {
                             keep.contains(k)
-                                || k.split('.').next_back().is_some_and(|s| keep.contains(s))
+                                || k.rsplit_once(" · ").is_some_and(|(_, sym)| keep.contains(sym))
+                                || k.rsplit_once('.').is_some_and(|(_, sym)| keep.contains(sym))
                         });
                     }
                     Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
@@ -621,6 +648,101 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                         ctx.engine.document(),
                         case_ids.as_deref(),
                         obj,
+                        &ctx.plugin_cache,
+                    );
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
+                }
+                "feasible_map_2d" => {
+                    let res = manifold_eval::feasible_map_2d_with_plugins(
+                        ctx.engine.document(),
+                        args.get("xCardId").and_then(JsonValue::as_str),
+                        args.get("xSymbol").and_then(JsonValue::as_str),
+                        args.get("xMin").and_then(JsonValue::as_f64),
+                        args.get("xMax").and_then(JsonValue::as_f64),
+                        args.get("yCardId").and_then(JsonValue::as_str),
+                        args.get("ySymbol").and_then(JsonValue::as_str),
+                        args.get("yMin").and_then(JsonValue::as_f64),
+                        args.get("yMax").and_then(JsonValue::as_f64),
+                        args.get("resolution")
+                            .and_then(JsonValue::as_u64)
+                            .map(|v| v as usize),
+                        case_ids.as_deref(),
+                        &ctx.plugin_cache,
+                    );
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
+                }
+                "back_solve" => {
+                    let gate_cid = args
+                        .get("cardId")
+                        .and_then(JsonValue::as_str)
+                        .filter(|s| !s.trim().is_empty());
+                    let gate_line = args
+                        .get("gateLineIndex")
+                        .and_then(JsonValue::as_u64)
+                        .map(|v| v as u32);
+                    let target_margin = args.get("targetMarginPct").and_then(JsonValue::as_f64);
+                    let max_delta = args.get("maxDeltaPct").and_then(JsonValue::as_f64);
+                    let res = manifold_eval::back_solve_with_plugins(
+                        ctx.engine.document(),
+                        gate_cid,
+                        gate_line,
+                        target_margin,
+                        max_delta,
+                        case_ids.as_deref(),
+                        &ctx.plugin_cache,
+                    );
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
+                }
+                "adversarial_stress" => {
+                    let res = manifold_eval::adversarial_stress_with_plugins(
+                        ctx.engine.document(),
+                        case_ids.as_deref(),
+                        &ctx.plugin_cache,
+                    );
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
+                }
+                "calibrate" => {
+                    let targets_val = args
+                        .get("targets")
+                        .ok_or_else(|| "Missing required 'targets' array for calibrate.".to_string())?;
+                    let targets: Vec<manifold_protocol::CalibrateTarget> =
+                        serde_json::from_value(targets_val.clone())
+                            .map_err(|e| format!("Invalid calibrate targets: {e}"))?;
+                    let knobs: Option<Vec<(String, String)>> = args.get("knobs").and_then(|v| {
+                        v.as_array().map(|arr| {
+                            arr.iter()
+                                .filter_map(|item| {
+                                    if let Some(s) = item.as_str() {
+                                        s.split_once('.')
+                                            .map(|(c, sym)| (c.to_string(), sym.to_string()))
+                                    } else if let Some(pair) = item.as_array() {
+                                        if pair.len() == 2 {
+                                            Some((
+                                                pair[0].as_str()?.to_string(),
+                                                pair[1].as_str()?.to_string(),
+                                            ))
+                                        } else {
+                                            None
+                                        }
+                                    } else if let Some(obj) = item.as_object() {
+                                        Some((
+                                            obj.get("cardId")?.as_str()?.to_string(),
+                                            obj.get("symbol")?.as_str()?.to_string(),
+                                        ))
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect()
+                        })
+                    });
+                    let max_delta = args.get("maxDeltaPct").and_then(JsonValue::as_f64);
+                    let res = manifold_eval::calibrate_with_plugins(
+                        ctx.engine.document(),
+                        &targets,
+                        knobs.as_deref(),
+                        max_delta,
+                        case_ids.as_deref(),
                         &ctx.plugin_cache,
                     );
                     Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
@@ -905,4 +1027,109 @@ pub fn handle_mcp_request_simple(
     let out = handle_mcp_request(req, &mut ctx);
     *engine = ctx.engine;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use manifold_protocol::{
+        default_planes, Card, Command, ModelLayer, Rect, Tab, TabFidelity,
+    };
+
+    #[test]
+    fn mcp_tools_list_stays_under_6kb_and_calibrate_roundtrips() {
+        let manifest_bytes = serde_json::to_string(&mcp_tools_list()).unwrap().len();
+        assert!(
+            manifest_bytes < 6144,
+            "mcp_tools_list() exceeded 6 KB budget: {manifest_bytes} bytes"
+        );
+
+        let mut engine = GraphEngine::new("mcp-cal-test");
+        let thermal = Card {
+            id: "th".into(),
+            parent_id: None,
+            name: "Thermal Plate".into(),
+            revision: 0,
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 260.0,
+                height: 160.0,
+            },
+            planes: default_planes(),
+            tags: vec![],
+            muted: false,
+            count: 1.0,
+            active_count: None,
+            visual: None,
+            model: Some(ModelLayer {
+                tabs: vec![Tab {
+                    id: "default".into(),
+                    name: "Default".into(),
+                    fidelity: TabFidelity::Equations,
+                    lines: vec![
+                        "T_amb = 25 °C".into(),
+                        "Q = 50 W".into(),
+                        "R_th = 0.5 K/W".into(),
+                        "T_j = T_amb + Q * R_th".into(),
+                    ],
+                    note: None,
+                }],
+                active_tab: "default".into(),
+                symbols: BTreeMap::new(),
+                iterative: false,
+            }),
+            data: None,
+            markup: vec![],
+            metadata: BTreeMap::new(),
+        };
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Add thermal card".into()),
+                commands: vec![Command::AddCard {
+                    card: thermal,
+                    alias: None,
+                }],
+            })
+            .unwrap();
+
+        // Synthetic bench data generated with true R_th = 0.8 K/W:
+        // Q = 50 W -> T_j = 65 °C, Q = 100 W -> T_j = 105 °C
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "explore",
+                "arguments": {
+                    "action": "calibrate",
+                    "knobs": ["th.R_th"],
+                    "targets": [
+                        {
+                            "cardId": "th",
+                            "symbol": "T_j",
+                            "measured": "65 °C",
+                            "operatingOverrides": { "th.Q": "50 W" }
+                        },
+                        {
+                            "cardId": "th",
+                            "symbol": "T_j",
+                            "measured": "105 °C",
+                            "operatingOverrides": { "th.Q": "100 W" }
+                        }
+                    ]
+                }
+            }
+        });
+        let resp = handle_mcp_request_simple(&req, &mut engine, None).expect("MCP response");
+        let is_err = resp["result"]["isError"].as_bool().unwrap_or(true);
+        assert!(!is_err, "unexpected MCP error: {resp}");
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        let cal: manifold_protocol::CalibrateResult = serde_json::from_str(text).unwrap();
+        assert!(cal.converged, "expected calibration convergence: {cal:?}");
+        assert!(cal.rmse_after_pct < 0.1, "got rmse_after={}", cal.rmse_after_pct);
+        assert!(cal.r_squared > 0.999, "got r2={}", cal.r_squared);
+        assert!(cal.overrides.contains_key("th.R_th"));
+    }
 }

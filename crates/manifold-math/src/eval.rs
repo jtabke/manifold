@@ -8,7 +8,7 @@ use manifold_units::{
 
 use crate::ast::{BinaryOp, CheckedConstraint, Expr, MathError, Relation, Statement};
 use crate::builtins::{call_builtin, is_builtin_function, lookup_constant};
-use crate::parser::parse_statement;
+use crate::parser::{is_comment_or_blank, parse_statement};
 
 #[derive(Debug, Clone, Default)]
 pub struct Solved {
@@ -16,6 +16,157 @@ pub struct Solved {
     pub values: BTreeMap<String, Quantity>,
     pub errors: BTreeMap<String, String>,
     pub constraints: BTreeMap<String, CheckedConstraint>,
+}
+
+/// Pre-parsed statements for fast repeated scalar evaluation (e.g. 2D Feasible Maps, Back-Solve).
+#[derive(Debug, Clone, Default)]
+pub struct ParsedLines {
+    pub statements: BTreeMap<String, Statement>,
+    pub by_name: HashMap<String, String>,
+    pub parse_errors: BTreeMap<String, String>,
+}
+
+/// Lightweight fast-path result skipping statement clones and boundary-note formatting.
+#[derive(Debug, Clone, Default)]
+pub struct FastSolved {
+    pub values: BTreeMap<String, Quantity>,
+    pub constraints: Vec<(String, Relation, Quantity, Quantity, bool, String)>,
+    pub error_count: u32,
+}
+
+/// Parse `(id, source_line)` pairs once for reuse across many scalar evaluations.
+pub fn parse_lines(lines: &[(String, String)]) -> ParsedLines {
+    let mut statements = BTreeMap::new();
+    let mut by_name: HashMap<String, String> = HashMap::new();
+    let mut parse_errors = BTreeMap::new();
+
+    for (id, text) in lines {
+        if is_comment_or_blank(text) {
+            continue;
+        }
+        match parse_statement(text) {
+            Ok(stmt) => {
+                if stmt.relation == Relation::Assign {
+                    if let Some(prev_id) = by_name.get(&stmt.name) {
+                        parse_errors.insert(id.clone(), format!("{} is already defined.", stmt.name));
+                        parse_errors.insert(prev_id.clone(), format!("{} is defined twice.", stmt.name));
+                    } else {
+                        by_name.insert(stmt.name.clone(), id.clone());
+                    }
+                }
+                statements.insert(id.clone(), stmt);
+            }
+            Err(err) => {
+                parse_errors.insert(id.clone(), err.to_string());
+            }
+        }
+    }
+
+    ParsedLines {
+        statements,
+        by_name,
+        parse_errors,
+    }
+}
+
+/// Fast nominal scalar solver over pre-parsed statements (skips re-parsing and display formatting).
+pub fn solve_parsed_fast(
+    parsed: &ParsedLines,
+    overrides: &BTreeMap<String, Quantity>,
+) -> FastSolved {
+    solve_parsed_fast_internal(parsed, overrides, None)
+}
+
+/// Fast correlated-draw scalar solver over pre-parsed statements (`draw_idx == 0` is nominal).
+pub fn solve_parsed_fast_draw(
+    parsed: &ParsedLines,
+    overrides: &BTreeMap<String, Quantity>,
+    draw_idx: usize,
+    draw_count: usize,
+    block_seed: u64,
+) -> FastSolved {
+    let draw = if draw_idx == 0 {
+        None
+    } else {
+        Some(DrawConfig {
+            draw_idx,
+            draw_count,
+            block_seed,
+        })
+    };
+    solve_parsed_fast_internal(parsed, overrides, draw)
+}
+
+fn solve_parsed_fast_internal(
+    parsed: &ParsedLines,
+    overrides: &BTreeMap<String, Quantity>,
+    draw: Option<DrawConfig>,
+) -> FastSolved {
+    let mut ctx = SolverCtx {
+        statements: &parsed.statements,
+        by_name: &parsed.by_name,
+        overrides,
+        values: BTreeMap::new(),
+        errors: parsed.parse_errors.clone(),
+        visiting: HashSet::new(),
+        call_stack: HashSet::new(),
+        call_depth: 0,
+        draw,
+    };
+
+    let mut constraints = Vec::new();
+
+    for (id, stmt) in &parsed.statements {
+        if ctx.errors.contains_key(id) {
+            continue;
+        }
+        if stmt.params.is_some() {
+            if ctx.has_function_cycle(&stmt.name) {
+                ctx.errors.insert(
+                    id.clone(),
+                    format!("Circular function definition involving {}.", stmt.name),
+                );
+            }
+            continue;
+        }
+        if stmt.relation == Relation::Assign {
+            if let Err(err) = ctx.resolve(&stmt.name) {
+                ctx.errors.insert(id.clone(), err.to_string());
+            }
+        } else {
+            let res = (|| -> Result<(Quantity, Quantity, bool), MathError> {
+                let actual = ctx.resolve(&stmt.name)?;
+                let bound_seed = ctx
+                    .draw
+                    .map(|dc| dc.block_seed.wrapping_add(997))
+                    .unwrap_or(0);
+                let bound = ctx.eval_in_scope(&stmt.expression, None, bound_seed)?;
+                if !actual.dimension.same(bound.dimension) {
+                    return Err(MathError::Eval("Unit mismatch in constraint.".to_string()));
+                }
+                if actual.absolute != bound.absolute {
+                    return Err(MathError::Eval("Temperature convention mismatch.".to_string()));
+                }
+                let pass = stmt.relation.passes(actual.value, bound.value);
+                Ok((actual, bound, pass))
+            })();
+            match res {
+                Ok((actual, bound, pass)) => {
+                    constraints.push((id.clone(), stmt.relation, actual, bound, pass, stmt.raw.clone()));
+                }
+                Err(err) => {
+                    ctx.errors.insert(id.clone(), err.to_string());
+                }
+            }
+        }
+    }
+
+    let error_count = ctx.errors.len() as u32;
+    FastSolved {
+        values: ctx.values,
+        constraints,
+        error_count,
+    }
 }
 
 /// Evaluate a single expression with a symbol resolver and optional user-function invoker.
@@ -165,11 +316,29 @@ pub fn solve_lines(
     lines: &[(String, String)],
     overrides: &BTreeMap<String, Quantity>,
 ) -> Solved {
+    solve_lines_internal(lines, overrides, None)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DrawConfig {
+    draw_idx: usize,
+    draw_count: usize,
+    block_seed: u64,
+}
+
+fn solve_lines_internal(
+    lines: &[(String, String)],
+    overrides: &BTreeMap<String, Quantity>,
+    draw: Option<DrawConfig>,
+) -> Solved {
     let mut statements = BTreeMap::new();
     let mut by_name: HashMap<String, String> = HashMap::new();
     let mut errors = BTreeMap::new();
 
     for (id, text) in lines {
+        if is_comment_or_blank(text) {
+            continue;
+        }
         match parse_statement(text) {
             Ok(stmt) => {
                 if stmt.relation == Relation::Assign {
@@ -197,6 +366,7 @@ pub fn solve_lines(
         visiting: HashSet::new(),
         call_stack: HashSet::new(),
         call_depth: 0,
+        draw,
     };
 
     let mut constraints = BTreeMap::new();
@@ -221,7 +391,11 @@ pub fn solve_lines(
         } else {
             let res = (|| -> Result<CheckedConstraint, MathError> {
                 let actual = ctx.resolve(&stmt.name)?;
-                let bound = ctx.eval_in_scope(&stmt.expression, None)?;
+                let bound_seed = ctx
+                    .draw
+                    .map(|dc| dc.block_seed.wrapping_add(997))
+                    .unwrap_or(0);
+                let bound = ctx.eval_in_scope(&stmt.expression, None, bound_seed)?;
                 if !actual.dimension.same(bound.dimension) {
                     let actual_u = unit_label(actual);
                     let bound_u = unit_label(bound);
@@ -306,6 +480,7 @@ struct SolverCtx<'a> {
     visiting: HashSet<String>,
     call_stack: HashSet<String>,
     call_depth: usize,
+    draw: Option<DrawConfig>,
 }
 
 impl<'a> SolverCtx<'a> {
@@ -365,7 +540,13 @@ impl<'a> SolverCtx<'a> {
                 "Circular dependency involving {name}."
             )));
         }
-        let res = self.eval_in_scope(&stmt.expression, None);
+        let mut sym_seed = self.draw.map(|dc| dc.block_seed).unwrap_or(0);
+        if self.draw.is_some() {
+            for b in name.as_bytes() {
+                sym_seed = sym_seed.wrapping_mul(31).wrapping_add(*b as u64);
+            }
+        }
+        let res = self.eval_in_scope(&stmt.expression, None, sym_seed);
         self.visiting.remove(name);
         let q = res?;
         self.values.insert(name.to_string(), q);
@@ -376,6 +557,7 @@ impl<'a> SolverCtx<'a> {
         &mut self,
         name: &str,
         args: &[Quantity],
+        source_seed: u64,
     ) -> Result<Option<Quantity>, MathError> {
         let Some(id) = self.by_name.get(name) else {
             return Ok(None);
@@ -411,7 +593,11 @@ impl<'a> SolverCtx<'a> {
             locals.insert(p.clone(), a);
         }
         self.call_depth += 1;
-        let res = self.eval_in_scope(&stmt.expression, Some(&locals));
+        let res = self.eval_in_scope(
+            &stmt.expression,
+            Some(&locals),
+            source_seed.wrapping_add(73),
+        );
         self.call_depth -= 1;
         self.call_stack.remove(name);
         Ok(Some(res?))
@@ -421,6 +607,7 @@ impl<'a> SolverCtx<'a> {
         &mut self,
         spread: &Expr,
         locals: Option<&HashMap<String, Quantity>>,
+        source_seed: u64,
     ) -> Result<Option<Quantity>, MathError> {
         if let Expr::Binary {
             op: BinaryOp::Mul,
@@ -429,7 +616,7 @@ impl<'a> SolverCtx<'a> {
         } = spread
         {
             if is_signed_number(left) {
-                let unit_q = self.eval_in_scope(right, locals)?;
+                let unit_q = self.eval_in_scope(right, locals, source_seed)?;
                 return Ok(Some(unit_q));
             }
         }
@@ -440,6 +627,7 @@ impl<'a> SolverCtx<'a> {
         &mut self,
         expr: &Expr,
         locals: Option<&HashMap<String, Quantity>>,
+        source_seed: u64,
     ) -> Result<Quantity, MathError> {
         match expr {
             Expr::Number(v) => {
@@ -490,34 +678,63 @@ impl<'a> SolverCtx<'a> {
                 }
                 self.resolve(name)
             }
-            Expr::UnaryNeg(inner) => Ok(self.eval_in_scope(inner, locals)?.checked_neg()?),
+            Expr::UnaryNeg(inner) => {
+                Ok(self.eval_in_scope(inner, locals, source_seed)?.checked_neg()?)
+            }
             Expr::Uncertain {
                 nominal,
                 spread,
                 is_percent,
             } => {
-                let nom = self.eval_in_scope(nominal, locals)?;
-                let sp = self.eval_in_scope(spread, locals)?;
+                let mut nom = self.eval_in_scope(nominal, locals, source_seed)?;
+                let sp = self.eval_in_scope(spread, locals, source_seed.wrapping_add(1))?;
                 if !*is_percent
                     && nom.dimension.is_dimensionless()
                     && !sp.dimension.is_dimensionless()
                 {
-                    if let Some(unit_q) = self.extract_trailing_unit_scale(spread, locals)? {
-                        return Ok(nom.checked_mul(unit_q)?);
+                    if let Some(unit_q) =
+                        self.extract_trailing_unit_scale(spread, locals, source_seed)?
+                    {
+                        nom = nom.checked_mul(unit_q)?;
+                    } else {
+                        nom = Quantity::new(nom.value, sp.dimension);
                     }
-                    return Ok(Quantity::new(nom.value, sp.dimension));
+                }
+                if let Some(dc) = self.draw {
+                    let z = correlated_draw_unit_interval(source_seed, dc.draw_idx, dc.draw_count);
+                    let delta = if *is_percent {
+                        if !sp.dimension.is_dimensionless() {
+                            return Err(MathError::Eval(
+                                "Percentage tolerance must be dimensionless.".to_string(),
+                            ));
+                        }
+                        let mag = nom.value.abs() * (sp.value / 100.0);
+                        Quantity::new(z * mag, nom.dimension)
+                    } else {
+                        if !nom.dimension.same(sp.dimension) {
+                            return Err(MathError::Eval(
+                                "Nominal value and ± spread must share the same units.".to_string(),
+                            ));
+                        }
+                        Quantity::new(z * sp.value.abs(), sp.dimension)
+                    };
+                    return Ok(nom.checked_add(delta)?);
                 }
                 Ok(nom)
             }
             Expr::Call { name, args } => {
                 let mut eval_args = Vec::with_capacity(args.len());
-                for a in args {
-                    eval_args.push(self.eval_in_scope(a, locals)?);
+                for (idx, a) in args.iter().enumerate() {
+                    eval_args.push(self.eval_in_scope(
+                        a,
+                        locals,
+                        source_seed.wrapping_add(idx as u64 + 31),
+                    )?);
                 }
                 if is_builtin_function(name) {
                     return call_builtin(name, &eval_args);
                 }
-                if let Some(res) = self.invoke_user_fn(name, &eval_args)? {
+                if let Some(res) = self.invoke_user_fn(name, &eval_args, source_seed)? {
                     return Ok(res);
                 }
                 if eval_args.len() == 1 {
@@ -540,7 +757,7 @@ impl<'a> SolverCtx<'a> {
                 if *op == BinaryOp::Mul {
                     if let Expr::Unit(u) | Expr::Name { name: u, .. } = right.as_ref() {
                         if u == "degC" {
-                            let n = self.eval_in_scope(left, locals)?;
+                            let n = self.eval_in_scope(left, locals, source_seed)?;
                             if !n.dimension.is_dimensionless() || n.absolute {
                                 return Err(MathError::Eval(
                                     "°C needs a plain numeric value.".to_string(),
@@ -549,7 +766,7 @@ impl<'a> SolverCtx<'a> {
                             return Ok(Quantity::from_celsius(n.value));
                         }
                         if u == "degF" {
-                            let n = self.eval_in_scope(left, locals)?;
+                            let n = self.eval_in_scope(left, locals, source_seed)?;
                             if !n.dimension.is_dimensionless() || n.absolute {
                                 return Err(MathError::Eval(
                                     "°F needs a plain numeric value.".to_string(),
@@ -558,7 +775,7 @@ impl<'a> SolverCtx<'a> {
                             return Ok(Quantity::from_fahrenheit(n.value));
                         }
                         if u == "lb" && is_signed_number(left) {
-                            let n = self.eval_in_scope(left, locals)?;
+                            let n = self.eval_in_scope(left, locals, source_seed)?;
                             let unit_q = lookup_unit("lb").unwrap();
                             return Ok(Quantity::new(
                                 scale_unit_value(n.value, unit_q.value),
@@ -567,8 +784,8 @@ impl<'a> SolverCtx<'a> {
                         }
                     }
                 }
-                let a = self.eval_in_scope(left, locals)?;
-                let b = self.eval_in_scope(right, locals)?;
+                let a = self.eval_in_scope(left, locals, source_seed)?;
+                let b = self.eval_in_scope(right, locals, source_seed.wrapping_add(17))?;
                 let res = match op {
                     BinaryOp::Add => a.checked_add(b)?,
                     BinaryOp::Sub => a.checked_sub(b)?,
@@ -735,26 +952,104 @@ where
     }
 }
 
+#[inline]
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E3779B97F4A7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D049BB133111EB);
+    x ^ (x >> 31)
+}
+
+#[inline]
+fn gcd_usize(mut a: usize, mut b: usize) -> usize {
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a
+}
+
+/// Acklam's rational approximation to the inverse standard normal CDF `Φ⁻¹(p)` for `p ∈ (0, 1)`.
+/// Relative error < 1.15e-9 across the entire open unit interval.
+fn inv_norm_cdf(p: f64) -> f64 {
+    const A: [f64; 6] = [
+        -3.969683028665376e+01,
+        2.209460984245205e+02,
+        -2.759285104469687e+02,
+        1.38357751867269e+02,
+        -3.066479806614716e+01,
+        2.506628277459239e+00,
+    ];
+    const B: [f64; 5] = [
+        -5.447609879822406e+01,
+        1.615858368580409e+02,
+        -1.556989798598866e+02,
+        6.680131188771972e+01,
+        -1.328068155288572e+01,
+    ];
+    const C: [f64; 6] = [
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e+00,
+        -2.549732539343734e+00,
+        4.374664141464968e+00,
+        2.938163982698783e+00,
+    ];
+    const D: [f64; 4] = [
+        7.784695709041462e-03,
+        3.224671290700398e-01,
+        2.445134137142996e+00,
+        3.754408661907416e+00,
+    ];
+    const P_LOW: f64 = 0.02425;
+    const P_HIGH: f64 = 1.0 - P_LOW;
+
+    let p = p.clamp(1e-12, 1.0 - 1e-12);
+    if p < P_LOW {
+        let q = (-2.0 * p.ln()).sqrt();
+        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    } else if p <= P_HIGH {
+        let q = p - 0.5;
+        let r = q * q;
+        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
+            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
+    } else {
+        let q = (-2.0 * (1.0 - p).ln()).sqrt();
+        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
+            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
+    }
+}
+
 /// Deterministic correlated sample in `[-1.0, +1.0]` for draw `draw_idx` of `draw_count`.
-/// Draw 0 is always nominal (`0.0`); draw 1 is `-1.0`; draw 2 is `+1.0`; remaining draws are
-/// deterministic scrambled Sobol/LCG samples in `[-1, +1]` so min/max & Monte Carlo P(pass) are rock-solid.
-fn correlated_draw_unit_interval(seed: u64, draw_idx: usize, _draw_count: usize) -> f64 {
+/// Draw 0 is always nominal (`0.0`); draw 1 is `-1.0`; draw 2 is `+1.0` (exact `±3σ` worst-case bounds);
+/// draws `3..draw_count` use deterministic stratified Latin Hypercube + Acklam inverse-normal `Φ⁻¹(u) / 3.0`
+/// clamped to `[-1, 1]` so `±` represents `3σ` while remaining strictly deterministic (`x[k] - x[k] == 0`).
+fn correlated_draw_unit_interval(seed: u64, draw_idx: usize, draw_count: usize) -> f64 {
     match draw_idx {
         0 => 0.0,
         1 => -1.0,
         2 => 1.0,
         k => {
-            let mut x = seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add((k as u64).wrapping_mul(1442695040888963407))
-                .wrapping_add(0x9E3779B97F4A7C15);
-            x ^= x >> 30;
-            x = x.wrapping_mul(0xBF58476D1CE4E5B9);
-            x ^= x >> 27;
-            x = x.wrapping_mul(0x94D049BB133111EB);
-            x ^= x >> 31;
-            let u = (x >> 11) as f64 / ((1u64 << 53) as f64); // [0, 1)
-            2.0 * u - 1.0
+            let m = draw_count.saturating_sub(3).max(1);
+            let idx = (k - 3) % m;
+            let h = splitmix64(seed);
+            let offset = (h as usize) % m;
+            let mut stride = (((h >> 32) as usize) % m).max(1);
+            if m > 1 {
+                while gcd_usize(stride, m) != 1 {
+                    stride += 1;
+                    if stride >= m {
+                        stride = 1;
+                    }
+                }
+            }
+            let stratum = (idx.wrapping_mul(stride).wrapping_add(offset)) % m;
+            let jh = splitmix64(seed ^ (k as u64).wrapping_mul(0x9E3779B97F4A7C15));
+            let jitter = ((jh >> 11) as f64 + 0.5) / ((1u64 << 53) as f64);
+            let u = ((stratum as f64) + jitter) / (m as f64);
+            (inv_norm_cdf(u) / 3.0).clamp(-1.0, 1.0)
         }
     }
 }
@@ -770,186 +1065,15 @@ pub fn solve_lines_draw(
     if draw_idx == 0 {
         return solve_lines(lines, overrides);
     }
-    // Evaluate each statement using draw-aware evaluation
-    let mut statements = BTreeMap::new();
-    let mut by_name: HashMap<String, String> = HashMap::new();
-    let mut errors = BTreeMap::new();
-    for (id, text) in lines {
-        match parse_statement(text) {
-            Ok(stmt) => {
-                if stmt.relation == Relation::Assign {
-                    if let Some(prev_id) = by_name.get(&stmt.name) {
-                        errors.insert(id.clone(), format!("{} is already defined.", stmt.name));
-                        errors.insert(prev_id.clone(), format!("{} is defined twice.", stmt.name));
-                    } else {
-                        by_name.insert(stmt.name.clone(), id.clone());
-                    }
-                }
-                statements.insert(id.clone(), stmt);
-            }
-            Err(err) => {
-                errors.insert(id.clone(), err.to_string());
-            }
-        }
-    }
-
-    let mut values: BTreeMap<String, Quantity> = BTreeMap::new();
-    let mut visiting: HashSet<String> = HashSet::new();
-
-    #[allow(clippy::too_many_arguments)]
-    fn resolve_draw(
-        name: &str,
-        statements: &BTreeMap<String, Statement>,
-        by_name: &HashMap<String, String>,
-        overrides: &BTreeMap<String, Quantity>,
-        values: &mut BTreeMap<String, Quantity>,
-        errors: &BTreeMap<String, String>,
-        visiting: &mut HashSet<String>,
-        draw_idx: usize,
-        draw_count: usize,
-        block_seed: u64,
-    ) -> Result<Quantity, MathError> {
-        if let Some(&q) = overrides.get(name) {
-            return Ok(q);
-        }
-        if let Some(&q) = values.get(name) {
-            return Ok(q);
-        }
-        let id = by_name
-            .get(name)
-            .ok_or_else(|| MathError::Eval(format!("Define {name} with a value and units.")))?;
-        if let Some(err) = errors.get(id) {
-            return Err(MathError::Eval(err.clone()));
-        }
-        let stmt = &statements[id];
-        if !visiting.insert(name.to_string()) {
-            return Err(MathError::Eval(format!(
-                "Circular dependency involving {name}."
-            )));
-        }
-        let mut sym_seed = block_seed;
-        for b in name.as_bytes() {
-            sym_seed = sym_seed.wrapping_mul(31).wrapping_add(*b as u64);
-        }
-        let res = evaluate_expr_draw(
-            &stmt.expression,
+    solve_lines_internal(
+        lines,
+        overrides,
+        Some(DrawConfig {
             draw_idx,
             draw_count,
-            sym_seed,
-            &mut |sym| {
-                resolve_draw(
-                    sym,
-                    statements,
-                    by_name,
-                    overrides,
-                    values,
-                    errors,
-                    visiting,
-                    draw_idx,
-                    draw_count,
-                    block_seed,
-                )
-            },
-            &mut |_, _| Ok(None),
-        );
-        visiting.remove(name);
-        let q = res?;
-        values.insert(name.to_string(), q);
-        Ok(q)
-    }
-
-    let mut constraints = BTreeMap::new();
-    for (id, stmt) in &statements {
-        if errors.contains_key(id) || stmt.params.is_some() {
-            continue;
-        }
-        if stmt.relation == Relation::Assign {
-            if let Err(err) = resolve_draw(
-                &stmt.name,
-                &statements,
-                &by_name,
-                overrides,
-                &mut values,
-                &errors,
-                &mut visiting,
-                draw_idx,
-                draw_count,
-                block_seed,
-            ) {
-                errors.insert(id.clone(), err.to_string());
-            }
-        } else {
-            let res = (|| -> Result<CheckedConstraint, MathError> {
-                let actual = resolve_draw(
-                    &stmt.name,
-                    &statements,
-                    &by_name,
-                    overrides,
-                    &mut values,
-                    &errors,
-                    &mut visiting,
-                    draw_idx,
-                    draw_count,
-                    block_seed,
-                )?;
-                let bound = evaluate_expr_draw(
-                    &stmt.expression,
-                    draw_idx,
-                    draw_count,
-                    block_seed.wrapping_add(997),
-                    &mut |sym| {
-                        resolve_draw(
-                            sym,
-                            &statements,
-                            &by_name,
-                            overrides,
-                            &mut values,
-                            &errors,
-                            &mut visiting,
-                            draw_idx,
-                            draw_count,
-                            block_seed,
-                        )
-                    },
-                    &mut |_, _| Ok(None),
-                )?;
-                if !actual.dimension.same(bound.dimension) {
-                    return Err(MathError::Eval("Unit mismatch on gate.".to_string()));
-                }
-                if actual.absolute != bound.absolute {
-                    return Err(MathError::Eval(
-                        "Temperature convention mismatch on gate.".to_string(),
-                    ));
-                }
-                let pass = stmt.relation.passes(actual.value, bound.value);
-                Ok(CheckedConstraint {
-                    id: id.clone(),
-                    name: stmt.name.clone(),
-                    relation: stmt.relation,
-                    pass,
-                    actual,
-                    bound,
-                    boundary: None,
-                    raw: stmt.raw.clone(),
-                })
-            })();
-            match res {
-                Ok(c) => {
-                    constraints.insert(id.clone(), c);
-                }
-                Err(err) => {
-                    errors.insert(id.clone(), err.to_string());
-                }
-            }
-        }
-    }
-
-    Solved {
-        statements,
-        values,
-        errors,
-        constraints,
-    }
+            block_seed,
+        }),
+    )
 }
 
 fn collect_direct_calls(expr: &Expr, out: &mut HashSet<String>) {

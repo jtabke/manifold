@@ -5,60 +5,56 @@
 <h1 align="center">Manifold</h1>
 <p align="center"><strong>A bicycle for the engineering mind.</strong></p>
 
-Manifold is a local-first, Rust-powered spatial engineering engine that compiles to both **WebAssembly** (for a 60–120 fps immediate-mode Canvas2D web workspace) and a **single native binary** (`manifold`) providing CLI, live HTTP+WebSocket daemon (`manifoldd`), universal MCP server (`< 6 KB` schema), and out-of-process compute plugins (Python/SciPy/FEA/CAD).
+Hardware trade studies usually fracture across three places that drift out of sync by Friday: brittle Excel sheets with hidden unit bugs, disconnected Python scripts, and static block diagrams pasted into slide decks.
+
+**Manifold** replaces all three with one live, unit-checked, uncertainty-propagating spatial workspace. Wire physical equations, part catalogs, and out-of-process Python/SciPy solvers directly on an infinite canvas, compare operating corners and fault cases side by side, and co-engineer live with AI agents over MCP—reviewing every proposed edit as an interactive visual diff before it touches your design.
 
 ![Manifold Studio Slate Spatial Engineering Canvas](docs/images/hero-canvas.png)
 
 ---
 
-## Three Irreducible Primitives
+## Three Primitives, Zero Tool Silos
 
-Instead of bolting together disconnected calculators, CAD tools, and trade-study spreadsheets, every Manifold workspace composes from **three primitives**:
+Every Manifold workspace composes from **three primitives**:
 
-1. **`Card`** — A spatial engineering sheet with 3 non-destructive planes (`Base | Ink | Live`), zero-ceremony equation or compute-plugin tabs (`P = 10 ± 0.5 kW`, `P >= 8 kW`), multiplicity (`count` / `activeCount` for `N-1` redundancy), tags, and optional media/data layers.
-2. **`Link`** — A directed thread (`Card | Symbol | Region` anchors) carrying either typed `Flow` (`Scalar | Ensemble | AxisSeries | TableRef` with many-to-one `Sum | Max | Min` bus aggregation) or pinned `Provenance`.
-3. **`Case`** — A flat, inspectable overlay (`Draft | Proposed | Adopted | Archived`) unifying Operating Corners, Design Options, Agent Proposals, and ordered Mission Phase `Sequence`s (`E_net` integration + sparklines).
+1. **`Card`** — A live engineering sheet holding equations (`P = 10 ± 0.5 kW`), requirement gates (`T_j <= 125 degC`), alternate design tabs, redundancy counts (`N-1` active units), inline CSV part tables, or external solver outputs—layered across non-destructive `Base`, `Ink`, and `Live` planes.
+2. **`Link`** — A typed signal or provenance wire connecting cards, symbols, or regions—carrying scalars, correlated `±` distributions, sweep/transient curves, or many-to-one bus rollups (`Sum`, `Max`, `Min`).
+3. **`Case`** — A flat, inspectable overlay unifying operating corners, design options, agent proposals, and ordered mission-phase sequences (`Draft`, `Proposed`, `Adopted`, `Archived`).
 
-Uncertainties written with `±` (e.g. `R_th = 1.2 ± 0.15 K/W`, `R_ds = 25 mOhm ± 10%`) evaluate as correlated `Ensemble` draws across the DAG and coupled Tarjan SCCs — eliminating interval dependency explosion (`x - x == 0` identically) while computing gate `fail_prob` in sub-millisecond WASM time.
+Write uncertainties directly inline with `±` (for example `R_th = 1.2 ± 0.15 K/W`, `R_ds = 25 mOhm ± 10%`). Manifold propagates correlated `±` uncertainty across the full dependency graph—including coupled feedback loops—so shared noise cancels properly (`x - x == 0`) while requirement gates continuously report live pass/fail probabilities.
 
 ---
 
 ## Capabilities
 
-- **3-Level Semantic Zoom & Auto-Organize:** Seamless zoom from live equation sheets (`LOD 0`) → telemetry plates (`LOD 1`) → subsystem architecture blocks with unit-agnostic rolled-up budgets, bundled flow highways, direct rigid-body drag, load shedding (`M`), and `Alt+Hold` N-1 fault probes (`LOD 2`). Rust Sugiyama hierarchical layout (`Shift+L` / **Organize**) arranges cards and subsystems left-to-right by signal flow.
+- **3-Level Semantic Zoom & Auto-Organize:** Zoom smoothly from live equation sheets down to subsystem architecture blocks with automatic unit-checked budget rollups, bundled signal highways, drag-to-rearrange layout, load shedding (`M`), and `Alt+Hold` `N-1` fault probes. Press `Shift+L` (**Organize**) to lay out cards and subsystems left-to-right by signal flow.
 
-![3-Level Semantic Zoom and Rust Sugiyama Auto-Organize](docs/images/semantic-zoom-organize.gif)
+![3-Level Semantic Zoom and Auto-Organize](docs/images/semantic-zoom-organize.gif)
 
-- **Domain-Agnostic Pareto Trade Explorer:** Discovers rolled-up objectives dynamically from `SymbolMeta`, ranks shadow-price leverage drivers, searches discrete load-shedding / redundancy / alternate tabs plus continuous tunable scalar knobs, and morphs the live canvas on hover before adopting any point as a `Case`.
+- **Live Cases, 3-Tab Design Space Explorer & Mission Sequences:** Compare nominal, eclipse, fault, and playable mission-phase `Sequence` timelines (`28-Day Cycle`) directly on the canvas, or right-click any failing gate for guided multi-knob back-solving. Open **Explore** to inspect the multi-objective **Frontier**, drag a live crosshair across the continuous **2D Feasible Map** with its `0%` margin boundary, and probe ranked **Adversarial Stress Test** corners (`WCCA`, `N-1`, single-point faults)—previewing every point live on the canvas and adopting it as a `Case` in one click.
 
-![Live Case Overlays and Pareto Trade Explorer](docs/images/live-cases-and-pareto.gif)
+![Live Case Overlays and 3-Tab Design Space Explorer](docs/images/live-cases-and-pareto.gif)
 
-- **Universal Malleability Primitives:** Any `Card` automatically plots `Value::AxisSeries` curves (`min()`, `max()`, `mean()`, `at()` flow across `Link`s into gates), renders allowlisted plugin SVG/PNG visual artifacts safely onto its `Base` plane via Canvas2D, and queries inline `Card.data` CSV tables via `lookup()` and `interp()` (authored transactionally via `Command::SetCardData`) — letting engineers and agents compose robotics drives, OTS BOM catalogs, transient ODEs, and 2D blueprints from the same 3 primitives.
+- **Catalogs, Correlated Uncertainty & Live Transient Curves:** Query inline CSV part catalogs via `lookup()` and `interp()`, propagate correlated `±` tolerances through thermal and electrical stacks, plot live sweep and transient curves with limit lines (`min()`, `max()`, `mean()`, `at()` wired straight into gates), and render solver-generated SVG/PNG schematics on any card's `Base` plane.
 
-![Composable CSV Catalog, Correlated Uncertainty Drive Equations, and Live Transient ODE AxisSeries Curve](docs/images/malleable-primitives-live.gif)
+![Inline CSV Catalog, Correlated Uncertainty Equations, and Live Transient Curve](docs/images/malleable-primitives-live.gif)
 
-- **7 High-Contrast Themes & Typographic Math:** `Studio Slate` default plus 6 curated light/dark themes (WCAG AA), native Canvas2D math subscripts/superscripts (`Q_reject` → `Qᵣₑⱼₑ𝒸ₜ`, `m²`), and crisp monochrome inline SVG instrument chrome.
-- **Live Human + Agent Co-Engineering:** Connect any MCP agent to `manifoldd` for real-time **Proposal Diff** review (`Preview`, `Focus`, `Apply`, `Dismiss`) with per-session Bearer auth, localhost-only CORS, and atomic disk persistence.
+- **Live Human + Agent Co-Engineering:** Connect any MCP-capable agent to `manifoldd` and review its edits in the browser's **Proposal Diff** rail (`Preview`, `Focus`, `Apply`, `Dismiss`) with structural diffs, `before → after` value shifts, and gate transitions—protected by per-session Bearer auth, localhost-only CORS, and atomic disk persistence.
 
 ![Live Agent Proposal Diff Review with Canvas Preview and One-Click Apply](docs/images/agent-coengineering-live.gif)
-- **Out-of-Process Compute Plugin Cards:** Attach allowlisted local Python/native solvers to any `Card` tab (`TabFidelity::Plugin`), resolving live upstream inputs with SI unit verification and content-hash caching.
+
+- **Readable Engineering Typography & Themes:** Ships with `Studio Slate` plus 6 WCAG AA light/dark themes, native math subscripts/superscripts (`Q_reject` → `Qᵣₑⱼₑ𝒸ₜ`, `m²`), and crisp monochrome instrument chrome.
+- **Out-of-Process Compute Plugins:** Attach allowlisted local Python, SciPy, FEA, or CAD solvers to any card tab with automatic upstream input resolution, SI unit verification, and content-hash caching.
 
 ---
 
-## Workspace Layout
+## Built-in Presets & Examples
 
-| Path | Role |
-| --- | --- |
-| `crates/manifold-units` | 8-component SI dimensional algebra, affine `°C`/`°F` vs `K`, compound unit parser/formatter |
-| `crates/manifold-math` | Expression AST, scientific built-ins, inequality gates, correlated `±` ensemble evaluation |
-| `crates/manifold-protocol` | Canonical `Card + Link + Case` + `CommandBatch` schema (`ts-rs` → `web/src/engine/generated/`) |
-| `crates/manifold-graph` | Atomic `CommandBatch` engine, `Arc`-shared Undo/Redo, Sugiyama auto-layout, `impact_graph`, `.manifold` ZIP I/O |
-| `crates/manifold-eval` | Topological DAG + Tarjan SCC solver, `Sequence` integrator, `prepare_edit`, `explore` (`sweep`, `sensitivity`, `solve_for`, `pareto`) |
-| `crates/manifold-spatial` | R-tree hit testing, marquee queries, and link routing |
-| `crates/manifold-wasm` | `wasm-bindgen` bridge (~0.2 ms scalar / ~1.0 ms 16-draw ensemble eval) |
-| `crates/manifold-cli` | Unified `manifold` binary: `init`, `inspect`, `prepare`, `apply`, `serve` (`manifoldd`), `mcp`, `plugin` |
-| `web/` | Thin immediate-mode Canvas2D spatial UI (`<= 8,000 LOC` budget, zero math/solver logic in TS) |
-| `plugins/` | Zero-dependency `@block(...)` Python JSON-RPC 2.0 SDK, `registry.json`, and Cantilever Beam / Lunar Radiator examples |
+Open the web workspace to explore **3 built-in interactive presets** right out of the box (see [`docs/examples/README.md`](docs/examples/README.md) for details):
+
+- **Lunar South Pole Power & Thermal** — Kilopower reactor + solar + 120 VDC bus + Stefan-Boltzmann radiator with correlated `±` uncertainty, multi-tab trade options, and `Nominal` vs `336h Night + Reactor-Out` cases.
+- **22-Card Full Lunar Outpost** — Multi-subsystem architecture (`power`, `eclss`, `thermal`, `isru`, `comms`) with rolled-up mass/power budgets built for Semantic Zoom and Pareto exploration.
+- **Robotics Harmonic Actuator Drive** — 48 V FOC inverter + BLDC motor + 100:1 harmonic drive showcasing inline CSV part catalog lookups (`STD-FET`, `PRO-GaN`, `ULTRA-SiC`), correlated `±` tolerances, and affine `°C` junction thermal limits.
 
 ---
 
@@ -71,14 +67,14 @@ Prerequisites: **Rust (stable)** + `wasm32-unknown-unknown` + `wasm-pack`, **Nod
 npm --prefix web ci
 make build
 
-# Run the browser spatial canvas locally (WASM-backed, offline-first)
+# Run the local browser canvas (offline-first)
 make dev
 ```
 
 ### Live Human + Agent Co-Engineering (`manifoldd` + MCP)
 
 ```sh
-# 1. Initialize a portable `.manifold` archive
+# 1. Initialize a portable `.manifold` workspace archive
 ./target/debug/manifold init workspace.manifold --id my-system
 
 # 2. Start the authenticated local daemon (with optional allowlisted compute plugins)
@@ -92,32 +88,68 @@ make dev
   --plugins plugins/registry.json
 ```
 
-When connected to `manifoldd`, agent `prepare_edit` calls stream live to the browser's **Proposal Review Rail** (`Preview`, `Focus`, `Apply`, `Dismiss`) showing structural diffs, semantic `before → after` shifts, and gate transitions, while manual edits in the browser sync bidirectionally back to disk with atomic writes.
+### Export Design Review Reports & BOM Tables
+
+Generate shareable Markdown design review reports or CSV budget/BOM tables directly from any `.manifold` archive (optionally scoped to a specific `--case` or written to `--out`):
+
+```sh
+./target/debug/manifold export workspace.manifold --format md --out design-review.md
+./target/debug/manifold export workspace.manifold --format csv --out budget-table.csv
+```
 
 ---
 
 ## Out-of-Process Compute Plugins (Python SDK)
 
-Wrap any Python / NumPy / SciPy / FEA / CAD function using [`plugins/python-sdk/manifold_plugin.py`](plugins/python-sdk/manifold_plugin.py):
+Wrap any Python, NumPy, SciPy, FEA, or CAD routine with [`plugins/python-sdk/manifold_plugin.py`](plugins/python-sdk/manifold_plugin.py). Plugins run strictly from a human-configured `--plugins <registry.json>` allowlist and return SI-checked scalars, live sweep/transient curves, and optional SVG/PNG visual artifacts.
+
+For example, [`plugins/python-sdk/examples/thermal_transient.py`](plugins/python-sdk/examples/thermal_transient.py) integrates a pulsed RC thermal ODE and returns peak/steady temperatures, a live `T_j_curve` time series, and an inline SVG response plot (alongside structural examples like [`plugins/python-sdk/examples/cantilever_beam.py`](plugins/python-sdk/examples/cantilever_beam.py)):
 
 ```python
-from manifold_plugin import block
+from manifold_plugin import axis_series, block, svg_artifact
 
 @block(
-    id="structural.cantilever_beam",
-    name="Cantilever Beam Deflection & Stress",
-    inputs=[("F", "N"), ("L", "m"), ("E", "Pa"), ("b", "m"), ("h", "m")],
-    outputs=[("delta_max", "m"), ("sigma_max", "Pa")],
+    id="thermal.transient_rc",
+    name="Transient RC Thermal Duty-Cycle Solver",
+    inputs=[("P_pulse", "W"), ("duty", "1"), ("period", "s"), ("R_th", "K/W"), ("C_th", "J/K"), ("T_amb", "degC")],
+    outputs=[("T_peak", "degC"), ("T_steady_avg", "degC"), ("tau_th", "s"), ("T_j_curve", "degC")],
 )
-def solve_beam(inputs, corner):
+def solve_thermal_transient(inputs, _corner):
     ...
+    return {
+        "T_peak": (t_peak, "degC"),
+        "T_steady_avg": (t_steady_avg, "degC"),
+        "tau_th": (tau_th, "s"),
+        "T_j_curve": axis_series(axis="time", x_values=times, values=temps, unit="degC", x_unit="s"),
+        "artifacts": [svg_artifact("thermal_transient.svg", svg)],
+    }
 ```
 
-Test directly with the CLI (every returned output is SI unit-checked and content-hash cached):
+Inspect or test any plugin directly from the CLI:
 
 ```sh
+./target/debug/manifold plugin --describe python3 plugins/python-sdk/examples/thermal_transient.py
 ./target/debug/manifold plugin --describe python3 plugins/python-sdk/examples/cantilever_beam.py
 ```
+
+---
+
+## Architecture & Workspace Layout
+
+Manifold's core engine is written in **Rust** and compiles to both **WebAssembly** (driving a 60–120 fps immediate-mode Canvas2D web workspace kept under a strict `<= 8,000 LOC` TypeScript budget with zero math or solver logic in TS) and a **single native binary** (`manifold`) bundling the CLI, `manifoldd` HTTP+WebSocket daemon, universal 5-tool MCP server (`< 6 KB` schema), and out-of-process plugin host.
+
+| Path | Role |
+| --- | --- |
+| `crates/manifold-units` | 8-component SI dimensional algebra, affine `°C`/`°F` vs `K`, compound unit parser/formatter |
+| `crates/manifold-math` | Expression AST, scientific built-ins, inequality gates, correlated `±` ensemble evaluation |
+| `crates/manifold-protocol` | Canonical `Card + Link + Case` + `CommandBatch` schema (`ts-rs` → `web/src/engine/generated/`) |
+| `crates/manifold-graph` | Atomic `CommandBatch` engine, `Arc`-shared Undo/Redo, Sugiyama auto-layout, `impact_graph`, `.manifold` ZIP I/O |
+| `crates/manifold-eval` | Topological DAG + Tarjan SCC solver, `Sequence` integrator, `prepare_edit`, `explore` (`sweep`, `sensitivity`, `solve_for`, `pareto`) |
+| `crates/manifold-spatial` | R-tree hit testing, marquee queries, and link routing |
+| `crates/manifold-wasm` | `wasm-bindgen` bridge (~0.2 ms scalar / ~1.0 ms 16-draw ensemble eval) |
+| `crates/manifold-cli` | Unified `manifold` binary: `init`, `inspect`, `export`, `prepare`, `apply`, `serve` (`manifoldd`), `mcp`, `plugin` |
+| `web/` | Thin immediate-mode Canvas2D spatial UI (`<= 8,000 LOC` budget, zero math/solver logic in TS) |
+| `plugins/` | Zero-dependency `@block(...)` Python JSON-RPC 2.0 SDK, `registry.json`, and `thermal_transient.py` / `cantilever_beam.py` / `lunar_radiator.py` examples |
 
 ---
 

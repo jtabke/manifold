@@ -10,9 +10,10 @@ pub use ast::{
     MathError, Relation, Statement,
 };
 pub use eval::{
-    evaluate_expr, evaluate_expr_draw, has_uncertainty, solve_lines, solve_lines_draw, Solved,
+    evaluate_expr, evaluate_expr_draw, has_uncertainty, parse_lines, solve_lines, solve_lines_draw,
+    solve_parsed_fast, solve_parsed_fast_draw, FastSolved, ParsedLines, Solved,
 };
-pub use parser::parse_statement;
+pub use parser::{is_comment_or_blank, parse_statement, strip_comment};
 
 #[cfg(test)]
 mod tests {
@@ -283,5 +284,49 @@ mod tests {
         assert!((high.values["R_th"].value - 1.35).abs() < 1e-12);
         assert!((low.values["R_ds"].value - 0.0225).abs() < 1e-12);
         assert!((high.values["R_ds"].value - 0.0275).abs() < 1e-12);
+    }
+
+    #[test]
+    fn inline_and_full_line_comments() {
+        let lines = rows(&[
+            "# Section: Thermal balance",
+            "   // Indented comment",
+            "fn loss(i, r) = i^2 * r # conduction loss",
+            "I = 40 A // RMS current",
+            "R = 25 mOhm # on-resistance",
+            "Q = loss(I, R) // total dissipation",
+            "Q <= 50 W # thermal limit",
+        ]);
+        let solved = solve_lines(&lines, &BTreeMap::new());
+        assert!(solved.errors.is_empty(), "{:?}", solved.errors);
+        assert_eq!(display(solved.values["Q"], None), "40 W");
+        assert!(solved.constraints["6"].pass);
+    }
+
+    #[test]
+    fn user_defined_functions_with_uncertainty_draws() {
+        let lines = rows(&[
+            "fn power(i, r) = i^2 * r",
+            "I = 40 ± 4 A",
+            "R = 25 mOhm ± 10%",
+            "P = power(I, R)",
+            "diff = power(I, R) - P",
+            "P <= 55 W",
+        ]);
+        for draw in 0..10 {
+            let solved = solve_lines_draw(&lines, &BTreeMap::new(), draw, 10, 99);
+            assert!(solved.errors.is_empty(), "draw {draw}: {:?}", solved.errors);
+            // Correlated draw: calling power(I, R) twice yields identical value
+            assert!(solved.values["diff"].value.abs() < 1e-12);
+        }
+        let nom = solve_lines_draw(&lines, &BTreeMap::new(), 0, 10, 99);
+        let low = solve_lines_draw(&lines, &BTreeMap::new(), 1, 10, 99);
+        let high = solve_lines_draw(&lines, &BTreeMap::new(), 2, 10, 99);
+        assert!((nom.values["P"].value - 40.0).abs() < 1e-12);
+        // draw 1: I = 36 A, R = 0.0225 ohm -> P = 36^2 * 0.0225 = 29.16 W
+        assert!((low.values["P"].value - 29.16).abs() < 1e-12);
+        // draw 2: I = 44 A, R = 0.0275 ohm -> P = 44^2 * 0.0275 = 53.24 W
+        assert!((high.values["P"].value - 53.24).abs() < 1e-12);
+        assert!(high.constraints["5"].pass);
     }
 }

@@ -42,6 +42,16 @@ async function boot(): Promise<void> {
       state.doc = state.engine.document();
       state.snap = state.engine.evaluateActive(caseOverride);
       const now = performance.now();
+      if (
+        prevSnap &&
+        state.baselineSnap === null &&
+        !state.blinkActive &&
+        !state.backSolvePreview &&
+        prevSnap.activeCases.join(",") !== state.snap.activeCases.join(",")
+      ) {
+        state.baselineSnap = prevSnap;
+        state.deltaFadeUntil = now + 800;
+      }
       for (const [cid, nextCe] of Object.entries(state.snap.cards)) {
         const prevCe = prevSnap?.cards[cid];
         if (!prevCe || nextCe.gates.length === 0) continue;
@@ -75,17 +85,48 @@ async function boot(): Promise<void> {
           canvas.width = Math.round(w * dpr);
           canvas.height = Math.round(h * dpr);
         }
+        const nowMs = performance.now();
+        let deltaAlpha = 0;
+        let hasActiveDeltaFade = false;
+        if (state.baselineSnap !== null) {
+          if (state.deltaFadeUntil > 0) {
+            const rem = state.deltaFadeUntil - nowMs;
+            if (rem <= 0) {
+              state.baselineSnap = null;
+              state.deltaFadeUntil = 0;
+            } else {
+              deltaAlpha = Math.max(0, Math.min(1, rem / 800));
+              hasActiveDeltaFade = true;
+            }
+          } else {
+            deltaAlpha = 1;
+          }
+        }
         const proposalCardIds = new Set<string>();
+        const proposalGhostRects: { x: number; y: number; width: number; height: number }[] = [];
         for (const p of state.proposalQueue.values()) {
           for (const id of p.diff.addedCards) proposalCardIds.add(id);
           for (const id of p.diff.updatedCards) proposalCardIds.add(id);
           for (const id of p.diff.removedCards) proposalCardIds.add(id);
+          if (state.proposalPreviewActive) {
+            for (const cmd of p.batch.commands) {
+              if (cmd.op === "addCard" && !state.doc.cards[cmd.card.id]) {
+                proposalGhostRects.push(cmd.card.bounds);
+              }
+            }
+          }
         }
         state.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         state.hitRegions = renderCanvas(state.ctx, w, h, {
           doc: state.doc,
           snap: state.snap,
           baselineSnap: state.baselineSnap,
+          deltaAlpha,
+          nowMs,
+          isDragging: state.isDragging,
+          dragGhosts: state.dragGhosts,
+          proposalPreviewActive: state.proposalPreviewActive,
+          proposalGhostRects,
           camera: state.camera,
           theme: state.theme,
           selectedCardIds: state.selectedCardIds,
@@ -108,6 +149,7 @@ async function boot(): Promise<void> {
           alignGuides: state.alignGuides,
           proposalCardIds,
           cardPlots: state.cardPlots,
+          plotCursorX: state.plotCursorX,
           pieMenu: state.pieMenu,
           probe: state.probe,
           scrubLabel: state.scrubLabel,
@@ -115,13 +157,19 @@ async function boot(): Promise<void> {
           showMinimap: state.showMinimap,
         });
         hud.positionSelectionBar();
-        const nowMs = performance.now();
         let hasActiveRipple = false;
         for (const [cid, r] of state.gateFlipRipples.entries()) {
           if (nowMs - r.startMs < 280) hasActiveRipple = true;
           else state.gateFlipRipples.delete(cid);
         }
-        if (hasActiveRipple) state.scheduleDraw();
+        const hasActiveFlowPulse =
+          Object.keys(state.doc.links).length > 0 &&
+          (state.hoveredCardId !== null ||
+            state.selectedCardIds.size > 0 ||
+            state.selectedLinkId !== null ||
+            state.scrubLabel !== null ||
+            state.baselineSnap !== null);
+        if (hasActiveRipple || hasActiveDeltaFade || hasActiveFlowPulse) state.scheduleDraw();
       });
     },
   );

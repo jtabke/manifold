@@ -7,6 +7,10 @@
     "thermal.lunar_radiator": {
       "program": "python3",
       "args": ["plugins/python-sdk/examples/lunar_radiator.py"]
+    },
+    "thermal.transient_rc": {
+      "program": "python3",
+      "args": ["plugins/python-sdk/examples/thermal_transient.py"]
     }
   }
 }

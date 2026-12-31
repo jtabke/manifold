@@ -24,8 +24,30 @@ fn is_valid_ident(s: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Strip inline `# ...` or `// ...` comments from a calculation line.
+pub fn strip_comment(text: &str) -> &str {
+    let hash_pos = text.find('#');
+    let slash_pos = text.find("//");
+    let cut = match (hash_pos, slash_pos) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
+    match cut {
+        Some(idx) => &text[..idx],
+        None => text,
+    }
+}
+
+/// True when a line is empty or consists solely of a `# ...` / `// ...` comment.
+pub fn is_comment_or_blank(text: &str) -> bool {
+    strip_comment(text).trim().is_empty()
+}
+
 fn normalize_source(text: &str) -> String {
-    text.trim()
+    strip_comment(text)
+        .trim()
         .replace('≤', "<=")
         .replace('≥', ">=")
         .replace(":=", "=")

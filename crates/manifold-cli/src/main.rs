@@ -1,6 +1,7 @@
 //! `manifold` — Unified native CLI, `manifoldd` HTTP+WS daemon, MCP server, and Plugin runner.
 
 mod daemon;
+mod export;
 mod mcp;
 mod plugin_host;
 mod storage;
@@ -14,9 +15,63 @@ use manifold_graph::GraphEngine;
 use manifold_protocol::CommandBatch;
 use manifold_units::Quantity;
 
+use crate::export::{export_workspace_with_assets, ExportFormat};
 use crate::mcp::McpContext;
 use crate::plugin_host::{describe_plugin, run_plugin_cached, PluginRegistry};
-use crate::storage::{load_existing, write_file_atomic};
+use crate::storage::write_file_atomic;
+
+const MAX_WORKSPACE_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
+fn is_json_workspace_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+}
+
+/// Transparently load either a `.manifold` ZIP archive or a canonical `.json` workspace
+/// (auto-detected by `.json` extension or leading `{`).
+fn load_workspace(path: &std::path::Path) -> Result<GraphEngine, String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("Cannot open workspace '{}': {e}", path.display()))?;
+    if meta.is_dir() {
+        return Err(format!(
+            "Workspace path '{}' is a directory, expected a .manifold or .json file.",
+            path.display()
+        ));
+    }
+    if meta.len() == 0 {
+        return Err(format!(
+            "Workspace file '{}' is empty (0 bytes).",
+            path.display()
+        ));
+    }
+    if meta.len() > MAX_WORKSPACE_FILE_BYTES {
+        return Err(format!(
+            "Workspace file '{}' ({} bytes) exceeds 256 MiB limit.",
+            path.display(),
+            meta.len()
+        ));
+    }
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("Failed reading '{}': {e}", path.display()))?;
+    if is_json_workspace_path(path) || manifold_graph::is_canonical_json_bytes(&bytes) {
+        GraphEngine::load_canonical_json(&bytes).map_err(|e| e.to_string())
+    } else {
+        GraphEngine::load_archive(&bytes).map_err(|e| e.to_string())
+    }
+}
+
+/// Atomically persist a workspace as canonical JSON when `path` ends with `.json`,
+/// otherwise as a `.manifold` v2 ZIP archive.
+fn save_workspace(eng: &GraphEngine, path: &std::path::Path) -> Result<(), String> {
+    if is_json_workspace_path(path) {
+        let json = eng.save_canonical_json().map_err(|e| e.to_string())?;
+        write_file_atomic(path, json.as_bytes())
+    } else {
+        let bytes = eng.save_archive().map_err(|e| e.to_string())?;
+        write_file_atomic(path, &bytes)
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -31,7 +86,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Create a new `.manifold` archive workspace.
+    /// Create a new `.manifold` archive or `.json` canonical workspace.
     Init {
         file: PathBuf,
         #[arg(long, default_value = "manifold-workspace")]
@@ -39,8 +94,18 @@ enum Commands {
         #[arg(long)]
         force: bool,
     },
-    /// Evaluate and print a structured JSON summary of a `.manifold` workspace.
+    /// Evaluate and print a structured JSON summary of a `.manifold` or `.json` workspace.
     Inspect { file: PathBuf },
+    /// Export an evaluated workspace as Markdown, CSV, canonical JSON, or interactive HTML.
+    Export {
+        file: PathBuf,
+        #[arg(long, value_enum, default_value_t = ExportFormat::Md)]
+        format: ExportFormat,
+        #[arg(long)]
+        case: Option<String>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Stage a CommandBatch JSON file (or inline JSON) and print the Proposal diff without mutating.
     Prepare {
         file: PathBuf,
@@ -95,7 +160,7 @@ enum Commands {
 
 fn load_or_create_for_server(path: &std::path::Path) -> Result<GraphEngine, String> {
     if path.exists() {
-        load_existing(path)
+        load_workspace(path)
     } else {
         eprintln!("Creating new workspace at {}", path.display());
         let eng = GraphEngine::new(
@@ -103,8 +168,7 @@ fn load_or_create_for_server(path: &std::path::Path) -> Result<GraphEngine, Stri
                 .and_then(|s| s.to_str())
                 .unwrap_or("workspace"),
         );
-        let bytes = eng.save_archive().map_err(|e| e.to_string())?;
-        write_file_atomic(path, &bytes)?;
+        save_workspace(&eng, path)?;
         Ok(eng)
     }
 }
@@ -130,12 +194,10 @@ async fn main() {
                 ))
             } else {
                 let eng = GraphEngine::new(id);
-                eng.save_archive()
-                    .map_err(|e| e.to_string())
-                    .and_then(|bytes| write_file_atomic(&file, &bytes))
+                save_workspace(&eng, &file)
             }
         }
-        Commands::Inspect { file } => load_existing(&file).and_then(|eng| {
+        Commands::Inspect { file } => load_workspace(&file).and_then(|eng| {
             let snap = evaluate_document(eng.document(), None);
             println!(
                 "{}",
@@ -147,7 +209,26 @@ async fn main() {
             );
             Ok(())
         }),
-        Commands::Prepare { file, batch } => load_existing(&file).and_then(|eng| {
+        Commands::Export {
+            file,
+            format,
+            case,
+            out,
+        } => load_workspace(&file).and_then(|eng| {
+            let rendered = export_workspace_with_assets(
+                eng.document(),
+                eng.assets(),
+                format,
+                case.as_deref(),
+            )?;
+            if let Some(out_path) = out {
+                write_file_atomic(&out_path, rendered.as_bytes())?;
+            } else {
+                print!("{rendered}");
+            }
+            Ok(())
+        }),
+        Commands::Prepare { file, batch } => load_workspace(&file).and_then(|eng| {
             let b = parse_batch_arg(&batch)?;
             let prop = prepare_edit(&eng, &b);
             println!(
@@ -156,11 +237,10 @@ async fn main() {
             );
             Ok(())
         }),
-        Commands::Apply { file, batch } => load_existing(&file).and_then(|mut eng| {
+        Commands::Apply { file, batch } => load_workspace(&file).and_then(|mut eng| {
             let b = parse_batch_arg(&batch)?;
             let applied = eng.apply_batch(&b).map_err(|e| e.to_string())?;
-            let bytes = eng.save_archive().map_err(|e| e.to_string())?;
-            write_file_atomic(&file, &bytes)?;
+            save_workspace(&eng, &file)?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
@@ -283,6 +363,7 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::export::export_workspace;
     use manifold_protocol::{
         Card, Command, CommandBatch, ModelLayer, PlaneState, Rect, Tab, TabFidelity,
     };
@@ -391,6 +472,103 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bad_plug["result"]["isError"], true);
+
+        // capabilities(topic="explore") lists the 3 new breakthrough actions
+        let cap_exp = mcp::handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                "params": { "name": "capabilities", "arguments": { "topic": "explore" } }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(cap_exp["result"]["isError"], false);
+        let cap_exp_text = cap_exp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(cap_exp_text.contains("feasible_map_2d"));
+        assert!(cap_exp_text.contains("back_solve"));
+        assert!(cap_exp_text.contains("adversarial_stress"));
+
+        // Apply a 2-knob card with uncertainty and test all 3 new MCP explore actions
+        let apply_batch = CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add test thermal card".into()),
+            commands: vec![Command::AddCard {
+                card: Card {
+                    id: "c1".into(),
+                    name: "Radiator".into(),
+                    revision: 0,
+                    bounds: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 240.0,
+                        height: 120.0,
+                    },
+                    planes: [
+                        PlaneState { visible: true, opacity: 1.0 },
+                        PlaneState { visible: true, opacity: 1.0 },
+                        PlaneState { visible: true, opacity: 1.0 },
+                    ],
+                    tags: vec!["thermal".into()],
+                    muted: false,
+                    count: 2.0,
+                    active_count: None,
+                    parent_id: None,
+                    visual: None,
+                    model: Some(ModelLayer {
+                        tabs: vec![Tab {
+                            id: "default".into(),
+                            name: "Default".into(),
+                            fidelity: TabFidelity::Equations,
+                            lines: vec![
+                                "Q = 100 ± 10 W".into(),
+                                "R_th = 0.9 K/W".into(),
+                                "T_amb = 25 °C".into(),
+                                "T_j = T_amb + Q * R_th".into(),
+                                "T_j <= 100 °C".into(),
+                            ],
+                            note: None,
+                        }],
+                        active_tab: "default".into(),
+                        symbols: BTreeMap::new(),
+                        iterative: false,
+                    }),
+                    data: None,
+                    markup: vec![],
+                    metadata: BTreeMap::new(),
+                },
+                alias: None,
+            }],
+        };
+        let apply_resp = mcp::handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                "params": { "name": "prepare_edit", "arguments": { "batch": apply_batch, "apply": true } }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(apply_resp["result"]["isError"], false);
+
+        for (req_id, action, extra) in [
+            (7, "feasible_map_2d", json!({ "resolution": 7 })),
+            (8, "back_solve", json!({ "targetMarginPct": 2.0 })),
+            (9, "adversarial_stress", json!({})),
+        ] {
+            let mut arguments = extra;
+            arguments
+                .as_object_mut()
+                .unwrap()
+                .insert("action".into(), json!(action));
+            let r = mcp::handle_mcp_request(
+                &json!({
+                    "jsonrpc": "2.0", "id": req_id, "method": "tools/call",
+                    "params": { "name": "explore", "arguments": arguments }
+                }),
+                &mut ctx,
+            )
+            .unwrap();
+            assert_eq!(r["result"]["isError"], false, "action {action} failed: {r}");
+        }
     }
 
     #[test]
@@ -581,5 +759,610 @@ mod tests {
         assert!(insp2_json.get("pendingPlugins").is_none());
         assert_eq!(insp2_json["passingGates"], 1);
         assert_eq!(insp2_json["totalGates"], 1);
+    }
+
+    #[test]
+    fn mcp_capabilities_have_zero_schema_drift_and_examples_deserialize() {
+        let mut ctx = McpContext::new(GraphEngine::new("schema-check"), None);
+        let forbidden = [
+            "@alias",
+            "@reactor",
+            "@bus",
+            "\"mode\":\"overlay\"",
+            "\"mode\": \"overlay\"",
+            "free|sacred|bound",
+            "mass|power|cost|volume",
+        ];
+
+        for topic in ["commands", "card", "link", "case", "explore"] {
+            let resp = mcp::handle_mcp_request(
+                &json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": "capabilities", "arguments": { "topic": topic } }
+                }),
+                &mut ctx,
+            )
+            .unwrap();
+            assert_eq!(resp["result"]["isError"], false, "topic {topic} errored");
+            let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+            for bad in forbidden {
+                assert!(
+                    !text.contains(bad),
+                    "capabilities(topic={topic}) contains outdated schema token '{bad}': {text}"
+                );
+            }
+
+            let parsed: serde_json::Value = serde_json::from_str(text).unwrap();
+            if matches!(topic, "card" | "link" | "case") {
+                let example = parsed
+                    .get("example")
+                    .unwrap_or_else(|| panic!("topic '{topic}' missing example"));
+                let _cmd: Command = serde_json::from_value(example.clone()).unwrap_or_else(|e| {
+                    panic!("topic '{topic}' example failed to deserialize into Command: {e}\n{example}")
+                });
+            }
+            if topic == "commands" {
+                assert!(text.contains("$alias"), "commands topic must document $alias");
+            }
+            if topic == "card" {
+                let sm = &parsed["symbolMeta"];
+                assert_eq!(sm["lock"], "tunable|sacred");
+                assert_eq!(sm["rollup"], "sum|max|min");
+                assert_eq!(sm["scaleBy"], "none|installedCount|activeCount");
+            }
+            if topic == "link" {
+                assert!(text.contains("$reactor"));
+                assert!(text.contains("$bus"));
+            }
+            if topic == "case" {
+                assert_eq!(parsed["example"]["case"]["kind"]["kind"], "overlay");
+                assert!(parsed["example"]["case"]["overrides"].is_object());
+            }
+        }
+    }
+
+    #[test]
+    fn mcp_sweep_output_filter_matches_middle_dot_separator() {
+        let mut eng = GraphEngine::new("sweep-filter");
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add sweep test card".into()),
+            commands: vec![Command::AddCard {
+                alias: None,
+                card: Card {
+                    id: "c1".into(),
+                    name: "Drive".into(),
+                    parent_id: None,
+                    revision: 0,
+                    bounds: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 240.0,
+                        height: 120.0,
+                    },
+                    planes: [
+                        PlaneState { visible: true, opacity: 1.0 },
+                        PlaneState { visible: true, opacity: 1.0 },
+                        PlaneState { visible: true, opacity: 1.0 },
+                    ],
+                    tags: vec![],
+                    muted: false,
+                    count: 1.0,
+                    active_count: None,
+                    visual: None,
+                    model: Some(ModelLayer {
+                        tabs: vec![Tab {
+                            id: "default".into(),
+                            name: "Default".into(),
+                            fidelity: TabFidelity::Equations,
+                            lines: vec![
+                                "I = 10 A".into(),
+                                "R = 0.5 ohm".into(),
+                                "P_loss = I^2 * R".into(),
+                            ],
+                            note: None,
+                        }],
+                        active_tab: "default".into(),
+                        symbols: BTreeMap::new(),
+                        iterative: false,
+                    }),
+                    data: None,
+                    markup: vec![],
+                    metadata: BTreeMap::new(),
+                },
+            }],
+        })
+        .unwrap();
+
+        let mut ctx = McpContext::new(eng, None);
+        let resp = mcp::handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                "params": {
+                    "name": "explore",
+                    "arguments": {
+                        "action": "sweep",
+                        "cardId": "c1",
+                        "symbol": "I",
+                        "min": 5.0,
+                        "max": 15.0,
+                        "steps": 5,
+                        "outputs": ["P_loss"]
+                    }
+                }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(resp["result"]["isError"], false);
+        let val: serde_json::Value =
+            serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let series = val["series"].as_object().unwrap();
+        assert_eq!(series.len(), 1, "expected only P_loss series, got: {series:?}");
+        assert!(series.contains_key("Drive · P_loss"));
+    }
+
+    #[test]
+    fn export_markdown_and_csv_include_summary_budgets_gates_and_case_filter() {
+        use manifold_protocol::{
+            Case, CaseKind, CaseStatus, MultiplicityScale, RollupKind, SymbolLock, SymbolMeta,
+        };
+
+        let mut eng = GraphEngine::new("export-demo");
+        let mut syms_a = BTreeMap::new();
+        syms_a.insert(
+            "mass_unit".into(),
+            SymbolMeta {
+                unit: Some("kg".into()),
+                rollup: Some(RollupKind::Sum),
+                bus_op: None,
+                scale_by: MultiplicityScale::InstalledCount,
+                lock: SymbolLock::Sacred,
+                provenance: None,
+            },
+        );
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: Some("Build export test workspace".into()),
+            commands: vec![
+                Command::AddCard {
+                    alias: None,
+                    card: Card {
+                        id: "c1".into(),
+                        name: "Power Module".into(),
+                        parent_id: None,
+                        revision: 0,
+                        bounds: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 240.0,
+                            height: 120.0,
+                        },
+                        planes: [
+                            PlaneState { visible: true, opacity: 1.0 },
+                            PlaneState { visible: true, opacity: 1.0 },
+                            PlaneState { visible: true, opacity: 1.0 },
+                        ],
+                        tags: vec!["electrical".into()],
+                        muted: false,
+                        count: 2.0,
+                        active_count: Some(2.0),
+                        visual: None,
+                        model: Some(ModelLayer {
+                            tabs: vec![Tab {
+                                id: "default".into(),
+                                name: "Default".into(),
+                                fidelity: TabFidelity::Equations,
+                                lines: vec![
+                                    "mass_unit = 4.5 kg".into(),
+                                    "P = 200 W".into(),
+                                    "P <= 250 W".into(),
+                                ],
+                                note: None,
+                            }],
+                            active_tab: "default".into(),
+                            symbols: syms_a,
+                            iterative: false,
+                        }),
+                        data: None,
+                        markup: vec![],
+                        metadata: BTreeMap::new(),
+                    },
+                },
+                Command::UpsertCase {
+                    case: Case {
+                        id: "overload".into(),
+                        name: "Overload Corner".into(),
+                        status: CaseStatus::Draft,
+                        author: None,
+                        kind: CaseKind::Overlay,
+                        overrides: BTreeMap::from([("c1.P".into(), "300 W".into())]),
+                        tab_selections: BTreeMap::new(),
+                        muted_cards: vec![],
+                        active_counts: BTreeMap::new(),
+                        added_cards: vec![],
+                        added_links: vec![],
+                    },
+                },
+            ],
+        })
+        .unwrap();
+
+        // Markdown export on nominal active case
+        let md = export_workspace(eng.document(), ExportFormat::Md, None).unwrap();
+        assert!(md.contains("# Manifold Design Review Report: export-demo"));
+        assert!(md.contains("## Workspace Summary"));
+        assert!(md.contains("## Cases"));
+        assert!(md.contains("## Rolled-Up Budgets"));
+        assert!(md.contains("## Gates & Margins"));
+        assert!(md.contains("Power Module"));
+        assert!(md.contains("**PASS**"));
+        assert!(md.contains("sacred"), "md output:\n{md}");
+
+        // Markdown export on overload case shows FAIL
+        let md_ov = export_workspace(eng.document(), ExportFormat::Md, Some("overload")).unwrap();
+        assert!(md_ov.contains("**FAIL**"));
+
+        // CSV export on nominal case
+        let csv = export_workspace(eng.document(), ExportFormat::Csv, None).unwrap();
+        let lines: Vec<&str> = csv.lines().collect();
+        assert_eq!(
+            lines[0],
+            "card_id,card_name,tags,muted,entry_type,symbol,value,unit,formatted,pass,margin_pct,rollup,lock"
+        );
+        assert!(csv.contains("c1,Power Module,electrical,false,symbol,mass_unit,"));
+        assert!(csv.contains(",sum,sacred"));
+        assert!(csv.contains("c1,Power Module,electrical,false,gate,P <= 250 W,"));
+        assert!(csv.contains(",true,"));
+
+        // Unknown case produces an explicit error
+        assert!(export_workspace(eng.document(), ExportFormat::Csv, Some("no-such-case")).is_err());
+    }
+
+    #[test]
+    fn canonical_json_cli_export_and_transparent_load_save_roundtrip() {
+        let mut eng = GraphEngine::new("cli-json-demo");
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add test card".into()),
+            commands: vec![Command::AddCard {
+                alias: None,
+                card: Card {
+                    id: "c1".into(),
+                    name: "Controller".into(),
+                    parent_id: None,
+                    revision: 0,
+                    bounds: Rect {
+                        x: 20.0,
+                        y: 30.0,
+                        width: 240.0,
+                        height: 120.0,
+                    },
+                    planes: [
+                        PlaneState { visible: true, opacity: 1.0 },
+                        PlaneState { visible: true, opacity: 1.0 },
+                        PlaneState { visible: true, opacity: 1.0 },
+                    ],
+                    tags: vec!["avionics".into()],
+                    muted: false,
+                    count: 1.0,
+                    active_count: None,
+                    visual: None,
+                    model: Some(ModelLayer {
+                        tabs: vec![Tab {
+                            id: "default".into(),
+                            name: "Default".into(),
+                            fidelity: TabFidelity::Equations,
+                            lines: vec!["V = 28 V".into(), "I = 2 A".into(), "P = V * I".into()],
+                            note: None,
+                        }],
+                        active_tab: "default".into(),
+                        symbols: BTreeMap::new(),
+                        iterative: false,
+                    }),
+                    data: None,
+                    markup: vec![],
+                    metadata: BTreeMap::new(),
+                },
+            }],
+        })
+        .unwrap();
+
+        // Export to canonical JSON format
+        let exported = export_workspace_with_assets(
+            eng.document(),
+            eng.assets(),
+            ExportFormat::Json,
+            None,
+        )
+        .unwrap();
+        assert!(exported.ends_with('\n'));
+        assert!(exported.contains("\"format\": \"manifold-json-v2\""));
+
+        // Save to a temp .manifold.json path, load transparently, and evaluate (inspect)
+        let tmp_dir = std::env::temp_dir();
+        let pid = std::process::id();
+        let json_path = tmp_dir.join(format!("manifold-test-{pid}.manifold.json"));
+        let zip_path = tmp_dir.join(format!("manifold-test-{pid}.manifold"));
+        let noext_json_path = tmp_dir.join(format!("manifold-test-{pid}-autodetect"));
+
+        save_workspace(&eng, &json_path).unwrap();
+        let raw_json = std::fs::read_to_string(&json_path).unwrap();
+        assert_eq!(raw_json, exported);
+
+        let loaded_json = load_workspace(&json_path).unwrap();
+        assert_eq!(loaded_json.document(), eng.document());
+        let snap = evaluate_document(loaded_json.document(), None);
+        assert!(snap.cards["c1"].symbols.contains_key("P"));
+
+        // Auto-detect leading '{' even without a .json extension
+        write_file_atomic(&noext_json_path, exported.as_bytes()).unwrap();
+        let loaded_auto = load_workspace(&noext_json_path).unwrap();
+        assert_eq!(loaded_auto.document(), eng.document());
+
+        // ZIP path still saves/loads binary archive transparently
+        save_workspace(&eng, &zip_path).unwrap();
+        let loaded_zip = load_workspace(&zip_path).unwrap();
+        assert_eq!(loaded_zip.document(), eng.document());
+
+        let _ = std::fs::remove_file(&json_path);
+        let _ = std::fs::remove_file(&zip_path);
+        let _ = std::fs::remove_file(&noext_json_path);
+    }
+
+    #[test]
+    fn export_html_self_contained_topology_budgets_gates_and_xss_escaping() {
+        use manifold_protocol::{
+            Case, CaseKind, CaseStatus, Link, LinkAnchor, LinkKind, MultiplicityScale, RollupKind,
+            SymbolLock, SymbolMeta,
+        };
+
+        let xss_payload = "</script><script>alert('xss')</script>";
+        let mut eng = GraphEngine::new(format!("review-{xss_payload}"));
+        let mut syms = BTreeMap::new();
+        syms.insert(
+            "m".into(),
+            SymbolMeta {
+                unit: Some("kg".into()),
+                rollup: Some(RollupKind::Sum),
+                bus_op: None,
+                scale_by: MultiplicityScale::InstalledCount,
+                lock: SymbolLock::Sacred,
+                provenance: None,
+            },
+        );
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: Some("Build HTML export test workspace".into()),
+            commands: vec![
+                Command::AddCard {
+                    alias: None,
+                    card: Card {
+                        id: "c1".into(),
+                        name: format!("Source <img src=x onerror=alert(1)> {xss_payload}"),
+                        parent_id: None,
+                        revision: 0,
+                        bounds: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 240.0,
+                            height: 120.0,
+                        },
+                        planes: [
+                            PlaneState { visible: true, opacity: 1.0 },
+                            PlaneState { visible: true, opacity: 1.0 },
+                            PlaneState { visible: true, opacity: 1.0 },
+                        ],
+                        tags: vec!["sub-a".into(), "<script>tag</script>".into()],
+                        muted: false,
+                        count: 2.0,
+                        active_count: Some(2.0),
+                        visual: None,
+                        model: Some(ModelLayer {
+                            tabs: vec![Tab {
+                                id: "default".into(),
+                                name: "Default".into(),
+                                fidelity: TabFidelity::Equations,
+                                lines: vec![
+                                    "m = 5 kg".into(),
+                                    "P_out = 100 W".into(),
+                                    "P_out >= 80 W".into(),
+                                ],
+                                note: None,
+                            }],
+                            active_tab: "default".into(),
+                            symbols: syms,
+                            iterative: false,
+                        }),
+                        data: None,
+                        markup: vec![],
+                        metadata: BTreeMap::new(),
+                    },
+                },
+                Command::AddCard {
+                    alias: None,
+                    card: Card {
+                        id: "c2".into(),
+                        name: "Load Stage".into(),
+                        parent_id: None,
+                        revision: 0,
+                        bounds: Rect {
+                            x: 340.0,
+                            y: 20.0,
+                            width: 240.0,
+                            height: 120.0,
+                        },
+                        planes: [
+                            PlaneState { visible: true, opacity: 1.0 },
+                            PlaneState { visible: true, opacity: 1.0 },
+                            PlaneState { visible: true, opacity: 1.0 },
+                        ],
+                        tags: vec!["sub-b".into()],
+                        muted: false,
+                        count: 1.0,
+                        active_count: None,
+                        visual: None,
+                        model: Some(ModelLayer {
+                            tabs: vec![Tab {
+                                id: "default".into(),
+                                name: "Default".into(),
+                                fidelity: TabFidelity::Equations,
+                                lines: vec!["P_in <= 90 W".into()],
+                                note: None,
+                            }],
+                            active_tab: "default".into(),
+                            symbols: BTreeMap::new(),
+                            iterative: false,
+                        }),
+                        data: None,
+                        markup: vec![],
+                        metadata: BTreeMap::new(),
+                    },
+                },
+                Command::AddLink {
+                    alias: None,
+                    link: Link {
+                        id: "l1".into(),
+                        from: LinkAnchor::Symbol {
+                            card_id: "c1".into(),
+                            symbol: "P_out".into(),
+                        },
+                        to: LinkAnchor::Symbol {
+                            card_id: "c2".into(),
+                            symbol: "P_in".into(),
+                        },
+                        kind: LinkKind::Flow {
+                            label: Some("bus".into()),
+                        },
+                        muted: false,
+                        waypoints: vec![],
+                    },
+                },
+                Command::UpsertCase {
+                    case: Case {
+                        id: "derated".into(),
+                        name: "Derated Mode".into(),
+                        status: CaseStatus::Draft,
+                        author: None,
+                        kind: CaseKind::Overlay,
+                        overrides: BTreeMap::from([("c1.P_out".into(), "85 W".into())]),
+                        tab_selections: BTreeMap::new(),
+                        muted_cards: vec![],
+                        active_counts: BTreeMap::new(),
+                        added_cards: vec![],
+                        added_links: vec![],
+                    },
+                },
+            ],
+        })
+        .unwrap();
+
+        let html = export_workspace(eng.document(), ExportFormat::Html, None).unwrap();
+
+        // 1. Self-contained valid HTML with dark/light Studio Slate CSS and zero external URLs
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("@media (prefers-color-scheme: light)"));
+        assert!(!html.contains("http://"));
+        assert!(!html.contains("https://"));
+
+        // 2. Strict XSS escaping in both SSR HTML and embedded JSON script tag
+        assert!(
+            !html.contains(xss_payload),
+            "raw XSS payload must never appear unescaped in HTML output"
+        );
+        assert!(!html.contains("<script>alert('xss')</script>"));
+        assert!(!html.contains("<img src=x onerror=alert(1)>"));
+        assert!(html.contains("&lt;/script&gt;&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"));
+        assert!(html.contains("\\u003c/script\\u003e"));
+
+        // 3. Inline SVG topology + directional flow link + budget table + case switcher + gates
+        assert!(html.contains("<svg id=\"topology-svg\""));
+        assert!(html.contains("class=\"topo-link flow\""));
+        assert!(html.contains("class=\"topo-node state-pass\""));
+        assert!(html.contains("class=\"topo-node state-fail\""));
+        assert!(html.contains("Rolled-Up Budget Comparison"));
+        assert!(html.contains("Derated Mode"));
+        assert!(html.contains("Failing Gates"));
+        assert!(html.contains("PASS"));
+        assert!(html.contains("FAIL"));
+    }
+
+    #[test]
+    fn thermal_transient_python_plugin_returns_axis_series_svg_and_warnings() {
+        let registry_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/registry.json");
+        let reg = PluginRegistry::load_file(&registry_path).expect("load registry.json");
+        assert!(
+            reg.get("thermal.transient_rc").is_some(),
+            "thermal.transient_rc must be registered in plugins/registry.json"
+        );
+
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/python-sdk/examples/thermal_transient.py");
+        let args = vec![script.to_string_lossy().to_string()];
+
+        // 1. Describe
+        let manifest = describe_plugin("python3", &args).expect("describe thermal_transient");
+        assert_eq!(manifest.id, "thermal.transient_rc");
+        assert_eq!(manifest.inputs.len(), 6);
+        assert_eq!(manifest.outputs.len(), 4);
+
+        // 2. Evaluate with T_amb in degC and a large tau_th so steady-state warning fires
+        let mut inputs = BTreeMap::new();
+        inputs.insert("P_pulse".into(), Quantity::from_unit(120.0, "W").unwrap());
+        inputs.insert("duty".into(), Quantity::from_unit(0.4, "1").unwrap());
+        inputs.insert("period".into(), Quantity::from_unit(10.0, "s").unwrap());
+        inputs.insert("R_th".into(), Quantity::from_unit(0.8, "K/W").unwrap());
+        inputs.insert("C_th".into(), Quantity::from_unit(25.0, "J/K").unwrap());
+        inputs.insert("T_amb".into(), Quantity::from_unit(25.0, "degC").unwrap());
+
+        let mut cache = PluginResultStore::new();
+        let (_hash, resp, hit) = run_plugin_cached(
+            "python3",
+            &args,
+            "thermal.transient_rc",
+            "nominal",
+            &inputs,
+            5_000,
+            &mut cache,
+        )
+        .expect("evaluate thermal_transient");
+        assert!(!hit);
+
+        // Scalars present and physically reasonable (T_peak > T_amb = 25 C)
+        match resp.outputs.get("T_peak") {
+            Some(manifold_protocol::Value::Scalar { value, unit, .. }) => {
+                assert_eq!(unit, "degC");
+                assert!(*value > 40.0 && *value < 150.0, "unexpected T_peak={value}");
+            }
+            other => panic!("expected scalar T_peak, got {other:?}"),
+        }
+        // AxisSeries present with 201 points
+        match resp.outputs.get("T_j_curve") {
+            Some(manifold_protocol::Value::AxisSeries {
+                axis,
+                x_unit,
+                x_values,
+                values,
+                unit,
+                ..
+            }) => {
+                assert_eq!(axis, "time");
+                assert_eq!(x_unit.as_deref(), Some("s"));
+                assert_eq!(unit, "degC");
+                assert_eq!(x_values.len(), 201);
+                assert_eq!(values.len(), 201);
+            }
+            other => panic!("expected AxisSeries T_j_curve, got {other:?}"),
+        }
+        // SVG artifact validated by plugin_host security gate
+        assert_eq!(resp.artifacts.len(), 1);
+        assert_eq!(resp.artifacts[0].mime, "image/svg+xml");
+        assert_eq!(resp.artifacts[0].name, "thermal_transient.svg");
+        // Warning triggered because 5 * 10s = 50s < 3 * (0.8 * 25) = 60s
+        assert!(
+            !resp.warnings.is_empty(),
+            "expected transient steady-state warning"
+        );
     }
 }

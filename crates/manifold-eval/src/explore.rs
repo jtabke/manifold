@@ -1,15 +1,23 @@
 //! Exploratory engineering queries (`sweep`, `sensitivity`, `solve_for`) over `Card + Link + Case`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
-use manifold_math::{is_quantity_literal, parse_statement, Relation};
-use manifold_protocol::{
-    Case, CaseId, CaseKind, CaseStatus, Document, GoalSeekResult, ParetoCandidate, ParetoResult,
-    SensitivityEntry, ShadowPriceDriver, SweepResult, Value,
+use manifold_math::{
+    evaluate_expr_draw, has_uncertainty, is_quantity_literal, parse_statement, Relation,
 };
-use manifold_units::{display, reading_unit, Quantity};
+use manifold_protocol::{
+    AdversarialStressResult, BackSolveAdjustment, BackSolveResult, CalibrateResidual,
+    CalibrateResult, CalibrateTarget, Card, CardId, Case, CaseId, CaseKind, CaseStatus, Document,
+    FeasibleMap2DResult, GateRef, GoalSeekResult, LinkKind, MultiplicityScale, ParetoCandidate,
+    ParetoResult, RollupKind, SensitivityEntry, ShadowPriceDriver, StressScenario,
+    StressScenarioKind, SweepResult, SymbolLock, Value,
+};
+use manifold_units::{display, reading_unit, Dimension, Quantity};
 
-use crate::{evaluate_core, PluginResultStore};
+use crate::{
+    active_tab_for_card, evaluate_core, merge_cases, FastEvalContext, FastEvalOut,
+    MergedCaseOverlay, PluginResultStore,
+};
 
 /// 1D parameter sweep for live `ViewKind::Plot` curves.
 pub fn sweep(
@@ -125,12 +133,13 @@ pub fn sensitivity(
         base_target.value
     };
 
+    let overlay = merge_cases(doc, active);
     let mut entries = Vec::new();
     for (cid, card) in &doc.cards {
-        let Some(model) = &card.model else {
+        if card.muted || overlay.muted_cards.contains(cid) {
             continue;
-        };
-        let Some(tab) = model.tabs.iter().find(|t| t.id == model.active_tab) else {
+        }
+        let Some((_, tab)) = active_tab_for_card(card, &overlay) else {
             continue;
         };
         for line in &tab.lines {
@@ -152,7 +161,11 @@ pub fn sensitivity(
                 continue;
             };
             let x0 = if q0.absolute { q0.value - 273.15 } else { q0.value };
-            let h = (x0.abs() * 0.005).max(1e-6);
+            let h = if x0.abs() > 1e-30 {
+                x0.abs() * 0.005
+            } else {
+                1e-6
+            };
 
             let eval_at = |x: f64| -> Option<f64> {
                 let mut ov = BTreeMap::new();
@@ -177,14 +190,17 @@ pub fn sensitivity(
                 continue;
             };
             let derivative = (y_plus - y_minus) / (2.0 * h);
-            if !derivative.is_finite() || derivative.abs() < 1e-12 {
-                continue;
-            }
-            let elasticity = if y0.abs() > 1e-12 {
+            let elasticity = if y0.abs() > 1e-30 && x0.abs() > 1e-30 {
                 derivative * (x0 / y0)
             } else {
                 derivative
             };
+            if !derivative.is_finite()
+                || !elasticity.is_finite()
+                || (derivative.abs() < 1e-30 && elasticity.abs() < 1e-12)
+            {
+                continue;
+            }
             entries.push(SensitivityEntry {
                 input_card_id: cid.clone(),
                 input_symbol: stmt.name,
@@ -235,12 +251,19 @@ pub fn solve_for(
         };
     };
 
+    let overlay = merge_cases(doc, active);
     let gate_line = doc
         .cards
         .get(gate_card_id)
-        .and_then(|c| c.model.as_ref())
-        .and_then(|m| m.tabs.iter().find(|t| t.id == m.active_tab))
-        .and_then(|t| t.lines.get(gate_line_idx as usize))
+        .or_else(|| {
+            overlay
+                .added_cards
+                .iter()
+                .rev()
+                .find(|c| c.id == gate_card_id)
+        })
+        .and_then(|c| active_tab_for_card(c, &overlay))
+        .and_then(|(_, t)| t.lines.get(gate_line_idx as usize))
         .cloned();
     let Some(raw_gate) = gate_line else {
         return GoalSeekResult {
@@ -420,7 +443,7 @@ pub fn pareto_explore_with_plugins(
         .or_else(|| available_objectives.first().cloned())
         .unwrap_or_else(|| "total".to_string());
 
-    // Determine canonical reading unit of the chosen objective from baseline
+    // Determine canonical reading unit and rollup mode of the chosen objective from baseline
     let mut obj_dim = manifold_units::Dimension::SCALAR;
     let mut obj_unit = String::new();
     for val_map in base_eval.raw_card_values.values() {
@@ -430,6 +453,13 @@ pub fn pareto_explore_with_plugins(
             break;
         }
     }
+    let obj_rollup = doc
+        .cards
+        .values()
+        .filter_map(|c| c.model.as_ref())
+        .filter_map(|m| m.symbols.get(&obj_sym))
+        .find_map(|s| s.rollup)
+        .unwrap_or(RollupKind::Sum);
 
     let eval_overlay = |id: String,
                         summary: String,
@@ -470,9 +500,11 @@ pub fn pareto_explore_with_plugins(
             worst_margin = 0.0;
         }
 
-        // Domain-agnostic objective aggregation across non-muted cards
-        let mut obj_sum = 0.0;
+        // Domain-agnostic objective aggregation across non-muted cards, respecting SymbolMeta.rollup
+        // and avoiding double-scaling when SymbolMeta.scale_by already scaled the symbol.
+        let mut obj_acc: Option<f64> = None;
         let mut found_dim = obj_dim;
+        let mut found_abs = false;
         for (cid, val_map) in &ev.raw_card_values {
             if muted_cards.contains(cid) || doc.cards.get(cid).map(|c| c.muted).unwrap_or(false) {
                 continue;
@@ -480,21 +512,43 @@ pub fn pareto_explore_with_plugins(
             if let Some(&q) = val_map.get(&obj_sym) {
                 if q.value.is_finite() {
                     found_dim = q.dimension;
-                    let installed = doc.cards.get(cid).map(|c| c.count.max(1.0)).unwrap_or(1.0);
-                    let active_c = active_counts.get(cid).copied().unwrap_or(installed);
-                    let scale = if active_c > installed {
-                        active_c / installed
+                    found_abs = q.absolute;
+                    let card_opt = doc.cards.get(cid);
+                    let scale_by = card_opt
+                        .and_then(|c| c.model.as_ref())
+                        .and_then(|m| m.symbols.get(&obj_sym))
+                        .map(|s| s.scale_by)
+                        .unwrap_or(MultiplicityScale::None);
+                    // Only scale InstalledCount symbols when Family B probes active_c > installed;
+                    // ActiveCount symbols were already scaled by evaluate_core, and None symbols
+                    // explicitly opted out of multiplicity scaling.
+                    let val = if !q.absolute && scale_by == MultiplicityScale::InstalledCount {
+                        let installed = card_opt.map(|c| c.count.max(1.0)).unwrap_or(1.0);
+                        let active_c = active_counts.get(cid).copied().unwrap_or(installed);
+                        if active_c > installed {
+                            q.value * (active_c / installed)
+                        } else {
+                            q.value
+                        }
                     } else {
-                        1.0
+                        q.value
                     };
-                    obj_sum += q.value * scale;
+                    obj_acc = Some(match (obj_rollup, obj_acc) {
+                        (RollupKind::Sum, None) => val,
+                        (RollupKind::Sum, Some(prev)) => prev + val,
+                        (RollupKind::Max, None) => val,
+                        (RollupKind::Max, Some(prev)) => prev.max(val),
+                        (RollupKind::Min, None) => val,
+                        (RollupKind::Min, Some(prev)) => prev.min(val),
+                    });
                 }
             }
         }
+        let obj_val = obj_acc.unwrap_or(0.0);
         let obj_qty = Quantity {
-            value: obj_sum,
+            value: obj_val,
             dimension: found_dim,
-            absolute: false,
+            absolute: found_abs && obj_rollup != RollupKind::Sum,
         };
 
         ParetoCandidate {
@@ -504,7 +558,7 @@ pub fn pareto_explore_with_plugins(
             passing_gates: ev.snapshot.passing_gates,
             total_gates: ev.snapshot.total_gates,
             worst_margin_pct: (worst_margin * 10.0).round() / 10.0,
-            objective_value: (obj_sum * 100.0).round() / 100.0,
+            objective_value: (obj_val * 100.0).round() / 100.0,
             objective_formatted: display(obj_qty, None),
             overrides,
             tab_selections,
@@ -524,6 +578,7 @@ pub fn pareto_explore_with_plugins(
 
     // 1. Discover shadow-price drivers FIRST (guides continuous tunable knob exploration!)
     let mut binding_targets: Vec<(String, String, f64)> = Vec::new();
+    let mut all_gate_targets: Vec<(String, String, f64)> = Vec::new();
     for (cid, ce) in &base_eval.snapshot.cards {
         if let Some(worst_g) = ce.gates.iter().min_by(|a, b| {
             a.margin_pct
@@ -532,24 +587,28 @@ pub fn pareto_explore_with_plugins(
                 .unwrap_or(std::cmp::Ordering::Equal)
         }) {
             let m = worst_g.margin_pct.unwrap_or(0.0);
-            if !worst_g.pass || m < 15.0 {
-                let gate_sym = manifold_math::parse_statement(&worst_g.raw)
-                    .ok()
-                    .and_then(|stmt| {
-                        if ce.symbols.contains_key(&stmt.name) {
-                            Some(stmt.name)
-                        } else {
-                            manifold_math::references(&stmt.expression)
-                                .into_iter()
-                                .find(|s| ce.symbols.contains_key(s))
-                        }
-                    })
-                    .or_else(|| ce.symbols.keys().next().cloned());
-                if let Some(sym) = gate_sym {
-                    binding_targets.push((cid.clone(), sym, m));
+            let gate_sym = manifold_math::parse_statement(&worst_g.raw)
+                .ok()
+                .and_then(|stmt| {
+                    if ce.symbols.contains_key(&stmt.name) {
+                        Some(stmt.name)
+                    } else {
+                        manifold_math::references(&stmt.expression)
+                            .into_iter()
+                            .find(|s| ce.symbols.contains_key(s))
+                    }
+                })
+                .or_else(|| ce.symbols.keys().next().cloned());
+            if let Some(sym) = gate_sym {
+                if !worst_g.pass || m < 15.0 {
+                    binding_targets.push((cid.clone(), sym.clone(), m));
                 }
+                all_gate_targets.push((cid.clone(), sym, m));
             }
         }
+    }
+    if binding_targets.is_empty() {
+        binding_targets = all_gate_targets;
     }
     binding_targets.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
     binding_targets.truncate(3);
@@ -711,8 +770,10 @@ pub fn pareto_explore_with_plugins(
         cid_seq += 1;
     }
 
-    // Family D: Continuous tunable scalar knobs (top shadow-price drivers scaled 0.85x, 1.15x, 1.30x)
-    for drv in shadow_prices.iter().take(3) {
+    // Family D: Continuous tunable scalar knobs (up to 5 top shadow-price drivers across 6 steps
+    // + 2-knob combinations of top 2 drivers, deduplicated cleanly by override map).
+    let mut tunable_drivers: Vec<(&ShadowPriceDriver, Quantity)> = Vec::new();
+    for drv in shadow_prices.iter().take(5) {
         let is_sacred = doc
             .cards
             .get(&drv.card_id)
@@ -728,19 +789,65 @@ pub fn pareto_explore_with_plugins(
             .get(&drv.card_id)
             .and_then(|m| m.get(&drv.symbol))
         {
-            if q.value.is_finite() && q.value.abs() > 1e-9 && !q.absolute {
-                for &mult in &[0.85_f64, 1.15, 1.30] {
-                    let scaled = Quantity {
-                        value: q.value * mult,
-                        dimension: q.dimension,
-                        absolute: false,
-                    };
-                    let expr = display(scaled, None);
-                    let mut ov = BTreeMap::new();
-                    ov.insert(format!("{}.{}", drv.card_id, drv.symbol), expr.clone());
+            if q.value.is_finite() && q.value.abs() > 1e-30 && !q.absolute {
+                tunable_drivers.push((drv, q));
+            }
+        }
+    }
+
+    let mut seen_overrides: std::collections::BTreeSet<BTreeMap<String, String>> =
+        std::collections::BTreeSet::new();
+    seen_overrides.insert(BTreeMap::new());
+
+    for &(drv, q) in &tunable_drivers {
+        for &mult in &[0.75_f64, 0.85, 0.92, 1.08, 1.15, 1.30] {
+            let scaled = Quantity {
+                value: q.value * mult,
+                dimension: q.dimension,
+                absolute: false,
+            };
+            let expr = display(scaled, None);
+            let mut ov = BTreeMap::new();
+            ov.insert(format!("{}.{}", drv.card_id, drv.symbol), expr.clone());
+            if seen_overrides.insert(ov.clone()) {
+                all_candidates.push(eval_overlay(
+                    format!("p-{cid_seq}"),
+                    format!("{} = {expr}", drv.symbol),
+                    ov,
+                    BTreeMap::new(),
+                    Vec::new(),
+                    BTreeMap::new(),
+                ));
+                cid_seq += 1;
+            }
+        }
+    }
+
+    // 2-knob combinations of top 2 drivers for richer multi-objective trade-offs
+    if tunable_drivers.len() >= 2 {
+        let (d0, q0) = tunable_drivers[0];
+        let (d1, q1) = tunable_drivers[1];
+        for &m0 in &[0.80_f64, 0.92, 1.10, 1.25] {
+            for &m1 in &[0.80_f64, 0.92, 1.10, 1.25] {
+                let s0 = Quantity {
+                    value: q0.value * m0,
+                    dimension: q0.dimension,
+                    absolute: false,
+                };
+                let s1 = Quantity {
+                    value: q1.value * m1,
+                    dimension: q1.dimension,
+                    absolute: false,
+                };
+                let e0 = display(s0, None);
+                let e1 = display(s1, None);
+                let mut ov = BTreeMap::new();
+                ov.insert(format!("{}.{}", d0.card_id, d0.symbol), e0.clone());
+                ov.insert(format!("{}.{}", d1.card_id, d1.symbol), e1.clone());
+                if seen_overrides.insert(ov.clone()) {
                     all_candidates.push(eval_overlay(
                         format!("p-{cid_seq}"),
-                        format!("{} = {expr}", drv.symbol),
+                        format!("{} = {e0}, {} = {e1}", d0.symbol, d1.symbol),
                         ov,
                         BTreeMap::new(),
                         Vec::new(),
@@ -836,7 +943,7 @@ pub fn pareto_explore_with_plugins(
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
     });
-    frontier.truncate(12);
+    frontier.truncate(15);
 
     // 4. Tag 3 intuitive Archetypes on the Pareto frontier
     if !frontier.is_empty() {
@@ -872,6 +979,2105 @@ pub fn pareto_explore_with_plugins(
         frontier,
         evaluated_count,
         shadow_prices,
+    }
+}
+
+// ============================================================================
+// Shared Helpers for 2D Feasible Map, Multi-Variable Back-Solve & Stress Tests
+// ============================================================================
+
+#[derive(Debug, Clone)]
+struct TunableKnob {
+    card_id: String,
+    card_name: String,
+    symbol: String,
+    base_qty: Quantity,
+    reading: f64,
+}
+
+fn quantity_reading(q: Quantity) -> f64 {
+    if q.absolute {
+        q.value - 273.15
+    } else {
+        q.value
+    }
+}
+
+fn quantity_from_reading(base: Quantity, reading: f64) -> Quantity {
+    Quantity {
+        value: if base.absolute {
+            reading + 273.15
+        } else {
+            reading
+        },
+        dimension: base.dimension,
+        absolute: base.absolute,
+    }
+}
+
+fn default_bounds_for_knob(q: Quantity) -> (f64, f64) {
+    let cur = quantity_reading(q);
+    if q.absolute {
+        (cur - 40.0, cur + 40.0)
+    } else if cur.abs() <= 1e-30 {
+        (-1.0, 1.0)
+    } else if cur > 0.0 {
+        (cur * 0.5, cur * 1.5)
+    } else {
+        (cur * 1.5, cur * 0.5)
+    }
+}
+
+fn normalize_bounds(lo_opt: Option<f64>, hi_opt: Option<f64>, q: Quantity) -> (f64, f64) {
+    let (def_lo, def_hi) = default_bounds_for_knob(q);
+    let mut lo = lo_opt.filter(|v| v.is_finite()).unwrap_or(def_lo);
+    let mut hi = hi_opt.filter(|v| v.is_finite()).unwrap_or(def_hi);
+    if lo > hi {
+        std::mem::swap(&mut lo, &mut hi);
+    }
+    let scale = lo.abs().max(hi.abs());
+    let eps = if scale > 1e-30 { scale * 1e-12 } else { 1e-30 };
+    if (hi - lo).abs() <= eps {
+        let pad = if scale > 1e-30 { scale * 0.1 } else { 1.0 };
+        lo -= pad;
+        hi += pad;
+    }
+    (lo, hi)
+}
+
+fn worst_margin_from_fast(ev: &FastEvalOut) -> f64 {
+    let mut worst = f64::INFINITY;
+    for g in &ev.gates {
+        let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+        if m < worst {
+            worst = m;
+        }
+    }
+    if worst.is_finite() {
+        worst
+    } else {
+        0.0
+    }
+}
+
+fn round2(v: f64) -> f64 {
+    if v.is_finite() {
+        (v * 100.0).round() / 100.0
+    } else {
+        0.0
+    }
+}
+
+fn round1(v: f64) -> f64 {
+    if v.is_finite() {
+        (v * 10.0).round() / 10.0
+    } else {
+        0.0
+    }
+}
+
+/// Unscale a `raw_card_values` quantity back to its per-unit literal value when the symbol
+/// opts into `MultiplicityScale::InstalledCount` or `MultiplicityScale::ActiveCount`.
+fn unscale_symbol_quantity(
+    card: &Card,
+    sym: &str,
+    mut q: Quantity,
+    overlay: &MergedCaseOverlay,
+) -> Quantity {
+    if q.absolute {
+        return q;
+    }
+    let scale_by = card
+        .model
+        .as_ref()
+        .and_then(|m| m.symbols.get(sym))
+        .map(|s| s.scale_by)
+        .unwrap_or(MultiplicityScale::None);
+    let factor = match scale_by {
+        MultiplicityScale::None => 1.0,
+        MultiplicityScale::InstalledCount => card.count,
+        MultiplicityScale::ActiveCount => overlay
+            .active_counts
+            .get(&card.id)
+            .copied()
+            .or(card.active_count)
+            .unwrap_or(card.count),
+    };
+    if (factor - 1.0).abs() > 1e-12 && factor.abs() > 1e-12 {
+        q.value /= factor;
+    }
+    q
+}
+
+/// Collect all non-`Sacred` continuous tunable quantity literals on non-muted active tabs.
+fn collect_tunable_knobs(
+    doc: &Document,
+    fast: &FastEvalContext<'_>,
+    base: &FastEvalOut,
+) -> Vec<TunableKnob> {
+    let mut out = Vec::new();
+    let overlay = fast.overlay();
+    for (cid, card) in &doc.cards {
+        if card.muted || overlay.muted_cards.contains(cid) {
+            continue;
+        }
+        let Some(model) = &card.model else {
+            continue;
+        };
+        let Some((_, tab)) = active_tab_for_card(card, overlay) else {
+            continue;
+        };
+        for line in &tab.lines {
+            let Ok(stmt) = parse_statement(line) else {
+                continue;
+            };
+            if stmt.relation != Relation::Assign || !is_quantity_literal(&stmt.expression) {
+                continue;
+            }
+            let is_sacred = model
+                .symbols
+                .get(&stmt.name)
+                .is_some_and(|s| s.lock == SymbolLock::Sacred);
+            if is_sacred {
+                continue;
+            }
+            let Some(&raw_q) = base
+                .raw_card_values
+                .get(cid)
+                .and_then(|m| m.get(&stmt.name))
+            else {
+                continue;
+            };
+            let q = unscale_symbol_quantity(card, &stmt.name, raw_q, overlay);
+            if !q.value.is_finite() {
+                continue;
+            }
+            out.push(TunableKnob {
+                card_id: cid.clone(),
+                card_name: card.name.clone(),
+                symbol: stmt.name,
+                base_qty: q,
+                reading: quantity_reading(q),
+            });
+        }
+    }
+    out
+}
+
+/// Rank all tunable continuous knobs by shadow-price sensitivity on the tightest/failing gates.
+fn rank_knobs_by_shadow_price(
+    doc: &Document,
+    fast: &FastEvalContext<'_>,
+    base: &FastEvalOut,
+) -> (Vec<TunableKnob>, Vec<ShadowPriceDriver>) {
+    let knobs = collect_tunable_knobs(doc, fast, base);
+    if knobs.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+
+    // Pick top 3 tightest / failing gates as sensitivity targets
+    let mut target_gates: Vec<(String, u32, f64, String)> = base
+        .gates
+        .iter()
+        .map(|g| {
+            let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+            let cname = doc
+                .cards
+                .get(&g.card_id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| g.card_id.clone());
+            (g.card_id.clone(), g.line_index, m, cname)
+        })
+        .collect();
+    target_gates.sort_by(|a, b| {
+        a.2.partial_cmp(&b.2)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    target_gates.truncate(3);
+
+    let upstream_cone: Option<HashSet<String>> = if target_gates.is_empty() {
+        None
+    } else {
+        Some(fast.upstream_cards_for_cards(target_gates.iter().map(|(cid, _, _, _)| cid.as_str())))
+    };
+
+    const MAX_SENSITIVITY_KNOBS: usize = 48;
+    let mut evaluated_knobs = 0usize;
+    let mut scores: Vec<(usize, f64, String)> = Vec::with_capacity(knobs.len());
+    let mut total_score = 0.0_f64;
+
+    for (idx, knob) in knobs.iter().enumerate() {
+        if target_gates.is_empty()
+            || evaluated_knobs >= MAX_SENSITIVITY_KNOBS
+            || upstream_cone
+                .as_ref()
+                .is_some_and(|cone| !cone.contains(&knob.card_id))
+        {
+            scores.push((idx, 0.0, String::new()));
+            continue;
+        }
+        evaluated_knobs += 1;
+
+        let scale = if knob.base_qty.absolute {
+            100.0
+        } else if knob.reading.abs() > 1e-30 {
+            knob.reading.abs()
+        } else {
+            1.0
+        };
+        let h = scale * 0.01;
+        let dirty_mask = fast.dirty_scc_mask_for_cards([knob.card_id.as_str()]);
+
+        let eval_margin = |x: f64| -> FastEvalOut {
+            let mut ov = BTreeMap::new();
+            let mut card_ov = BTreeMap::new();
+            card_ov.insert(knob.symbol.clone(), quantity_from_reading(knob.base_qty, x));
+            ov.insert(knob.card_id.clone(), card_ov);
+            fast.eval_fast_pruned(&ov, &dirty_mask)
+        };
+
+        let ev_plus = eval_margin(knob.reading + h);
+        let ev_minus = eval_margin(knob.reading - h);
+
+        let mut score = 0.0_f64;
+        let mut top_gate_name = String::new();
+        let mut top_contrib = 0.0_f64;
+
+        for (gcid, gline, _, gname) in &target_gates {
+            let mp = ev_plus
+                .gates
+                .iter()
+                .find(|g| g.card_id == *gcid && g.line_index == *gline)
+                .and_then(|g| g.margin_pct);
+            let mm = ev_minus
+                .gates
+                .iter()
+                .find(|g| g.card_id == *gcid && g.line_index == *gline)
+                .and_then(|g| g.margin_pct);
+            if let (Some(p), Some(m)) = (mp, mm) {
+                // Normalized sensitivity |d(margin_pct) / d(u)| where u = (x - x0) / scale
+                let sens = ((p - m) / 0.02).abs();
+                if sens.is_finite() {
+                    score += sens;
+                    if sens > top_contrib {
+                        top_contrib = sens;
+                        top_gate_name = gname.clone();
+                    }
+                }
+            }
+        }
+        total_score += score;
+        scores.push((idx, score, top_gate_name));
+    }
+
+    scores.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| knobs[a.0].card_id.cmp(&knobs[b.0].card_id))
+            .then_with(|| knobs[a.0].symbol.cmp(&knobs[b.0].symbol))
+    });
+
+    let mut ranked_knobs = Vec::with_capacity(knobs.len());
+    let mut drivers = Vec::with_capacity(knobs.len());
+    for (idx, score, gate_name) in scores {
+        let k = &knobs[idx];
+        let impact_pct = if total_score > 1e-12 {
+            round1((score / total_score) * 100.0)
+        } else {
+            0.0
+        };
+        drivers.push(ShadowPriceDriver {
+            card_id: k.card_id.clone(),
+            card_name: k.card_name.clone(),
+            symbol: k.symbol.clone(),
+            impact_pct,
+            binding_gate: gate_name,
+        });
+        ranked_knobs.push(k.clone());
+    }
+
+    (ranked_knobs, drivers)
+}
+
+/// Pure-Rust Gaussian elimination with partial pivoting for small dense systems `A x = b`.
+pub(crate) fn solve_linear_system(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    if n == 0 || a.len() != n {
+        return Some(Vec::new());
+    }
+    for col in 0..n {
+        let mut pivot_row = col;
+        let mut max_abs = a[col][col].abs();
+        for (r, row) in a.iter().enumerate().skip(col + 1) {
+            let v = row[col].abs();
+            if v > max_abs {
+                max_abs = v;
+                pivot_row = r;
+            }
+        }
+        if !max_abs.is_finite() || max_abs < 1e-14 {
+            return None;
+        }
+        if pivot_row != col {
+            a.swap(col, pivot_row);
+            b.swap(col, pivot_row);
+        }
+        let pivot = a[col][col];
+        for r in (col + 1)..n {
+            let factor = a[r][col] / pivot;
+            if factor == 0.0 {
+                continue;
+            }
+            a[r][col] = 0.0;
+            for c in (col + 1)..n {
+                a[r][c] -= factor * a[col][c];
+            }
+            b[r] -= factor * b[col];
+        }
+    }
+    let mut x = vec![0.0; n];
+    for r in (0..n).rev() {
+        let mut sum = b[r];
+        for c in (r + 1)..n {
+            sum -= a[r][c] * x[c];
+        }
+        let val = sum / a[r][r];
+        if !val.is_finite() {
+            return None;
+        }
+        x[r] = val;
+    }
+    Some(x)
+}
+
+// ============================================================================
+// Breakthrough 1: 2D Feasible Design Space Map
+// ============================================================================
+
+/// Evaluate a 2D feasible design-space map across two continuous tunable knobs.
+/// Auto-selects the top 2 non-`Sacred` knobs by shadow-price sensitivity if X/Y are omitted.
+#[allow(clippy::too_many_arguments)]
+pub fn feasible_map_2d(
+    doc: &Document,
+    x_card_id: Option<&str>,
+    x_symbol: Option<&str>,
+    x_min: Option<f64>,
+    x_max: Option<f64>,
+    y_card_id: Option<&str>,
+    y_symbol: Option<&str>,
+    y_min: Option<f64>,
+    y_max: Option<f64>,
+    resolution: Option<usize>,
+    case_ids: Option<&[CaseId]>,
+) -> FeasibleMap2DResult {
+    feasible_map_2d_with_plugins(
+        doc,
+        x_card_id,
+        x_symbol,
+        x_min,
+        x_max,
+        y_card_id,
+        y_symbol,
+        y_min,
+        y_max,
+        resolution,
+        case_ids,
+        &PluginResultStore::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn feasible_map_2d_with_plugins(
+    doc: &Document,
+    x_card_id: Option<&str>,
+    x_symbol: Option<&str>,
+    x_min: Option<f64>,
+    x_max: Option<f64>,
+    y_card_id: Option<&str>,
+    y_symbol: Option<&str>,
+    y_min: Option<f64>,
+    y_max: Option<f64>,
+    resolution: Option<usize>,
+    case_ids: Option<&[CaseId]>,
+    plugins: &PluginResultStore,
+) -> FeasibleMap2DResult {
+    let active = case_ids.unwrap_or(&doc.active_cases);
+    let res = resolution.unwrap_or(21).clamp(5, 41);
+    let fast = FastEvalContext::new(doc, active, plugins);
+    let base = fast.eval_fast(None);
+    let both_explicit = x_card_id.is_some_and(|s| !s.trim().is_empty())
+        && x_symbol.is_some_and(|s| !s.trim().is_empty())
+        && y_card_id.is_some_and(|s| !s.trim().is_empty())
+        && y_symbol.is_some_and(|s| !s.trim().is_empty());
+
+    let (ranked_knobs, available_knobs) = if both_explicit {
+        let knobs = collect_tunable_knobs(doc, &fast, &base);
+        let drivers = knobs
+            .iter()
+            .map(|k| ShadowPriceDriver {
+                card_id: k.card_id.clone(),
+                card_name: k.card_name.clone(),
+                symbol: k.symbol.clone(),
+                impact_pct: 0.0,
+                binding_gate: String::new(),
+            })
+            .collect();
+        (knobs, drivers)
+    } else {
+        rank_knobs_by_shadow_price(doc, &fast, &base)
+    };
+
+    let resolve_knob = |cid: Option<&str>, sym: Option<&str>| -> Option<TunableKnob> {
+        let c = cid.filter(|s| !s.trim().is_empty())?;
+        let s = sym.filter(|s| !s.trim().is_empty())?;
+        if let Some(found) = ranked_knobs
+            .iter()
+            .find(|k| k.card_id == c && k.symbol == s)
+        {
+            return Some(found.clone());
+        }
+        let raw_q = base.raw_card_values.get(c).and_then(|m| m.get(s)).copied()?;
+        let overlay = fast.overlay();
+        let card = overlay
+            .added_cards
+            .iter()
+            .rev()
+            .find(|card| card.id == c)
+            .or_else(|| doc.cards.get(c));
+        let q = card
+            .map(|card| unscale_symbol_quantity(card, s, raw_q, overlay))
+            .unwrap_or(raw_q);
+        if !q.value.is_finite() {
+            return None;
+        }
+        let cname = card
+            .map(|card| card.name.clone())
+            .unwrap_or_else(|| c.to_string());
+        Some(TunableKnob {
+            card_id: c.to_string(),
+            card_name: cname,
+            symbol: s.to_string(),
+            base_qty: q,
+            reading: quantity_reading(q),
+        })
+    };
+
+    let x_knob = resolve_knob(x_card_id, x_symbol).or_else(|| ranked_knobs.first().cloned());
+    let y_knob = resolve_knob(y_card_id, y_symbol).or_else(|| {
+        ranked_knobs
+            .iter()
+            .find(|k| {
+                x_knob
+                    .as_ref()
+                    .is_none_or(|xk| k.card_id != xk.card_id || k.symbol != xk.symbol)
+            })
+            .cloned()
+    });
+
+    let mut gates: Vec<GateRef> = base
+        .gates
+        .iter()
+        .map(|g| GateRef {
+            card_id: g.card_id.clone(),
+            card_name: doc
+                .cards
+                .get(&g.card_id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| g.card_id.clone()),
+            line_index: g.line_index,
+            raw: g.raw.clone(),
+        })
+        .collect();
+    gates.sort_by(|a, b| {
+        a.card_id
+            .cmp(&b.card_id)
+            .then_with(|| a.line_index.cmp(&b.line_index))
+    });
+
+    let (Some(xk), Some(yk)) = (x_knob, y_knob) else {
+        return FeasibleMap2DResult {
+            x_card_id: String::new(),
+            x_card_name: String::new(),
+            x_symbol: String::new(),
+            x_unit: String::new(),
+            x_current: 0.0,
+            x_values: Vec::new(),
+            y_card_id: String::new(),
+            y_card_name: String::new(),
+            y_symbol: String::new(),
+            y_unit: String::new(),
+            y_current: 0.0,
+            y_values: Vec::new(),
+            resolution: 0,
+            gates,
+            passing_gates: Vec::new(),
+            total_gates: base.total_gates,
+            worst_margin_pct: Vec::new(),
+            binding_gate_index: Vec::new(),
+            available_knobs,
+        };
+    };
+
+    let (x_lo, x_hi) = normalize_bounds(x_min, x_max, xk.base_qty);
+    let (y_lo, y_hi) = normalize_bounds(y_min, y_max, yk.base_qty);
+
+    let x_values: Vec<f64> = (0..res)
+        .map(|i| x_lo + (i as f64 / (res - 1) as f64) * (x_hi - x_lo))
+        .collect();
+    let y_values: Vec<f64> = (0..res)
+        .map(|i| y_lo + (i as f64 / (res - 1) as f64) * (y_hi - y_lo))
+        .collect();
+
+    let gate_index_map: BTreeMap<(String, u32), i32> = gates
+        .iter()
+        .enumerate()
+        .map(|(i, g)| ((g.card_id.clone(), g.line_index), i as i32))
+        .collect();
+
+    let total_cells = res * res;
+    let mut passing_gates = Vec::with_capacity(total_cells);
+    let mut worst_margin_pct = Vec::with_capacity(total_cells);
+    let mut binding_gate_index = Vec::with_capacity(total_cells);
+
+    let dirty_mask = fast.dirty_scc_mask_for_cards([xk.card_id.as_str(), yk.card_id.as_str()]);
+    let mut ov: BTreeMap<String, BTreeMap<String, Quantity>> = BTreeMap::new();
+    for &yv in &y_values {
+        for &xv in &x_values {
+            ov.clear();
+            ov.entry(xk.card_id.clone())
+                .or_default()
+                .insert(xk.symbol.clone(), quantity_from_reading(xk.base_qty, xv));
+            if yk.card_id != xk.card_id || yk.symbol != xk.symbol {
+                ov.entry(yk.card_id.clone())
+                    .or_default()
+                    .insert(yk.symbol.clone(), quantity_from_reading(yk.base_qty, yv));
+            }
+            let ev = fast.eval_fast_pruned(&ov, &dirty_mask);
+            passing_gates.push(ev.passing_gates);
+
+            let mut worst_m = f64::INFINITY;
+            let mut binding_idx = -1i32;
+            for g in &ev.gates {
+                let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+                if m < worst_m {
+                    worst_m = m;
+                    binding_idx = gate_index_map
+                        .get(&(g.card_id.clone(), g.line_index))
+                        .copied()
+                        .unwrap_or(-1);
+                }
+            }
+            worst_margin_pct.push(if worst_m.is_finite() {
+                round2(worst_m)
+            } else {
+                0.0
+            });
+            binding_gate_index.push(binding_idx);
+        }
+    }
+
+    FeasibleMap2DResult {
+        x_card_id: xk.card_id,
+        x_card_name: xk.card_name,
+        x_symbol: xk.symbol,
+        x_unit: reading_unit(xk.base_qty),
+        x_current: xk.reading,
+        x_values,
+        y_card_id: yk.card_id,
+        y_card_name: yk.card_name,
+        y_symbol: yk.symbol,
+        y_unit: reading_unit(yk.base_qty),
+        y_current: yk.reading,
+        y_values,
+        resolution: res as u32,
+        gates,
+        passing_gates,
+        total_gates: base.total_gates,
+        worst_margin_pct,
+        binding_gate_index,
+        available_knobs,
+    }
+}
+
+// ============================================================================
+// Breakthrough 2: Multi-Variable Inverse Design (`back_solve`)
+// ============================================================================
+
+/// Collect all cards upstream of `target_card_id` (including `target_card_id` itself).
+fn upstream_card_set(doc: &Document, target_card_id: &str) -> HashSet<String> {
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    visited.insert(target_card_id.to_string());
+    queue.push_back(target_card_id.to_string());
+    while let Some(cur) = queue.pop_front() {
+        for link in doc.links.values() {
+            if link.muted || !matches!(link.kind, LinkKind::Flow { .. }) {
+                continue;
+            }
+            if link.to.card_id() == cur {
+                let from = link.from.card_id().to_string();
+                if visited.insert(from.clone()) {
+                    queue.push_back(from);
+                }
+            }
+        }
+    }
+    visited
+}
+
+/// Multi-variable normalized minimum-norm damped Gauss-Newton (Levenberg-Marquardt) inverse
+/// solver across up to 12 non-`Sacred` continuous tunable literals.
+/// Uses an active-set gate residual formulation so fixing Gate A never silently breaks Gate B.
+#[allow(clippy::too_many_arguments)]
+pub fn back_solve(
+    doc: &Document,
+    gate_card_id: Option<&str>,
+    gate_line_index: Option<u32>,
+    target_margin_pct: Option<f64>,
+    max_delta_pct: Option<f64>,
+    case_ids: Option<&[CaseId]>,
+) -> BackSolveResult {
+    back_solve_with_plugins(
+        doc,
+        gate_card_id,
+        gate_line_index,
+        target_margin_pct,
+        max_delta_pct,
+        case_ids,
+        &PluginResultStore::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn back_solve_with_plugins(
+    doc: &Document,
+    gate_card_id: Option<&str>,
+    gate_line_index: Option<u32>,
+    target_margin_pct: Option<f64>,
+    max_delta_pct: Option<f64>,
+    case_ids: Option<&[CaseId]>,
+    plugins: &PluginResultStore,
+) -> BackSolveResult {
+    let active = case_ids.unwrap_or(&doc.active_cases);
+    let target_margin = target_margin_pct.unwrap_or(2.0).clamp(0.0, 100.0);
+    let max_delta = max_delta_pct.unwrap_or(50.0).clamp(1.0, 500.0);
+    let max_u = max_delta / 100.0;
+
+    let fast = FastEvalContext::new(doc, active, plugins);
+    let base = fast.eval_fast(None);
+    let before_passing = base.passing_gates;
+    let total_gates = base.total_gates;
+    let worst_before = round2(worst_margin_from_fast(&base));
+
+    let explicit_gate = gate_card_id
+        .filter(|s| !s.trim().is_empty())
+        .map(|cid| (cid.to_string(), gate_line_index));
+
+    let (mut ranked_knobs, _) = rank_knobs_by_shadow_price(doc, &fast, &base);
+    if let Some((ref target_cid, _)) = explicit_gate {
+        let upstream = upstream_card_set(doc, target_cid);
+        let mut upstream_knobs: Vec<TunableKnob> = ranked_knobs
+            .iter()
+            .filter(|k| upstream.contains(&k.card_id))
+            .cloned()
+            .collect();
+        if !upstream_knobs.is_empty() {
+            upstream_knobs.truncate(12);
+            ranked_knobs = upstream_knobs;
+        } else {
+            ranked_knobs.truncate(12);
+        }
+    } else {
+        ranked_knobs.truncate(12);
+    }
+
+    let n = ranked_knobs.len();
+    if n == 0 || total_gates == 0 {
+        return BackSolveResult {
+            converged: before_passing == total_gates && worst_before >= target_margin - 0.1,
+            iterations: 0,
+            before_passing_gates: before_passing,
+            after_passing_gates: before_passing,
+            total_gates,
+            worst_margin_before_pct: worst_before,
+            worst_margin_after_pct: worst_before,
+            adjustments: Vec::new(),
+            overrides: BTreeMap::new(),
+        };
+    }
+
+    // Normalization scale and box bounds per knob
+    let mut scales = Vec::with_capacity(n);
+    let mut u_lo = Vec::with_capacity(n);
+    let mut u_hi = Vec::with_capacity(n);
+    for k in &ranked_knobs {
+        let scale = if k.base_qty.absolute {
+            100.0
+        } else if k.reading.abs() > 1e-30 {
+            k.reading.abs()
+        } else {
+            1.0
+        };
+        let mut lo_x = k.reading - scale * max_u;
+        let hi_x = k.reading + scale * max_u;
+        // Positivity clamp for non-affine, non-dimensionless, non-angle positive physical quantities
+        if k.reading > 0.0
+            && !k.base_qty.absolute
+            && !k.base_qty.dimension.is_dimensionless()
+            && !k.base_qty.dimension.same(Dimension::ANGLE)
+        {
+            let min_pos = k.reading * 0.01;
+            if lo_x < min_pos {
+                lo_x = min_pos;
+            }
+        }
+        scales.push(scale);
+        u_lo.push((lo_x - k.reading) / scale);
+        u_hi.push((hi_x - k.reading) / scale);
+    }
+
+    let dirty_mask = fast.dirty_scc_mask_for_cards(ranked_knobs.iter().map(|k| k.card_id.as_str()));
+
+    let eval_at_u = |u: &[f64]| -> FastEvalOut {
+        let mut ov: BTreeMap<String, BTreeMap<String, Quantity>> = BTreeMap::new();
+        for (j, k) in ranked_knobs.iter().enumerate() {
+            if u[j].abs() > 1e-12 {
+                let x = k.reading + u[j] * scales[j];
+                ov.entry(k.card_id.clone())
+                    .or_default()
+                    .insert(k.symbol.clone(), quantity_from_reading(k.base_qty, x));
+            }
+        }
+        if ov.is_empty() {
+            fast.eval_fast(None)
+        } else {
+            fast.eval_fast_pruned(&ov, &dirty_mask)
+        }
+    };
+
+    // Active-set gate keys: all failing/tight gates plus explicit target gate if below target_margin.
+    let active_residuals = |ev: &FastEvalOut| -> Vec<((String, u32), f64)> {
+        let mut out = Vec::new();
+        for g in &ev.gates {
+            let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+            let is_explicit = explicit_gate.as_ref().is_some_and(|(cid, lidx)| {
+                g.card_id == *cid && lidx.is_none_or(|li| g.line_index == li)
+            });
+            if !g.pass || m < target_margin || (is_explicit && m < target_margin) {
+                let r = (target_margin - m).max(0.0);
+                if r > 1e-6 || !g.pass {
+                    out.push(((g.card_id.clone(), g.line_index), r.max(if g.pass { 0.0 } else { 1.0 })));
+                }
+            }
+        }
+        out
+    };
+
+    let reg = 1e-3_f64;
+    let merit = |ev: &FastEvalOut, u: &[f64]| -> f64 {
+        let res = active_residuals(ev);
+        let r_sq: f64 = res.iter().map(|(_, r)| r * r).sum();
+        let u_sq: f64 = u.iter().map(|v| v * v).sum();
+        0.5 * r_sq + 0.5 * reg * u_sq
+    };
+
+    let mut u = vec![0.0_f64; n];
+    let mut lambda = 1e-2_f64;
+    let mut iterations = 0u32;
+    let mut cur_ev = base;
+
+    for iter in 1..=15 {
+        let act = active_residuals(&cur_ev);
+        if act.is_empty() {
+            break;
+        }
+        iterations = iter;
+        let m = act.len();
+        let cur_merit = merit(&cur_ev, &u);
+
+        // Compute Jacobian J (m x n) of residuals r_i(u) = target_margin - m_i(u)
+        let mut jac = vec![vec![0.0_f64; n]; m];
+        let mut r_vec = vec![0.0_f64; m];
+        for (i, (_, r)) in act.iter().enumerate() {
+            r_vec[i] = *r;
+        }
+
+        for j in 0..n {
+            let mut h = 1e-3_f64;
+            let mut u_pert = u.clone();
+            if u[j] + h <= u_hi[j] {
+                u_pert[j] = u[j] + h;
+            } else if u[j] - h >= u_lo[j] {
+                h = -h;
+                u_pert[j] = u[j] + h;
+            } else {
+                continue;
+            }
+            let ev_p = eval_at_u(&u_pert);
+            for (i, ((gcid, gline), _)) in act.iter().enumerate() {
+                let m_cur = cur_ev
+                    .gates
+                    .iter()
+                    .find(|g| g.card_id == *gcid && g.line_index == *gline)
+                    .and_then(|g| g.margin_pct)
+                    .unwrap_or(-25.0);
+                let m_p = ev_p
+                    .gates
+                    .iter()
+                    .find(|g| g.card_id == *gcid && g.line_index == *gline)
+                    .and_then(|g| g.margin_pct)
+                    .unwrap_or(-25.0);
+                let dr = (target_margin - m_p) - (target_margin - m_cur);
+                let deriv = dr / h;
+                if deriv.is_finite() {
+                    jac[i][j] = deriv;
+                }
+            }
+        }
+
+        // Normal equations: (J^T J + (lambda + reg) I) du = -(J^T r + reg * u)
+        let mut jt_j = vec![vec![0.0_f64; n]; n];
+        let mut rhs = vec![0.0_f64; n];
+        for j in 0..n {
+            for k in 0..n {
+                let mut sum = 0.0;
+                for jac_row in &jac {
+                    sum += jac_row[j] * jac_row[k];
+                }
+                jt_j[j][k] = sum;
+            }
+            jt_j[j][j] += lambda + reg;
+            let mut g_sum = 0.0;
+            for i in 0..m {
+                g_sum += jac[i][j] * r_vec[i];
+            }
+            rhs[j] = -(g_sum + reg * u[j]);
+        }
+
+        let Some(du) = solve_linear_system(jt_j, rhs) else {
+            lambda = (lambda * 10.0).min(1e4);
+            if lambda >= 1e4 {
+                break;
+            }
+            continue;
+        };
+
+        // Backtracking line search with box clamping
+        let mut accepted = false;
+        for &alpha in &[1.0_f64, 0.5, 0.25, 0.125, 0.0625] {
+            let mut u_cand = Vec::with_capacity(n);
+            for j in 0..n {
+                u_cand.push((u[j] + alpha * du[j]).clamp(u_lo[j], u_hi[j]));
+            }
+            let ev_cand = eval_at_u(&u_cand);
+            let cand_merit = merit(&ev_cand, &u_cand);
+            if cand_merit < cur_merit - 1e-9 {
+                u = u_cand;
+                cur_ev = ev_cand;
+                lambda = (lambda * 0.5).max(1e-4);
+                accepted = true;
+                break;
+            }
+        }
+        if !accepted {
+            lambda = (lambda * 4.0).min(1e4);
+            if lambda >= 1e4 {
+                break;
+            }
+        }
+    }
+
+    let after_passing = cur_ev.passing_gates;
+    let worst_after = round2(worst_margin_from_fast(&cur_ev));
+
+    let mut adjustments = Vec::new();
+    let mut overrides = BTreeMap::new();
+    for (j, k) in ranked_knobs.iter().enumerate() {
+        if u[j].abs() <= 1e-4 {
+            continue;
+        }
+        let new_reading = k.reading + u[j] * scales[j];
+        let new_qty = quantity_from_reading(k.base_qty, new_reading);
+        let before_formatted = display(k.base_qty, None);
+        let after_formatted = display(new_qty, None);
+        let delta_pct = if k.base_qty.absolute {
+            round1(new_reading - k.reading)
+        } else if k.reading.abs() > 1e-30 {
+            round1(((new_reading - k.reading) / k.reading) * 100.0)
+        } else {
+            round1(u[j] * 100.0)
+        };
+        overrides.insert(format!("{}.{}", k.card_id, k.symbol), after_formatted.clone());
+        adjustments.push(BackSolveAdjustment {
+            card_id: k.card_id.clone(),
+            card_name: k.card_name.clone(),
+            symbol: k.symbol.clone(),
+            before_formatted,
+            after_formatted,
+            delta_pct,
+        });
+    }
+    adjustments.sort_by(|a, b| {
+        b.delta_pct
+            .abs()
+            .partial_cmp(&a.delta_pct.abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let converged = if let Some((ref target_cid, target_line)) = explicit_gate {
+        let target_ok = cur_ev
+            .gates
+            .iter()
+            .filter(|g| g.card_id == *target_cid && target_line.is_none_or(|li| g.line_index == li))
+            .all(|g| g.pass && g.margin_pct.unwrap_or(0.0) >= target_margin - 0.15);
+        target_ok && after_passing >= before_passing
+    } else {
+        after_passing == total_gates && worst_after >= target_margin - 0.15
+    };
+
+    BackSolveResult {
+        converged,
+        iterations,
+        before_passing_gates: before_passing,
+        after_passing_gates: after_passing,
+        total_gates,
+        worst_margin_before_pct: worst_before,
+        worst_margin_after_pct: worst_after,
+        adjustments,
+        overrides,
+    }
+}
+
+// ============================================================================
+// Breakthrough 3: Deterministic Adversarial Stress Test (`adversarial_stress`)
+// ============================================================================
+
+#[derive(Debug, Clone)]
+struct UncertainParam {
+    card_id: String,
+    card_name: String,
+    symbol: String,
+    low: Quantity,
+    high: Quantity,
+}
+
+fn collect_uncertain_params(doc: &Document, fast: &FastEvalContext<'_>) -> Vec<UncertainParam> {
+    let mut out = Vec::new();
+    let overlay = fast.overlay();
+    for (cid, card) in &doc.cards {
+        if card.muted || overlay.muted_cards.contains(cid) {
+            continue;
+        }
+        let Some((_, tab)) = active_tab_for_card(card, overlay) else {
+            continue;
+        };
+        for line in &tab.lines {
+            let Ok(stmt) = parse_statement(line) else {
+                continue;
+            };
+            if stmt.relation != Relation::Assign || !has_uncertainty(&stmt.expression) {
+                continue;
+            }
+            // Draw 1 is -1.0 (low bound), Draw 2 is +1.0 (high bound) in manifold-math!
+            let low = evaluate_expr_draw(
+                &stmt.expression,
+                1,
+                3,
+                1,
+                &mut |_| Err(manifold_math::MathError::Eval("non-literal".to_string())),
+                &mut |_, _| Ok(None),
+            );
+            let high = evaluate_expr_draw(
+                &stmt.expression,
+                2,
+                3,
+                1,
+                &mut |_| Err(manifold_math::MathError::Eval("non-literal".to_string())),
+                &mut |_, _| Ok(None),
+            );
+            if let (Ok(lo), Ok(hi)) = (low, high) {
+                if lo.value.is_finite()
+                    && hi.value.is_finite()
+                    && (hi.value - lo.value).abs() > 1e-12
+                {
+                    out.push(UncertainParam {
+                        card_id: cid.clone(),
+                        card_name: card.name.clone(),
+                        symbol: stmt.name,
+                        low: lo,
+                        high: hi,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Deterministic 4-family adversarial stress test:
+/// (a) Sensitivity-directed `±` tolerance corners (+ 1 coordinate-flip polish pass)
+/// (b) `N-1` single-point multiplicity drops (`active_count - 1`)
+/// (c) Single-card fault/mute probes (scoring both newly failing gates AND downstream `added_errors`)
+/// (d) Combined worst tolerance corner + worst `N-1` drop.
+pub fn adversarial_stress(
+    doc: &Document,
+    case_ids: Option<&[CaseId]>,
+) -> AdversarialStressResult {
+    adversarial_stress_with_plugins(doc, case_ids, &PluginResultStore::default())
+}
+
+pub fn adversarial_stress_with_plugins(
+    doc: &Document,
+    case_ids: Option<&[CaseId]>,
+    plugins: &PluginResultStore,
+) -> AdversarialStressResult {
+    let active = case_ids.unwrap_or(&doc.active_cases);
+    let fast = FastEvalContext::new(doc, active, plugins);
+    let base_full = evaluate_core(doc, active, None, plugins, 0, 1);
+
+    let baseline_passing = base_full.snapshot.passing_gates;
+    let total_gates = base_full.snapshot.total_gates;
+    let baseline_errors: u32 = base_full
+        .snapshot
+        .cards
+        .values()
+        .filter(|ce| ce.status != manifold_protocol::CardStatus::Muted)
+        .map(|ce| ce.errors.len() as u32)
+        .sum();
+    let baseline_worst = {
+        let mut w = f64::INFINITY;
+        for ce in base_full.snapshot.cards.values() {
+            if ce.status == manifold_protocol::CardStatus::Muted {
+                continue;
+            }
+            for g in &ce.gates {
+                let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+                if m < w {
+                    w = m;
+                }
+            }
+        }
+        round2(if w.is_finite() { w } else { 0.0 })
+    };
+
+    let eval_stress_overlay = |label: String,
+                               kind: StressScenarioKind,
+                               summary: String,
+                               culprits: Vec<String>,
+                               overrides: BTreeMap<String, String>,
+                               active_counts: BTreeMap<String, f64>,
+                               muted_cards: Vec<String>|
+     -> StressScenario {
+        let mut temp_doc = doc.clone();
+        let probe_id = "__stress_probe__".to_string();
+        temp_doc.cases.push(Case {
+            id: probe_id.clone(),
+            name: label.clone(),
+            status: CaseStatus::Draft,
+            author: None,
+            kind: CaseKind::Overlay,
+            overrides: overrides.clone(),
+            tab_selections: BTreeMap::new(),
+            muted_cards: muted_cards.clone(),
+            active_counts: active_counts.clone(),
+            added_cards: Vec::new(),
+            added_links: Vec::new(),
+        });
+        let mut probe_cases = active.to_vec();
+        probe_cases.push(probe_id);
+        let ev = evaluate_core(&temp_doc, &probe_cases, None, plugins, 0, 1);
+
+        let after_errors: u32 = ev
+            .snapshot
+            .cards
+            .values()
+            .filter(|ce| ce.status != manifold_protocol::CardStatus::Muted)
+            .map(|ce| ce.errors.len() as u32)
+            .sum();
+        let added_errors = after_errors.saturating_sub(baseline_errors);
+
+        let mut worst_after = f64::INFINITY;
+        for ce in ev.snapshot.cards.values() {
+            if ce.status == manifold_protocol::CardStatus::Muted {
+                continue;
+            }
+            for g in &ce.gates {
+                let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+                if m < worst_after {
+                    worst_after = m;
+                }
+            }
+        }
+        let worst_after_pct = round2(if worst_after.is_finite() {
+            worst_after
+        } else {
+            0.0
+        });
+
+        StressScenario {
+            id: String::new(),
+            label,
+            kind,
+            summary,
+            culprits,
+            before_passing_gates: baseline_passing,
+            after_passing_gates: ev.snapshot.passing_gates,
+            total_gates: ev.snapshot.total_gates,
+            added_errors,
+            worst_margin_before_pct: baseline_worst,
+            worst_margin_after_pct: worst_after_pct,
+            overrides,
+            active_counts,
+            muted_cards,
+        }
+    };
+
+    let mut scenarios: Vec<StressScenario> = Vec::new();
+    let mut best_corner: Option<(StressScenario, BTreeMap<String, String>, Vec<String>)> = None;
+    let mut best_n_minus_one: Option<(StressScenario, BTreeMap<String, f64>, Vec<String>)> = None;
+
+    // ------------------------------------------------------------------------
+    // Family (a): Sensitivity-directed ± tolerance corners (+ 1 flip polish)
+    // ------------------------------------------------------------------------
+    let uncertain = collect_uncertain_params(doc, &fast);
+    if !uncertain.is_empty() {
+        let base_fast = fast.eval_fast(None);
+        let mut tight_gates: Vec<(String, u32, f64, String)> = base_fast
+            .gates
+            .iter()
+            .map(|g| {
+                let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+                let cname = doc
+                    .cards
+                    .get(&g.card_id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| g.card_id.clone());
+                (g.card_id.clone(), g.line_index, m, cname)
+            })
+            .collect();
+        tight_gates.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+        tight_gates.truncate(3);
+
+        let uncertain_dirty_mask =
+            fast.dirty_scc_mask_for_cards(uncertain.iter().map(|u| u.card_id.as_str()));
+
+        for (gcid, gline, _, gname) in &tight_gates {
+            let gate_margin_at = |ov: &BTreeMap<String, BTreeMap<String, Quantity>>| -> f64 {
+                let ev = fast.eval_fast_pruned(ov, &uncertain_dirty_mask);
+                ev.gates
+                    .iter()
+                    .find(|g| g.card_id == *gcid && g.line_index == *gline)
+                    .and_then(|g| g.margin_pct)
+                    .unwrap_or(worst_margin_from_fast(&ev))
+            };
+
+            let mut chosen: Vec<(usize, bool, f64)> = Vec::new(); // (idx, use_high, swing)
+            for (idx, u) in uncertain.iter().enumerate() {
+                let mut ov_lo: BTreeMap<String, BTreeMap<String, Quantity>> = BTreeMap::new();
+                ov_lo
+                    .entry(u.card_id.clone())
+                    .or_default()
+                    .insert(u.symbol.clone(), u.low);
+                let mut ov_hi: BTreeMap<String, BTreeMap<String, Quantity>> = BTreeMap::new();
+                ov_hi
+                    .entry(u.card_id.clone())
+                    .or_default()
+                    .insert(u.symbol.clone(), u.high);
+                let m_lo = gate_margin_at(&ov_lo);
+                let m_hi = gate_margin_at(&ov_hi);
+                let swing = (m_lo - m_hi).abs();
+                if swing > 1e-6 {
+                    // Pick whichever bound pushes margin LOWER
+                    chosen.push((idx, m_hi < m_lo, swing));
+                }
+            }
+
+            if chosen.is_empty() {
+                continue;
+            }
+
+            // Build initial corner override map
+            let build_qty_ov = |dirs: &[(usize, bool, f64)]| -> BTreeMap<String, BTreeMap<String, Quantity>> {
+                let mut ov: BTreeMap<String, BTreeMap<String, Quantity>> = BTreeMap::new();
+                for &(idx, use_high, _) in dirs {
+                    let u = &uncertain[idx];
+                    let q = if use_high { u.high } else { u.low };
+                    ov.entry(u.card_id.clone())
+                        .or_default()
+                        .insert(u.symbol.clone(), q);
+                }
+                ov
+            };
+
+            // 1 coordinate-flip polish pass to catch non-monotonic interactions
+            let mut cur_margin = gate_margin_at(&build_qty_ov(&chosen));
+            for i in 0..chosen.len() {
+                chosen[i].1 = !chosen[i].1;
+                let flipped_m = gate_margin_at(&build_qty_ov(&chosen));
+                if flipped_m < cur_margin - 1e-6 {
+                    cur_margin = flipped_m;
+                } else {
+                    chosen[i].1 = !chosen[i].1;
+                }
+            }
+
+            chosen.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+            let mut str_overrides = BTreeMap::new();
+            let mut culprits = Vec::new();
+            for &(idx, use_high, _) in &chosen {
+                let u = &uncertain[idx];
+                let q = if use_high { u.high } else { u.low };
+                str_overrides.insert(format!("{}.{}", u.card_id, u.symbol), display(q, None));
+                if culprits.len() < 4 {
+                    culprits.push(format!("{}.{}", u.card_name, u.symbol));
+                }
+            }
+
+            let sc = eval_stress_overlay(
+                format!("Tolerance Corner ({gname})"),
+                StressScenarioKind::ToleranceCorner,
+                format!(
+                    "Adversarial ± bounds on {} parameter(s) targeting {gname}",
+                    str_overrides.len()
+                ),
+                culprits.clone(),
+                str_overrides.clone(),
+                BTreeMap::new(),
+                Vec::new(),
+            );
+            let is_worse = best_corner.as_ref().is_none_or(|(prev, _, _)| {
+                sc.after_passing_gates < prev.after_passing_gates
+                    || (sc.after_passing_gates == prev.after_passing_gates
+                        && sc.worst_margin_after_pct < prev.worst_margin_after_pct)
+            });
+            if is_worse {
+                best_corner = Some((sc.clone(), str_overrides, culprits));
+            }
+            scenarios.push(sc);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Family (b): N-1 single-point multiplicity drops (active_count - 1),
+    // prioritized by downstream fan-out + gate count and capped at 24.
+    // ------------------------------------------------------------------------
+    let overlay = fast.overlay();
+    let card_impact_score = |cid: &str| -> usize {
+        let fanout = fast.downstream_card_count(cid);
+        let gate_cnt = base_full
+            .snapshot
+            .cards
+            .get(cid)
+            .map(|ce| ce.gates.len())
+            .unwrap_or(0);
+        fanout + gate_cnt
+    };
+
+    let mut n1_candidates: Vec<(&String, &Card, f64, usize)> = doc
+        .cards
+        .iter()
+        .filter_map(|(cid, card)| {
+            if card.muted || overlay.muted_cards.contains(cid) {
+                return None;
+            }
+            let eff_count = overlay
+                .active_counts
+                .get(cid)
+                .copied()
+                .or(card.active_count)
+                .unwrap_or(card.count);
+            if eff_count >= 2.0 {
+                Some((cid, card, eff_count, card_impact_score(cid)))
+            } else {
+                None
+            }
+        })
+        .collect();
+    n1_candidates.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(b.0)));
+    n1_candidates.truncate(24);
+
+    for (cid, card, eff_count, _) in n1_candidates {
+        let dropped = (eff_count - 1.0).max(1.0);
+        let mut ac = BTreeMap::new();
+        ac.insert(cid.clone(), dropped);
+        let culprits = vec![card.name.clone()];
+        let sc = eval_stress_overlay(
+            format!(
+                "{} N-1 ({}×/{}×)",
+                card.name, dropped as u32, card.count as u32
+            ),
+            StressScenarioKind::NMinusOne,
+            format!(
+                "Drop 1 active unit of {} ({} -> {})",
+                card.name, eff_count as u32, dropped as u32
+            ),
+            culprits.clone(),
+            BTreeMap::new(),
+            ac.clone(),
+            Vec::new(),
+        );
+        let is_worse = best_n_minus_one.as_ref().is_none_or(|(prev, _, _)| {
+            sc.after_passing_gates < prev.after_passing_gates
+                || (sc.after_passing_gates == prev.after_passing_gates
+                    && sc.worst_margin_after_pct < prev.worst_margin_after_pct)
+        });
+        if is_worse {
+            best_n_minus_one = Some((sc.clone(), ac, culprits));
+        }
+        scenarios.push(sc);
+    }
+
+    // ------------------------------------------------------------------------
+    // Family (c): Single-card fault / mute probes (gates + downstream errors!),
+    // prioritized by downstream fan-out + gate count and capped at 24.
+    // ------------------------------------------------------------------------
+    let mut fault_candidates: Vec<(&String, &Card, usize)> = doc
+        .cards
+        .iter()
+        .filter_map(|(cid, card)| {
+            if card.muted || overlay.muted_cards.contains(cid) || card.model.is_none() {
+                return None;
+            }
+            Some((cid, card, card_impact_score(cid)))
+        })
+        .collect();
+    fault_candidates.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(b.0)));
+    fault_candidates.truncate(24);
+
+    for (cid, card, _) in fault_candidates {
+        let sc = eval_stress_overlay(
+            format!("Fault: {} offline", card.name),
+            StressScenarioKind::SingleCardFault,
+            format!("Mute {} to probe single-point-of-failure impact", card.name),
+            vec![card.name.clone()],
+            BTreeMap::new(),
+            BTreeMap::new(),
+            vec![cid.clone()],
+        );
+        let base_fails = total_gates.saturating_sub(baseline_passing);
+        let after_fails = sc.total_gates.saturating_sub(sc.after_passing_gates);
+        let causes_impact = after_fails > base_fails
+            || sc.added_errors > 0
+            || sc.worst_margin_after_pct < baseline_worst - 0.1;
+        if causes_impact {
+            scenarios.push(sc);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Family (d): Combined worst tolerance corner + worst N-1 drop
+    // ------------------------------------------------------------------------
+    if let (Some((_, corner_ov, corner_culprits)), Some((_, n1_ac, n1_culprits))) =
+        (best_corner, best_n_minus_one)
+    {
+        let mut combined_culprits = n1_culprits;
+        for c in corner_culprits {
+            if !combined_culprits.contains(&c) {
+                combined_culprits.push(c);
+            }
+        }
+        combined_culprits.truncate(5);
+        scenarios.push(eval_stress_overlay(
+            "Combined: Worst Tolerance + N-1".to_string(),
+            StressScenarioKind::CombinedExtreme,
+            "Simultaneous worst ± tolerance corner and worst N-1 unit outage".to_string(),
+            combined_culprits,
+            corner_ov,
+            n1_ac,
+            Vec::new(),
+        ));
+    }
+
+    // Deduplicate by exact overlay signature
+    type StressKey = (BTreeMap<String, String>, Vec<(String, i64)>, Vec<String>);
+    let mut seen: BTreeSet<StressKey> = BTreeSet::new();
+    scenarios.retain(|s| {
+        let ac_key: Vec<(String, i64)> = s
+            .active_counts
+            .iter()
+            .map(|(k, v)| (k.clone(), (*v * 1000.0).round() as i64))
+            .collect();
+        seen.insert((s.overrides.clone(), ac_key, s.muted_cards.clone()))
+    });
+
+    // Sort by severity descending:
+    // 1. Newly failing gates + added downstream errors
+    // 2. Added errors
+    // 3. Passing gates lost vs baseline
+    // 4. Worst margin collapse (lower / more negative is worse)
+    let base_failing = total_gates.saturating_sub(baseline_passing);
+    scenarios.sort_by(|a, b| {
+        let a_new_fail = a
+            .total_gates
+            .saturating_sub(a.after_passing_gates)
+            .saturating_sub(base_failing);
+        let b_new_fail = b
+            .total_gates
+            .saturating_sub(b.after_passing_gates)
+            .saturating_sub(base_failing);
+        let a_sev = a_new_fail + a.added_errors;
+        let b_sev = b_new_fail + b.added_errors;
+        b_sev
+            .cmp(&a_sev)
+            .then_with(|| b.added_errors.cmp(&a.added_errors))
+            .then_with(|| {
+                baseline_passing
+                    .saturating_sub(b.after_passing_gates)
+                    .cmp(&baseline_passing.saturating_sub(a.after_passing_gates))
+            })
+            .then_with(|| {
+                a.worst_margin_after_pct
+                    .partial_cmp(&b.worst_margin_after_pct)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+
+    scenarios.truncate(10);
+    for (idx, sc) in scenarios.iter_mut().enumerate() {
+        sc.id = format!("stress-{}", idx + 1);
+    }
+
+    AdversarialStressResult {
+        baseline_passing_gates: baseline_passing,
+        total_gates,
+        baseline_worst_margin_pct: baseline_worst,
+        scenarios,
+    }
+}
+
+// ============================================================================
+// Breakthrough 4: Bench Telemetry Calibration (`calibrate`)
+// ============================================================================
+
+/// Parse a bench measurement or operating override string (e.g. `"75 °C"`, `"1.25 K/W"`, `"0.42"`)
+/// via `Quantity::from_unit`, with expression fallback.
+fn parse_measured_quantity(raw: &str) -> Option<Quantity> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+        i += 1;
+    }
+    let mut saw_digit = false;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        saw_digit = true;
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            saw_digit = true;
+            i += 1;
+        }
+    }
+    if saw_digit && i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+        let exp_start = i;
+        i += 1;
+        if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+            i += 1;
+        }
+        let mut exp_digits = false;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            exp_digits = true;
+            i += 1;
+        }
+        if !exp_digits {
+            i = exp_start;
+        }
+    }
+    if saw_digit {
+        if let Ok(val) = s[..i].parse::<f64>() {
+            let unit = s[i..].trim();
+            let unit_str = if unit.is_empty() { "1" } else { unit };
+            if let Ok(q) = Quantity::from_unit(val, unit_str) {
+                return Some(q);
+            }
+        }
+    }
+    let line = vec![("0".to_string(), format!("__cal_m = {s}"))];
+    manifold_math::solve_lines(&line, &BTreeMap::new())
+        .values
+        .get("__cal_m")
+        .copied()
+}
+
+/// Damped Levenberg-Marquardt parameter calibration fitting up to 12 non-`Sacred` tunable knobs
+/// against up to 64 bench telemetry measurements (with optional per-measurement operating overrides).
+/// Returns read-only `overrides` in `Case.overrides` format + before/after residuals & fit metrics.
+pub fn calibrate(
+    doc: &Document,
+    targets: &[CalibrateTarget],
+    knobs: Option<&[(CardId, String)]>,
+    max_delta_pct: Option<f64>,
+    case_ids: Option<&[CaseId]>,
+) -> CalibrateResult {
+    calibrate_with_plugins(
+        doc,
+        targets,
+        knobs,
+        max_delta_pct,
+        case_ids,
+        &PluginResultStore::default(),
+    )
+}
+
+pub fn calibrate_with_plugins(
+    doc: &Document,
+    targets: &[CalibrateTarget],
+    knobs: Option<&[(CardId, String)]>,
+    max_delta_pct: Option<f64>,
+    case_ids: Option<&[CaseId]>,
+    plugins: &PluginResultStore,
+) -> CalibrateResult {
+    let active = case_ids.unwrap_or(&doc.active_cases);
+    let max_delta = max_delta_pct.unwrap_or(100.0).clamp(1.0, 1000.0);
+    let max_u = max_delta / 100.0;
+
+    let fast = FastEvalContext::new(doc, active, plugins);
+    let base = fast.eval_fast(None);
+    let overlay = fast.overlay();
+
+    struct ResolvedTarget {
+        card_id: String,
+        card_name: String,
+        symbol: String,
+        measured_qty: Quantity,
+        measured_reading: f64,
+        before_qty: Quantity,
+        before_reading: f64,
+        denom: f64,
+        op_ov: BTreeMap<CardId, BTreeMap<String, Quantity>>,
+    }
+
+    let mut resolved_targets: Vec<ResolvedTarget> = Vec::new();
+    let mut op_override_keys: HashSet<(String, String)> = HashSet::new();
+
+    for t in targets.iter().take(64) {
+        let Some(measured_qty) = parse_measured_quantity(&t.measured) else {
+            continue;
+        };
+        if !measured_qty.value.is_finite() {
+            continue;
+        }
+        let mut op_ov: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
+        for (k, expr) in &t.operating_overrides {
+            let Some(q) = parse_measured_quantity(expr) else {
+                continue;
+            };
+            if let Some((cid, sym)) = k.split_once('.') {
+                op_override_keys.insert((cid.to_string(), sym.to_string()));
+                op_ov
+                    .entry(cid.to_string())
+                    .or_default()
+                    .insert(sym.to_string(), q);
+            } else {
+                op_override_keys.insert((t.card_id.clone(), k.clone()));
+                op_ov
+                    .entry(t.card_id.clone())
+                    .or_default()
+                    .insert(k.clone(), q);
+            }
+        }
+        let ev_op = if op_ov.is_empty() {
+            None
+        } else {
+            Some(fast.eval_fast(Some(&op_ov)))
+        };
+        let ev_ref = ev_op.as_ref().unwrap_or(&base);
+        let Some(&before_qty) = ev_ref
+            .raw_card_values
+            .get(&t.card_id)
+            .and_then(|m| m.get(&t.symbol))
+        else {
+            continue;
+        };
+        if !before_qty.dimension.same(measured_qty.dimension)
+            || before_qty.absolute != measured_qty.absolute
+            || !before_qty.value.is_finite()
+        {
+            continue;
+        }
+        let measured_reading = quantity_reading(measured_qty);
+        let before_reading = quantity_reading(before_qty);
+        let denom = if measured_reading.abs() > 1e-12 {
+            measured_reading.abs()
+        } else {
+            1.0
+        };
+        let card_name = doc
+            .cards
+            .get(&t.card_id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| t.card_id.clone());
+        resolved_targets.push(ResolvedTarget {
+            card_id: t.card_id.clone(),
+            card_name,
+            symbol: t.symbol.clone(),
+            measured_qty,
+            measured_reading,
+            before_qty,
+            before_reading,
+            denom,
+            op_ov,
+        });
+    }
+
+    // Select up to 12 non-Sacred tunable knobs
+    let mut selected_knobs: Vec<TunableKnob> = Vec::new();
+    let mut seen_knobs: HashSet<(String, String)> = HashSet::new();
+
+    if let Some(explicit) = knobs.filter(|k| !k.is_empty()) {
+        for (cid, sym) in explicit {
+            if selected_knobs.len() >= 12 {
+                break;
+            }
+            if !seen_knobs.insert((cid.clone(), sym.clone())) {
+                continue;
+            }
+            let card = overlay
+                .added_cards
+                .iter()
+                .rev()
+                .find(|c| c.id == *cid)
+                .or_else(|| doc.cards.get(cid));
+            let Some(card) = card else {
+                continue;
+            };
+            if card.muted || overlay.muted_cards.contains(cid) {
+                continue;
+            }
+            let is_sacred = card
+                .model
+                .as_ref()
+                .and_then(|m| m.symbols.get(sym))
+                .is_some_and(|s| s.lock == SymbolLock::Sacred);
+            if is_sacred {
+                continue;
+            }
+            let Some(&raw_q) = base.raw_card_values.get(cid).and_then(|m| m.get(sym)) else {
+                continue;
+            };
+            let q = unscale_symbol_quantity(card, sym, raw_q, overlay);
+            if !q.value.is_finite() {
+                continue;
+            }
+            selected_knobs.push(TunableKnob {
+                card_id: cid.clone(),
+                card_name: card.name.clone(),
+                symbol: sym.clone(),
+                base_qty: q,
+                reading: quantity_reading(q),
+            });
+        }
+    } else if !resolved_targets.is_empty() {
+        let target_cards: Vec<&str> = resolved_targets
+            .iter()
+            .map(|t| t.card_id.as_str())
+            .collect();
+        let upstream = fast.upstream_cards_for_cards(target_cards);
+        let all_knobs = collect_tunable_knobs(doc, &fast, &base);
+        let target_syms: HashSet<(&str, &str)> = resolved_targets
+            .iter()
+            .map(|t| (t.card_id.as_str(), t.symbol.as_str()))
+            .collect();
+        let mut candidates: Vec<TunableKnob> = all_knobs
+            .into_iter()
+            .filter(|k| {
+                upstream.contains(&k.card_id)
+                    && !op_override_keys.contains(&(k.card_id.clone(), k.symbol.clone()))
+                    && !target_syms.contains(&(k.card_id.as_str(), k.symbol.as_str()))
+            })
+            .collect();
+
+        // Rank candidate knobs by sensitivity to target outputs
+        let mut scored: Vec<(usize, f64)> = Vec::with_capacity(candidates.len());
+        for (idx, k) in candidates.iter().enumerate() {
+            let scale = if k.base_qty.absolute {
+                100.0
+            } else if k.reading.abs() > 1e-30 {
+                k.reading.abs()
+            } else {
+                1.0
+            };
+            let h = scale * 0.01;
+            let mut sens = 0.0_f64;
+            for rt in &resolved_targets {
+                let mut ov = rt.op_ov.clone();
+                ov.entry(k.card_id.clone())
+                    .or_default()
+                    .insert(k.symbol.clone(), quantity_from_reading(k.base_qty, k.reading + h));
+                let ev_p = fast.eval_fast(Some(&ov));
+                if let Some(&qp) = ev_p
+                    .raw_card_values
+                    .get(&rt.card_id)
+                    .and_then(|m| m.get(&rt.symbol))
+                {
+                    let dp = (quantity_reading(qp) - rt.before_reading) / rt.denom;
+                    if dp.is_finite() {
+                        sens += dp.abs();
+                    }
+                }
+            }
+            scored.push((idx, sens));
+        }
+        scored.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| candidates[a.0].card_id.cmp(&candidates[b.0].card_id))
+                .then_with(|| candidates[a.0].symbol.cmp(&candidates[b.0].symbol))
+        });
+        for (idx, sens) in scored.into_iter().take(12) {
+            if sens > 1e-12 || selected_knobs.is_empty() {
+                selected_knobs.push(candidates[idx].clone());
+            }
+        }
+        candidates.clear();
+    }
+
+    let m = resolved_targets.len();
+    let n = selected_knobs.len();
+
+    let compute_rmse_pct = |preds: &[f64]| -> f64 {
+        if m == 0 {
+            return 0.0;
+        }
+        let sum_sq: f64 = resolved_targets
+            .iter()
+            .zip(preds.iter())
+            .map(|(rt, &p)| {
+                let err_pct = ((p - rt.measured_reading) / rt.denom) * 100.0;
+                err_pct * err_pct
+            })
+            .sum();
+        (sum_sq / m as f64).sqrt()
+    };
+
+    let compute_r_squared = |preds: &[f64]| -> f64 {
+        if m == 0 {
+            return 0.0;
+        }
+        let mean_y = resolved_targets
+            .iter()
+            .map(|rt| rt.measured_reading)
+            .sum::<f64>()
+            / m as f64;
+        let ss_res: f64 = resolved_targets
+            .iter()
+            .zip(preds.iter())
+            .map(|(rt, &p)| (p - rt.measured_reading).powi(2))
+            .sum();
+        let ss_tot: f64 = resolved_targets
+            .iter()
+            .map(|rt| (rt.measured_reading - mean_y).powi(2))
+            .sum();
+        if ss_tot > 1e-24 {
+            let r2 = 1.0 - ss_res / ss_tot;
+            if r2.is_finite() {
+                (r2 * 10_000.0).round() / 10_000.0
+            } else {
+                0.0
+            }
+        } else if ss_res < 1e-18 {
+            1.0
+        } else {
+            0.0
+        }
+    };
+
+    let before_preds: Vec<f64> = resolved_targets.iter().map(|rt| rt.before_reading).collect();
+    let rmse_before = compute_rmse_pct(&before_preds);
+
+    if m == 0 || n == 0 {
+        let residuals = resolved_targets
+            .iter()
+            .map(|rt| {
+                let err = round2(((rt.before_reading - rt.measured_reading) / rt.denom) * 100.0);
+                CalibrateResidual {
+                    card_id: rt.card_id.clone(),
+                    card_name: rt.card_name.clone(),
+                    symbol: rt.symbol.clone(),
+                    measured_formatted: display(rt.measured_qty, None),
+                    before_formatted: display(rt.before_qty, None),
+                    after_formatted: display(rt.before_qty, None),
+                    error_before_pct: err,
+                    error_after_pct: err,
+                }
+            })
+            .collect();
+        return CalibrateResult {
+            converged: false,
+            iterations: 0,
+            rmse_before_pct: round2(rmse_before),
+            rmse_after_pct: round2(rmse_before),
+            r_squared: compute_r_squared(&before_preds),
+            residuals,
+            adjustments: Vec::new(),
+            overrides: BTreeMap::new(),
+        };
+    }
+
+    // Normalization scales and box bounds per knob
+    let mut scales = Vec::with_capacity(n);
+    let mut u_lo = Vec::with_capacity(n);
+    let mut u_hi = Vec::with_capacity(n);
+    for k in &selected_knobs {
+        let scale = if k.base_qty.absolute {
+            100.0
+        } else if k.reading.abs() > 1e-30 {
+            k.reading.abs()
+        } else {
+            1.0
+        };
+        let mut lo_x = k.reading - scale * max_u;
+        let hi_x = k.reading + scale * max_u;
+        if k.reading > 0.0
+            && !k.base_qty.absolute
+            && !k.base_qty.dimension.is_dimensionless()
+            && !k.base_qty.dimension.same(Dimension::ANGLE)
+        {
+            let min_pos = k.reading * 0.01;
+            if lo_x < min_pos {
+                lo_x = min_pos;
+            }
+        }
+        scales.push(scale);
+        u_lo.push((lo_x - k.reading) / scale);
+        u_hi.push((hi_x - k.reading) / scale);
+    }
+
+    let knob_dirty_mask =
+        fast.dirty_scc_mask_for_cards(selected_knobs.iter().map(|k| k.card_id.as_str()));
+
+    let eval_targets_at_u = |u: &[f64]| -> (Vec<Quantity>, Vec<f64>) {
+        let mut knob_ov: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
+        for (j, k) in selected_knobs.iter().enumerate() {
+            if u[j].abs() > 1e-12 {
+                let x = k.reading + u[j] * scales[j];
+                knob_ov
+                    .entry(k.card_id.clone())
+                    .or_default()
+                    .insert(k.symbol.clone(), quantity_from_reading(k.base_qty, x));
+            }
+        }
+
+        // Reuse a single pruned eval for all targets that have no operating overrides
+        let no_op_eval = if resolved_targets.iter().any(|rt| rt.op_ov.is_empty()) {
+            Some(if knob_ov.is_empty() {
+                fast.eval_fast(None)
+            } else {
+                fast.eval_fast_pruned(&knob_ov, &knob_dirty_mask)
+            })
+        } else {
+            None
+        };
+
+        let mut qtys = Vec::with_capacity(m);
+        let mut res = Vec::with_capacity(m);
+        for rt in &resolved_targets {
+            let pred_q = if rt.op_ov.is_empty() {
+                no_op_eval
+                    .as_ref()
+                    .and_then(|ev| ev.raw_card_values.get(&rt.card_id))
+                    .and_then(|mp| mp.get(&rt.symbol))
+                    .copied()
+                    .or_else(|| {
+                        base.raw_card_values
+                            .get(&rt.card_id)
+                            .and_then(|mp| mp.get(&rt.symbol))
+                            .copied()
+                    })
+                    .unwrap_or(rt.before_qty)
+            } else {
+                let mut combined = knob_ov.clone();
+                for (cid, sym_map) in &rt.op_ov {
+                    let entry = combined.entry(cid.clone()).or_default();
+                    for (sym, &q) in sym_map {
+                        entry.insert(sym.clone(), q);
+                    }
+                }
+                let ev = fast.eval_fast(Some(&combined));
+                ev.raw_card_values
+                    .get(&rt.card_id)
+                    .and_then(|mp| mp.get(&rt.symbol))
+                    .copied()
+                    .unwrap_or(rt.before_qty)
+            };
+            let pred_r = quantity_reading(pred_q);
+            qtys.push(pred_q);
+            res.push((pred_r - rt.measured_reading) / rt.denom);
+        }
+        (qtys, res)
+    };
+
+    let reg = 1e-6_f64;
+    let merit_of = |r: &[f64], u: &[f64]| -> f64 {
+        let r_sq: f64 = r.iter().map(|v| v * v).sum();
+        let u_sq: f64 = u.iter().map(|v| v * v).sum();
+        0.5 * r_sq + 0.5 * reg * u_sq
+    };
+
+    let mut u = vec![0.0_f64; n];
+    let (mut cur_qtys, mut cur_r) = eval_targets_at_u(&u);
+    let mut lambda = 1e-3_f64;
+    let mut iterations = 0u32;
+
+    for iter in 1..=25 {
+        let cur_rmse = (cur_r.iter().map(|v| (v * 100.0).powi(2)).sum::<f64>() / m as f64).sqrt();
+        if cur_rmse < 1e-4 {
+            break;
+        }
+        iterations = iter;
+        let cur_merit = merit_of(&cur_r, &u);
+
+        let mut jac = vec![vec![0.0_f64; n]; m];
+        for j in 0..n {
+            let mut h = 1e-4_f64;
+            let mut u_pert = u.clone();
+            if u[j] + h <= u_hi[j] {
+                u_pert[j] = u[j] + h;
+            } else if u[j] - h >= u_lo[j] {
+                h = -h;
+                u_pert[j] = u[j] + h;
+            } else {
+                continue;
+            }
+            let (_, r_p) = eval_targets_at_u(&u_pert);
+            for i in 0..m {
+                let deriv = (r_p[i] - cur_r[i]) / h;
+                if deriv.is_finite() {
+                    jac[i][j] = deriv;
+                }
+            }
+        }
+
+        let mut jt_j = vec![vec![0.0_f64; n]; n];
+        let mut rhs = vec![0.0_f64; n];
+        for j in 0..n {
+            for k in 0..n {
+                let mut sum = 0.0;
+                for jac_row in &jac {
+                    sum += jac_row[j] * jac_row[k];
+                }
+                jt_j[j][k] = sum;
+            }
+            jt_j[j][j] += lambda + reg;
+            let mut g_sum = 0.0;
+            for i in 0..m {
+                g_sum += jac[i][j] * cur_r[i];
+            }
+            rhs[j] = -(g_sum + reg * u[j]);
+        }
+
+        let Some(du) = solve_linear_system(jt_j, rhs) else {
+            lambda = (lambda * 10.0).min(1e5);
+            if lambda >= 1e5 {
+                break;
+            }
+            continue;
+        };
+
+        let du_max = du.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+        if du_max < 1e-7 {
+            break;
+        }
+
+        let mut accepted = false;
+        for &alpha in &[1.0_f64, 0.5, 0.25, 0.125, 0.0625] {
+            let mut u_cand = Vec::with_capacity(n);
+            for j in 0..n {
+                u_cand.push((u[j] + alpha * du[j]).clamp(u_lo[j], u_hi[j]));
+            }
+            let (cand_qtys, cand_r) = eval_targets_at_u(&u_cand);
+            if merit_of(&cand_r, &u_cand) < cur_merit - 1e-12 {
+                u = u_cand;
+                cur_qtys = cand_qtys;
+                cur_r = cand_r;
+                lambda = (lambda * 0.4).max(1e-6);
+                accepted = true;
+                break;
+            }
+        }
+        if !accepted {
+            lambda = (lambda * 5.0).min(1e5);
+            if lambda >= 1e5 {
+                break;
+            }
+        }
+    }
+
+    let after_preds: Vec<f64> = cur_qtys.iter().map(|&q| quantity_reading(q)).collect();
+    let rmse_after = compute_rmse_pct(&after_preds);
+    let r_squared = compute_r_squared(&after_preds);
+
+    let residuals: Vec<CalibrateResidual> = resolved_targets
+        .iter()
+        .zip(cur_qtys.iter())
+        .map(|(rt, &after_q)| {
+            let after_r = quantity_reading(after_q);
+            CalibrateResidual {
+                card_id: rt.card_id.clone(),
+                card_name: rt.card_name.clone(),
+                symbol: rt.symbol.clone(),
+                measured_formatted: display(rt.measured_qty, None),
+                before_formatted: display(rt.before_qty, None),
+                after_formatted: display(after_q, None),
+                error_before_pct: round2(((rt.before_reading - rt.measured_reading) / rt.denom) * 100.0),
+                error_after_pct: round2(((after_r - rt.measured_reading) / rt.denom) * 100.0),
+            }
+        })
+        .collect();
+
+    let mut adjustments = Vec::new();
+    let mut overrides = BTreeMap::new();
+    for (j, k) in selected_knobs.iter().enumerate() {
+        if u[j].abs() <= 1e-5 {
+            continue;
+        }
+        let new_reading = k.reading + u[j] * scales[j];
+        let new_qty = quantity_from_reading(k.base_qty, new_reading);
+        let before_formatted = display(k.base_qty, None);
+        let after_formatted = display(new_qty, None);
+        let delta_pct = if k.base_qty.absolute {
+            round1(new_reading - k.reading)
+        } else if k.reading.abs() > 1e-30 {
+            round1(((new_reading - k.reading) / k.reading) * 100.0)
+        } else {
+            round1(u[j] * 100.0)
+        };
+        overrides.insert(format!("{}.{}", k.card_id, k.symbol), after_formatted.clone());
+        adjustments.push(BackSolveAdjustment {
+            card_id: k.card_id.clone(),
+            card_name: k.card_name.clone(),
+            symbol: k.symbol.clone(),
+            before_formatted,
+            after_formatted,
+            delta_pct,
+        });
+    }
+    adjustments.sort_by(|a, b| {
+        b.delta_pct
+            .abs()
+            .partial_cmp(&a.delta_pct.abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let converged = rmse_after.is_finite()
+        && (rmse_after < rmse_before - 1e-4 || rmse_after < 0.5);
+
+    CalibrateResult {
+        converged,
+        iterations,
+        rmse_before_pct: round2(rmse_before),
+        rmse_after_pct: round2(rmse_after),
+        r_squared,
+        residuals,
+        adjustments,
+        overrides,
     }
 }
 
@@ -952,6 +3158,907 @@ mod tests {
             res.frontier.iter().any(|c| c.passing_gates == 1),
             "expected continuous knob exploration to find a passing candidate, got {:?}",
             res.frontier
+        );
+    }
+
+    #[test]
+    fn pareto_explore_yields_rich_frontier_on_multi_knob_workspace() {
+        let eng = GraphEngine::new("multi-knob-actuator");
+        let mut doc = eng.document().clone();
+        let mut symbols = BTreeMap::new();
+        symbols.insert(
+            "cost".to_string(),
+            SymbolMeta {
+                rollup: Some(RollupKind::Sum),
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "drive".to_string(),
+            Card {
+                id: "drive".to_string(),
+                name: "Drive Stage".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 280.0,
+                    height: 180.0,
+                },
+                planes: default_planes(),
+                tags: vec!["drivetrain".to_string()],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "gear_ratio = 80".to_string(),
+                            "motor_torque = 0.5 N*m".to_string(),
+                            "out_torque = motor_torque * gear_ratio".to_string(),
+                            "cost = 100 + gear_ratio * 2 + motor_torque / (1 N*m) * 400".to_string(),
+                            "out_torque >= 42 N*m".to_string(),
+                        ],
+                        note: None,
+                    }],
+                    symbols,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        let res = pareto_explore(&doc, None, None);
+        assert!(
+            res.frontier.len() >= 6 && res.frontier.len() <= 15,
+            "expected rich 6..=15 point Pareto frontier, got {} points: {:?}",
+            res.frontier.len(),
+            res.frontier
+        );
+    }
+
+    #[test]
+    fn feasible_map_2d_auto_selects_knobs_respects_sacred_and_handles_celsius() {
+        let eng = GraphEngine::new("thermal-2d");
+        let mut doc = eng.document().clone();
+        let mut symbols = BTreeMap::new();
+        symbols.insert(
+            "Q_load".to_string(),
+            SymbolMeta {
+                lock: SymbolLock::Sacred,
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "sink".to_string(),
+            Card {
+                id: "sink".to_string(),
+                name: "Heatsink".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 280.0,
+                    height: 180.0,
+                },
+                planes: default_planes(),
+                tags: vec!["thermal".to_string()],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "Q_load = 100 W".to_string(),
+                            "T_amb = 25 °C".to_string(),
+                            "R_th = 0.8 K/W".to_string(),
+                            "T_j = T_amb + Q_load * R_th".to_string(),
+                            "T_j <= 100 °C".to_string(),
+                            "R_th >= 0.45 K/W".to_string(),
+                        ],
+                        note: None,
+                    }],
+                    symbols,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        // Omit X/Y so auto-selection picks T_amb and R_th (skipping Sacred Q_load!)
+        let map = feasible_map_2d(&doc, None, None, None, None, None, None, None, None, Some(11), None);
+        assert_eq!(map.resolution, 11);
+        assert_eq!(map.passing_gates.len(), 121);
+        assert_eq!(map.worst_margin_pct.len(), 121);
+        assert_eq!(map.binding_gate_index.len(), 121);
+        assert_eq!(map.gates.len(), 2);
+        assert_eq!(map.total_gates, 2);
+        // Sacred Q_load must never be in available_knobs or selected axes
+        assert!(!map.available_knobs.iter().any(|k| k.symbol == "Q_load"));
+        assert_ne!(map.x_symbol, "Q_load");
+        assert_ne!(map.y_symbol, "Q_load");
+        assert_ne!(map.x_symbol, map.y_symbol);
+        // Must contain both feasible (2/2) and infeasible (<2) cells
+        assert!(map.passing_gates.contains(&2));
+        assert!(map.passing_gates.iter().any(|&p| p < 2));
+        // Celsius axis bounds must be centered around 25 °C ([-15, 65]), not Kelvin!
+        let c_vals = if map.x_symbol == "T_amb" {
+            &map.x_values
+        } else {
+            &map.y_values
+        };
+        assert!((c_vals[0] - (-15.0)).abs() < 1e-6, "got {:?}", c_vals);
+        assert!((c_vals[10] - 65.0).abs() < 1e-6, "got {:?}", c_vals);
+        // Resolution clamping
+        let clamped = feasible_map_2d(&doc, None, None, None, None, None, None, None, None, Some(2), None);
+        assert_eq!(clamped.resolution, 5);
+    }
+
+    #[test]
+    fn back_solve_fixes_failing_gate_without_breaking_competing_gate() {
+        let eng = GraphEngine::new("coupled-backsolve");
+        let mut doc = eng.document().clone();
+        let mut symbols = BTreeMap::new();
+        symbols.insert(
+            "load".to_string(),
+            SymbolMeta {
+                lock: SymbolLock::Sacred,
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "beam".to_string(),
+            Card {
+                id: "beam".to_string(),
+                name: "Support Beam".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 280.0,
+                    height: 180.0,
+                },
+                planes: default_planes(),
+                tags: vec!["struct".to_string()],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "load = 1000 N".to_string(),
+                            "width = 0.04 m".to_string(),
+                            "height = 0.04 m".to_string(),
+                            "stress = load / (width * height)".to_string(),
+                            "area = width * height".to_string(),
+                            "stress <= 500000 Pa".to_string(), // Fails at baseline (625 kPa > 500 kPa)
+                            "area <= 0.0025 m^2".to_string(),  // Competing upper bound (baseline 0.0016 m^2 passes)
+                        ],
+                        note: None,
+                    }],
+                    symbols,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        let res = back_solve(&doc, None, None, Some(2.0), Some(50.0), None);
+        assert_eq!(res.before_passing_gates, 1);
+        assert_eq!(res.total_gates, 2);
+        assert!(res.converged, "expected back_solve to converge: {res:?}");
+        assert_eq!(res.after_passing_gates, 2);
+        assert!(res.worst_margin_after_pct >= 1.8, "got {}", res.worst_margin_after_pct);
+        // Must NOT touch Sacred symbol "load"
+        assert!(!res.overrides.contains_key("beam.load"));
+        assert!(!res.overrides.is_empty());
+
+        // Applying returned overrides as a Case overlay must pass all 2 gates in full evaluate_core!
+        let mut verify_doc = doc.clone();
+        verify_doc.cases.push(Case {
+            id: "bs".to_string(),
+            name: "BackSolve".to_string(),
+            status: CaseStatus::Draft,
+            author: None,
+            kind: CaseKind::Overlay,
+            overrides: res.overrides.clone(),
+            tab_selections: BTreeMap::new(),
+            muted_cards: Vec::new(),
+            active_counts: BTreeMap::new(),
+            added_cards: Vec::new(),
+            added_links: Vec::new(),
+        });
+        let snap = crate::evaluate_document(&verify_doc, Some(&["bs".to_string()]));
+        assert_eq!(snap.passing_gates, 2);
+    }
+
+    #[test]
+    fn adversarial_stress_probes_all_four_families_and_catches_spof_errors() {
+        use manifold_protocol::{Link, LinkAnchor, MultiplicityScale};
+
+        let eng = GraphEngine::new("stress-rig");
+        let mut doc = eng.document().clone();
+
+        let mut gen_syms = BTreeMap::new();
+        gen_syms.insert(
+            "P_gen".to_string(),
+            SymbolMeta {
+                scale_by: MultiplicityScale::ActiveCount,
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "gen".to_string(),
+            Card {
+                id: "gen".to_string(),
+                name: "Generator Bank".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 260.0,
+                    height: 160.0,
+                },
+                planes: default_planes(),
+                tags: vec!["source".to_string()],
+                muted: false,
+                count: 2.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["P_gen = 6 ± 1 kW".to_string()],
+                        note: None,
+                    }],
+                    symbols: gen_syms,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        doc.cards.insert(
+            "bus".to_string(),
+            Card {
+                id: "bus".to_string(),
+                name: "Main Bus".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 320.0,
+                    y: 0.0,
+                    width: 260.0,
+                    height: 160.0,
+                },
+                planes: default_planes(),
+                tags: vec!["dist".to_string()],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "P_load = 9.5 ± 1.0 kW".to_string(),
+                            "P_margin = P_in - P_load".to_string(),
+                            "P_in >= P_load".to_string(),
+                        ],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        doc.links.insert(
+            "l1".to_string(),
+            Link {
+                id: "l1".to_string(),
+                from: LinkAnchor::Symbol {
+                    card_id: "gen".to_string(),
+                    symbol: "P_gen".to_string(),
+                },
+                to: LinkAnchor::Symbol {
+                    card_id: "bus".to_string(),
+                    symbol: "P_in".to_string(),
+                },
+                kind: LinkKind::Flow { label: None },
+                muted: false,
+                waypoints: vec![],
+            },
+        );
+
+        let res = adversarial_stress(&doc, None);
+        // Baseline: 2 * 6 = 12 kW >= 9.5 kW -> 1/1 passing
+        assert_eq!(res.baseline_passing_gates, 1);
+        assert_eq!(res.total_gates, 1);
+        assert!(!res.scenarios.is_empty());
+        assert!(res.scenarios.len() <= 10);
+
+        // Must discover all 4 families: ToleranceCorner, NMinusOne, SingleCardFault, CombinedExtreme
+        assert!(
+            res.scenarios.iter().any(|s| s.kind == StressScenarioKind::ToleranceCorner),
+            "missing ToleranceCorner: {:?}",
+            res.scenarios
+        );
+        assert!(
+            res.scenarios.iter().any(|s| s.kind == StressScenarioKind::NMinusOne),
+            "missing NMinusOne: {:?}",
+            res.scenarios
+        );
+        assert!(
+            res.scenarios.iter().any(|s| s.kind == StressScenarioKind::SingleCardFault && s.added_errors > 0),
+            "missing SingleCardFault with added_errors > 0: {:?}",
+            res.scenarios
+        );
+        assert!(
+            res.scenarios.iter().any(|s| s.kind == StressScenarioKind::CombinedExtreme),
+            "missing CombinedExtreme: {:?}",
+            res.scenarios
+        );
+        // CombinedExtreme (N-1 + worst tolerance: 5 kW vs 10.5 kW) must fail the gate
+        let comb = res
+            .scenarios
+            .iter()
+            .find(|s| s.kind == StressScenarioKind::CombinedExtreme)
+            .unwrap();
+        assert_eq!(comb.after_passing_gates, 0);
+        assert!(comb.worst_margin_after_pct < 0.0);
+    }
+
+    #[test]
+    fn scale_by_multiplicity_knobs_are_not_double_scaled_in_feasible_map_2d_and_back_solve() {
+        use manifold_protocol::{Link, LinkAnchor};
+
+        let eng = GraphEngine::new("multiplicity-scale");
+        let mut doc = eng.document().clone();
+
+        let mut gen_syms = BTreeMap::new();
+        gen_syms.insert(
+            "P_unit".to_string(),
+            SymbolMeta {
+                scale_by: MultiplicityScale::ActiveCount,
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "gen".to_string(),
+            Card {
+                id: "gen".to_string(),
+                name: "Reactor Array".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 260.0,
+                    height: 160.0,
+                },
+                planes: default_planes(),
+                tags: vec!["source".to_string()],
+                muted: false,
+                count: 4.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["P_unit = 10 kW".to_string()],
+                        note: None,
+                    }],
+                    symbols: gen_syms,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        doc.cards.insert(
+            "load".to_string(),
+            Card {
+                id: "load".to_string(),
+                name: "Primary Load".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 320.0,
+                    y: 0.0,
+                    width: 260.0,
+                    height: 160.0,
+                },
+                planes: default_planes(),
+                tags: vec!["load".to_string()],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["P_req = 42 kW".to_string(), "P_in >= P_req".to_string()],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        doc.links.insert(
+            "l1".to_string(),
+            Link {
+                id: "l1".to_string(),
+                from: LinkAnchor::Symbol {
+                    card_id: "gen".to_string(),
+                    symbol: "P_unit".to_string(),
+                },
+                to: LinkAnchor::Symbol {
+                    card_id: "load".to_string(),
+                    symbol: "P_in".to_string(),
+                },
+                kind: LinkKind::Flow { label: None },
+                muted: false,
+                waypoints: vec![],
+            },
+        );
+
+        // 1. Nominal 4x case: 4 * 10 kW = 40 kW vs 42 kW -> margin = (40 - 42) / 42 = -4.76%
+        let map = feasible_map_2d(
+            &doc,
+            Some("gen"),
+            Some("P_unit"),
+            None,
+            None,
+            Some("load"),
+            Some("P_req"),
+            None,
+            None,
+            Some(11),
+            None,
+        );
+        assert!(
+            (map.x_current - 10_000.0).abs() < 1e-6,
+            "expected per-unit baseline 10 kW (10000 W), got {}",
+            map.x_current
+        );
+        // Center cell (5, 5) corresponds to exact nominal (10 kW, 42 kW)
+        let center_idx = 5 * 11 + 5;
+        let expected_nominal_margin = round2(((40_000.0 - 42_000.0) / 42_000.0) * 100.0);
+        assert!(
+            (map.worst_margin_pct[center_idx] - expected_nominal_margin).abs() < 0.05,
+            "expected nominal margin {expected_nominal_margin}%, got {}",
+            map.worst_margin_pct[center_idx]
+        );
+
+        // 2. Active Case overriding active_counts (3x instead of 4x): 3 * 10 kW = 30 kW vs 42 kW -> -28.57%
+        let mut n1_counts = BTreeMap::new();
+        n1_counts.insert("gen".to_string(), 3.0);
+        doc.cases.push(Case {
+            id: "n_minus_1".to_string(),
+            name: "N-1".to_string(),
+            status: CaseStatus::Draft,
+            author: None,
+            kind: CaseKind::Overlay,
+            overrides: BTreeMap::new(),
+            tab_selections: BTreeMap::new(),
+            muted_cards: Vec::new(),
+            active_counts: n1_counts,
+            added_cards: Vec::new(),
+            added_links: Vec::new(),
+        });
+        let map_n1 = feasible_map_2d(
+            &doc,
+            Some("gen"),
+            Some("P_unit"),
+            None,
+            None,
+            Some("load"),
+            Some("P_req"),
+            None,
+            None,
+            Some(11),
+            Some(&["n_minus_1".to_string()]),
+        );
+        assert!(
+            (map_n1.x_current - 10_000.0).abs() < 1e-6,
+            "expected per-unit baseline 10 kW under N-1 case, got {}",
+            map_n1.x_current
+        );
+        let expected_n1_margin = round2(((30_000.0 - 42_000.0) / 42_000.0) * 100.0);
+        assert!(
+            (map_n1.worst_margin_pct[center_idx] - expected_n1_margin).abs() < 0.05,
+            "expected N-1 nominal margin {expected_n1_margin}%, got {}",
+            map_n1.worst_margin_pct[center_idx]
+        );
+
+        // 3. back_solve on nominal 4x must report per-unit 10 kW baseline and match full evaluate_document
+        let bs = back_solve(&doc, None, None, Some(2.0), Some(50.0), None);
+        assert!(bs.converged, "expected back_solve to converge: {bs:?}");
+        let gen_adj = bs
+            .adjustments
+            .iter()
+            .find(|a| a.card_id == "gen" && a.symbol == "P_unit")
+            .expect("expected adjustment on gen.P_unit");
+        assert_eq!(
+            gen_adj.before_formatted, "10 kW",
+            "expected per-unit before_formatted '10 kW', got {}",
+            gen_adj.before_formatted
+        );
+
+        let mut verify_doc = doc.clone();
+        verify_doc.cases.push(Case {
+            id: "bs_apply".to_string(),
+            name: "BackSolve Apply".to_string(),
+            status: CaseStatus::Draft,
+            author: None,
+            kind: CaseKind::Overlay,
+            overrides: bs.overrides.clone(),
+            tab_selections: BTreeMap::new(),
+            muted_cards: Vec::new(),
+            active_counts: BTreeMap::new(),
+            added_cards: Vec::new(),
+            added_links: Vec::new(),
+        });
+        let snap = crate::evaluate_document(&verify_doc, Some(&["bs_apply".to_string()]));
+        assert_eq!(snap.passing_gates, 1);
+        let actual_margin = snap.cards["load"].gates[0].margin_pct.unwrap();
+        assert!(
+            (actual_margin - bs.worst_margin_after_pct).abs() < 0.2,
+            "applied margin {actual_margin}% diverged from back_solve predicted {}%",
+            bs.worst_margin_after_pct
+        );
+    }
+
+    #[test]
+    fn feasible_map_2d_returns_empty_grid_with_fewer_than_two_distinct_knobs() {
+        let eng = GraphEngine::new("single-knob");
+        let mut doc = eng.document().clone();
+        let mut symbols = BTreeMap::new();
+        symbols.insert(
+            "fixed".to_string(),
+            SymbolMeta {
+                lock: SymbolLock::Sacred,
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "solo".to_string(),
+            Card {
+                id: "solo".to_string(),
+                name: "Solo Card".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 260.0,
+                    height: 160.0,
+                },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "fixed = 10 W".to_string(),
+                            "gain = 2".to_string(),
+                            "out = fixed * gain".to_string(),
+                            "out >= 15 W".to_string(),
+                        ],
+                        note: None,
+                    }],
+                    symbols,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        let map = feasible_map_2d(&doc, None, None, None, None, None, None, None, None, Some(11), None);
+        assert_eq!(map.resolution, 0);
+        assert!(map.x_values.is_empty());
+        assert!(map.y_values.is_empty());
+        assert!(map.worst_margin_pct.is_empty());
+        assert!(map.passing_gates.is_empty());
+        assert!(map.binding_gate_index.is_empty());
+    }
+
+    #[test]
+    fn back_solve_and_feasible_map_2d_handle_sub_nanofarad_si_knobs() {
+        // 100 pF = 1e-10 F RC low-pass filter: previously panicked in back_solve due to 1e-9 floor
+        // and blew up bounds in feasible_map_2d due to 1e-6 floor!
+        let eng = GraphEngine::new("rf-rc-filter");
+        let mut doc = eng.document().clone();
+        doc.cards.insert(
+            "rc".to_string(),
+            Card {
+                id: "rc".to_string(),
+                name: "RC Low-Pass Filter".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 260.0,
+                    height: 160.0,
+                },
+                planes: default_planes(),
+                tags: vec!["rf".to_string()],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "R = 1000 ohm".to_string(),
+                            "C = 100 pF".to_string(),
+                            "f_c = 1 / (2 * pi * R * C)".to_string(),
+                            "f_c >= 2 MHz".to_string(), // Baseline ~1.59 MHz < 2 MHz -> fails
+                        ],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        let map = feasible_map_2d(
+            &doc,
+            Some("rc"),
+            Some("C"),
+            None,
+            None,
+            Some("rc"),
+            Some("R"),
+            None,
+            None,
+            Some(9),
+            None,
+        );
+        assert_eq!(map.resolution, 9);
+        assert!((map.x_current - 1e-10).abs() < 1e-18);
+        assert!((map.x_values[0] - 0.5e-10).abs() < 1e-18, "got {:?}", map.x_values);
+        assert!((map.x_values[8] - 1.5e-10).abs() < 1e-18, "got {:?}", map.x_values);
+        assert!(map.passing_gates.contains(&1));
+        assert!(map.passing_gates.contains(&0));
+
+        let bs = back_solve(&doc, None, None, Some(2.0), Some(50.0), None);
+        assert!(bs.converged, "expected back_solve to converge on 100 pF knob: {bs:?}");
+        assert_eq!(bs.after_passing_gates, 1);
+        assert!(bs.worst_margin_after_pct >= 1.8);
+    }
+
+    #[test]
+    fn back_solve_converges_on_zero_bound_gate() {
+        // Zero-bound gate `P_margin >= 0 W` must produce smooth non-zero gradients so back_solve converges!
+        let eng = GraphEngine::new("zero-bound-gate");
+        let mut doc = eng.document().clone();
+        let mut symbols = BTreeMap::new();
+        symbols.insert(
+            "P_load".to_string(),
+            SymbolMeta {
+                lock: SymbolLock::Sacred,
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "pwr".to_string(),
+            Card {
+                id: "pwr".to_string(),
+                name: "Power Balance".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 260.0,
+                    height: 160.0,
+                },
+                planes: default_planes(),
+                tags: vec!["power".to_string()],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "P_gen = 80 W".to_string(),
+                            "P_load = 100 W".to_string(),
+                            "P_margin = P_gen - P_load".to_string(),
+                            "P_margin >= 0 W".to_string(), // Zero-bound gate, fails at -20 W
+                        ],
+                        note: None,
+                    }],
+                    symbols,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        let bs = back_solve(&doc, None, None, Some(2.0), Some(50.0), None);
+        assert_eq!(bs.before_passing_gates, 0);
+        assert!(bs.converged, "expected back_solve to converge on P_margin >= 0 W: {bs:?}");
+        assert_eq!(bs.after_passing_gates, 1);
+        assert!(bs.overrides.contains_key("pwr.P_gen"));
+        assert!(!bs.overrides.contains_key("pwr.P_load"));
+    }
+
+    #[test]
+    fn calibrate_fits_thermal_resistance_to_synthetic_bench_thermocouple_data() {
+        let eng = GraphEngine::new("bench-cal");
+        let mut doc = eng.document().clone();
+        let mut symbols = BTreeMap::new();
+        symbols.insert(
+            "T_amb".to_string(),
+            SymbolMeta {
+                lock: SymbolLock::Sacred,
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "sink".to_string(),
+            Card {
+                id: "sink".to_string(),
+                name: "Coldplate".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 260.0,
+                    height: 160.0,
+                },
+                planes: default_planes(),
+                tags: vec!["thermal".to_string()],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "T_amb = 25 °C".to_string(),
+                            "Q = 50 W".to_string(),
+                            "R_th = 0.5 K/W".to_string(),
+                            "T_j = T_amb + Q * R_th".to_string(),
+                        ],
+                        note: None,
+                    }],
+                    symbols,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        // Synthetic bench thermocouple telemetry generated with true R_th = 0.85 K/W:
+        // Q = 40 W -> 59 °C, Q = 80 W -> 93 °C, Q = 120 W -> 127 °C
+        // Plus one bad-unit target ("100 kg") that must be rejected by SI dimension check!
+        let targets = vec![
+            CalibrateTarget {
+                card_id: "sink".into(),
+                symbol: "T_j".into(),
+                measured: "59 °C".into(),
+                operating_overrides: BTreeMap::from([("sink.Q".into(), "40 W".into())]),
+            },
+            CalibrateTarget {
+                card_id: "sink".into(),
+                symbol: "T_j".into(),
+                measured: "93 °C".into(),
+                operating_overrides: BTreeMap::from([("sink.Q".into(), "80 W".into())]),
+            },
+            CalibrateTarget {
+                card_id: "sink".into(),
+                symbol: "T_j".into(),
+                measured: "127 °C".into(),
+                operating_overrides: BTreeMap::from([("sink.Q".into(), "120 W".into())]),
+            },
+            CalibrateTarget {
+                card_id: "sink".into(),
+                symbol: "T_j".into(),
+                measured: "100 kg".into(), // dimension mismatch -> skipped
+                operating_overrides: BTreeMap::new(),
+            },
+        ];
+
+        let res = calibrate(&doc, &targets, None, Some(100.0), None);
+        assert!(res.converged, "expected calibration convergence: {res:?}");
+        assert_eq!(res.residuals.len(), 3, "mismatched-unit target should be skipped");
+        assert!(res.rmse_before_pct > 20.0, "got rmse_before={}", res.rmse_before_pct);
+        assert!(res.rmse_after_pct < 0.05, "got rmse_after={}", res.rmse_after_pct);
+        assert!(res.r_squared > 0.9999, "got r_squared={}", res.r_squared);
+        // Sacred T_amb must never be modified
+        assert!(!res.overrides.contains_key("sink.T_amb"));
+        assert!(res.overrides.contains_key("sink.R_th"));
+
+        // Verify fitted R_th ≈ 0.85 K/W
+        let fitted_r = parse_measured_quantity(&res.overrides["sink.R_th"]).unwrap();
+        assert!(
+            (fitted_r.value - 0.85).abs() < 1e-3,
+            "expected fitted R_th ≈ 0.85 K/W, got {}",
+            fitted_r.value
         );
     }
 }

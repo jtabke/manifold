@@ -230,6 +230,9 @@ pub fn reading_unit(q: Quantity) -> String {
         (Dimension::CAPACITANCE, "F"),
         (Dimension::INDUCTANCE, "H"),
         (Dimension::CHARGE, "C"),
+        (Dimension::MAGNETIC_FLUX_DENSITY, "T"),
+        (Dimension::MAGNETIC_FLUX, "Wb"),
+        (Dimension::CONDUCTANCE, "S"),
         (Dimension::FREQUENCY, "Hz"),
         (
             Dimension::new([0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0]),

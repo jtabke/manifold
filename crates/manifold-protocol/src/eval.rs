@@ -31,6 +31,12 @@ pub enum Value {
         /// Optional compact sample draws for sparklines / PDF histograms.
         #[serde(default)]
         draws: Vec<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        std_dev: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        p05: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        p95: Option<f64>,
     },
     AxisSeries {
         axis: String,
@@ -152,6 +158,8 @@ pub struct CardEval {
     pub telemetry: CardTelemetry,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<ArtifactRef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub subtree_rollups: BTreeMap<String, SymbolEval>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -317,4 +325,153 @@ pub struct ParetoResult {
     pub frontier: Vec<ParetoCandidate>,
     pub evaluated_count: u32,
     pub shadow_prices: Vec<ShadowPriceDriver>,
+}
+
+/// Reference to a single inequality gate on a Card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GateRef {
+    pub card_id: CardId,
+    pub card_name: String,
+    pub line_index: u32,
+    pub raw: String,
+}
+
+/// 2D Feasible Design Space Map across two continuous tunable knobs,
+/// with flat row-major grid arrays (`len == resolution * resolution`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FeasibleMap2DResult {
+    pub x_card_id: CardId,
+    pub x_card_name: String,
+    pub x_symbol: String,
+    pub x_unit: String,
+    pub x_current: f64,
+    pub x_values: Vec<f64>,
+    pub y_card_id: CardId,
+    pub y_card_name: String,
+    pub y_symbol: String,
+    pub y_unit: String,
+    pub y_current: f64,
+    pub y_values: Vec<f64>,
+    pub resolution: u32,
+    pub gates: Vec<GateRef>,
+    pub passing_gates: Vec<u32>,
+    pub total_gates: u32,
+    pub worst_margin_pct: Vec<f64>,
+    /// Index into `gates` for the tightest/binding gate at each cell (`-1` when no gates exist).
+    pub binding_gate_index: Vec<i32>,
+    pub available_knobs: Vec<ShadowPriceDriver>,
+}
+
+/// Single parameter adjustment produced by multi-variable `back_solve`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BackSolveAdjustment {
+    pub card_id: CardId,
+    pub card_name: String,
+    pub symbol: String,
+    pub before_formatted: String,
+    pub after_formatted: String,
+    pub delta_pct: f64,
+}
+
+/// Read-only multi-variable inverse design result (`overrides` in `Case.overrides` format).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BackSolveResult {
+    pub converged: bool,
+    pub iterations: u32,
+    pub before_passing_gates: u32,
+    pub after_passing_gates: u32,
+    pub total_gates: u32,
+    pub worst_margin_before_pct: f64,
+    pub worst_margin_after_pct: f64,
+    pub adjustments: Vec<BackSolveAdjustment>,
+    #[serde(default)]
+    pub overrides: BTreeMap<String, String>,
+}
+
+/// Category of deterministic adversarial stress scenario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum StressScenarioKind {
+    ToleranceCorner,
+    NMinusOne,
+    SingleCardFault,
+    CombinedExtreme,
+}
+
+/// One ranked worst-case stress scenario represented directly as a ready-to-preview `Case` overlay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StressScenario {
+    pub id: String,
+    pub label: String,
+    pub kind: StressScenarioKind,
+    pub summary: String,
+    #[serde(default)]
+    pub culprits: Vec<String>,
+    pub before_passing_gates: u32,
+    pub after_passing_gates: u32,
+    pub total_gates: u32,
+    pub added_errors: u32,
+    pub worst_margin_before_pct: f64,
+    pub worst_margin_after_pct: f64,
+    #[serde(default)]
+    pub overrides: BTreeMap<String, String>,
+    #[serde(default)]
+    pub active_counts: BTreeMap<CardId, f64>,
+    #[serde(default)]
+    pub muted_cards: Vec<CardId>,
+}
+
+/// Ranked adversarial stress test report across tolerance corners, N-1 drops, single-card faults, and extremes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AdversarialStressResult {
+    pub baseline_passing_gates: u32,
+    pub total_gates: u32,
+    pub baseline_worst_margin_pct: f64,
+    pub scenarios: Vec<StressScenario>,
+}
+
+/// One measured bench telemetry target for Levenberg-Marquardt parameter calibration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrateTarget {
+    pub card_id: CardId,
+    pub symbol: String,
+    pub measured: String,
+    #[serde(default)]
+    pub operating_overrides: BTreeMap<String, String>,
+}
+
+/// Per-target before/after residual from `calibrate`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrateResidual {
+    pub card_id: CardId,
+    pub card_name: String,
+    pub symbol: String,
+    pub measured_formatted: String,
+    pub before_formatted: String,
+    pub after_formatted: String,
+    pub error_before_pct: f64,
+    pub error_after_pct: f64,
+}
+
+/// Read-only bench telemetry calibration result (`overrides` in `Case.overrides` format).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrateResult {
+    pub converged: bool,
+    pub iterations: u32,
+    pub rmse_before_pct: f64,
+    pub rmse_after_pct: f64,
+    pub r_squared: f64,
+    pub residuals: Vec<CalibrateResidual>,
+    pub adjustments: Vec<BackSolveAdjustment>,
+    #[serde(default)]
+    pub overrides: BTreeMap<String, String>,
 }

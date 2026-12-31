@@ -1,6 +1,7 @@
 import { LENSES, type AppState } from "../state.ts";
 import { THEME_LIST, cycleTheme } from "../viewport/theme.ts";
 import type { HudController } from "./hud.ts";
+import { openExploreDrawer } from "./paretoExplorer.ts";
 
 export interface ActionDef {
   id: string;
@@ -44,15 +45,48 @@ export const ACTIONS: ActionDef[] = [
     },
   },
   {
+    id: "toggle-presentation",
+    label: "Toggle Review / Presentation Mode",
+    shortcut: "Shift+F",
+    keywords: "review presentation pdr cdr clean fullscreen hide hud",
+    run: (state) => {
+      const on = document.body.classList.toggle("presentation-mode");
+      if (on) {
+        state.closeAllPopovers();
+        state.showToast("Review Mode — press Shift+F or Esc to exit", 3200);
+      } else {
+        state.showToast("Exited Review Mode", 1600);
+      }
+    },
+  },
+  {
     id: "toggle-compare",
     label: "Toggle Compare Cases Matrix",
     shortcut: "C",
-    keywords: "table matrix rollup mass power",
+    keywords: "table matrix rollup compare budget",
     run: (_state, hud) => {
       const drawer = document.getElementById("compare-drawer")!;
       drawer.classList.toggle("hidden");
       if (!drawer.classList.contains("hidden")) hud.renderCompareTable();
     },
+  },
+  {
+    id: "explore-pareto",
+    label: "Explore: Pareto Frontier",
+    keywords: "pareto trade frontier optimize explore",
+    run: () => openExploreDrawer("pareto"),
+  },
+  {
+    id: "explore-map2d",
+    label: "Explore: 2D Feasible Map",
+    keywords: "2d map feasible region contour envelope explore",
+    run: () => openExploreDrawer("map2d"),
+  },
+  {
+    id: "explore-stress",
+    label: "Explore: Adversarial Stress Test",
+    keywords: "stress adversarial wcca n-1 spof break fault explore",
+    run: () => openExploreDrawer("stress"),
   },
   {
     id: "auto-organize",

@@ -66,19 +66,21 @@ try {
   await page.click("#btn-compare");
   const compareText = await page.textContent("#compare-table-wrap");
   assert.ok(compareText.includes("Total mass"), "Expected Total mass rollup in Compare Matrix");
-  assert.ok(compareText.includes("6.794 Mg"), compareText);
-  assert.ok(compareText.includes("7.275 Mg"), compareText);
+  assert.ok(compareText.includes("6.698 Mg"), compareText);
+  assert.ok(compareText.includes("7.213 Mg"), compareText);
   await page.click("#btn-close-compare");
 
   // 5. Lens shortcut (Z) cycles Schematic -> Margin -> Provenance -> Time -> Schematic
+  const activeLens = () =>
+    page.evaluate(() => document.querySelector("#lens-group .seg-btn.active")?.getAttribute("data-lens"));
   await page.keyboard.press("z");
-  assert.equal(await page.textContent("#btn-lens"), "Lens: Margin");
+  assert.equal(await activeLens(), "margin");
   await page.keyboard.press("z");
-  assert.equal(await page.textContent("#btn-lens"), "Lens: Provenance");
+  assert.equal(await activeLens(), "provenance");
   await page.keyboard.press("z");
-  assert.equal(await page.textContent("#btn-lens"), "Lens: Time");
+  assert.equal(await activeLens(), "time");
   await page.keyboard.press("z");
-  assert.equal(await page.textContent("#btn-lens"), "Lens: Schematic");
+  assert.equal(await activeLens(), "schematic");
 
   // 6. Space Blink-Compare toggles indicator without mutating revision
   const revBeforeBlink = await page.evaluate(() => window.__MANIFOLD__.engine.revision());
@@ -132,7 +134,12 @@ try {
   const countUndo = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length);
   assert.equal(countUndo, idsBefore.length);
 
-  // 8. 3-plane toggle pills (Base=0 | Ink=1 | Live=2)
+  // 8. 3-plane toggle pills (Base=0 | Ink=1 | Live=2) with progressive disclosure
+  const planesHiddenByDefault = await page.evaluate(
+    () => document.getElementById("plane-pills")?.classList.contains("hidden"),
+  );
+  assert.equal(planesHiddenByDefault, true, "Plane pills should be hidden when no media/ink is active");
+  await page.keyboard.press("i");
   await page.click('button[data-plane="1"]');
   const inkActiveAfterToggle = await page.evaluate(
     () => document.querySelector('button[data-plane="1"]')?.classList.contains("active"),
@@ -143,6 +150,7 @@ try {
     () => document.querySelector('button[data-plane="1"]')?.classList.contains("active"),
   );
   assert.equal(inkActiveRestored, true, "Ink plane pill should toggle back active");
+  await page.keyboard.press("v");
 
   // 9. New blank canvas (via File menu) -> empty state visible -> + Case -> Lunar demo reload
   await page.click("#btn-menu");
@@ -162,7 +170,127 @@ try {
     () => document.getElementById("status-gates")?.textContent === "2/2 gates",
   );
 
-  // 10. Right-click empty canvas opens contextual menu -> "+ New Card here" -> Undo
+  // 10. Unified 3-Tab Explore Drawer (Frontier | 2D Map | Stress) + preview cleanup on Escape
+  await page.click("#btn-explore");
+  await page.waitForFunction(
+    () => !document.getElementById("pareto-popover")?.classList.contains("hidden"),
+  );
+  const exploreTabs = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("#pareto-popover .explore-tabs [data-tab]")).map((el) => ({
+      tab: el.getAttribute("data-tab"),
+      text: el.textContent?.trim(),
+    })),
+  );
+  assert.deepEqual(exploreTabs, [
+    { tab: "pareto", text: "Frontier" },
+    { tab: "map2d", text: "2D Map" },
+    { tab: "stress", text: "Stress" },
+  ]);
+
+  // 10a. 2D Map tab: non-zero canvas, symbol-first axis labels, per-unit P_out (~10 kW, not 40 kW), live margin click
+  await page.click('#pareto-popover .explore-tabs [data-tab="map2d"]');
+  await page.waitForSelector("#map2d-canvas");
+  const map2dInfo = await page.evaluate(() => {
+    const canvas = document.getElementById("map2d-canvas");
+    const rect = canvas?.getBoundingClientRect();
+    const xOpts = Array.from(document.querySelectorAll("#map2d-x option")).map((o) => o.textContent?.trim() ?? "");
+    const yOpts = Array.from(document.querySelectorAll("#map2d-y option")).map((o) => o.textContent?.trim() ?? "");
+    return {
+      width: rect?.width ?? 0,
+      height: rect?.height ?? 0,
+      bitmapW: canvas?.width ?? 0,
+      bitmapH: canvas?.height ?? 0,
+      xOpts,
+      yOpts,
+    };
+  });
+  assert.ok(
+    map2dInfo.width > 0 && map2dInfo.height > 0,
+    `Expected non-zero 2D Map canvas rect, got ${map2dInfo.width}x${map2dInfo.height}`,
+  );
+  assert.ok(map2dInfo.bitmapW > 0 && map2dInfo.bitmapH > 0, "Expected non-zero 2D Map canvas bitmap dimensions");
+  assert.ok(
+    map2dInfo.xOpts.some((t) => t.startsWith("P_out · ")),
+    `Expected symbol-first 'P_out · ...' option in X select, got: ${map2dInfo.xOpts.join(", ")}`,
+  );
+  assert.ok(
+    map2dInfo.yOpts.some((t) => t.startsWith("T_rad · ")),
+    `Expected symbol-first 'T_rad · ...' option in Y select, got: ${map2dInfo.yOpts.join(", ")}`,
+  );
+  const pOutOptVal = await page.evaluate(() => {
+    const opt = Array.from(document.querySelectorAll("#map2d-x option")).find((o) =>
+      o.textContent?.trim().startsWith("P_out · "),
+    );
+    return opt?.getAttribute("value") ?? null;
+  });
+  assert.ok(pOutOptVal, "Expected P_out option value in #map2d-x");
+  if ((await page.locator("#map2d-x").inputValue()) !== pOutOptVal) {
+    await page.selectOption("#map2d-x", pOutOptVal);
+  }
+  const initialMapReadout = (await page.textContent("#map2d-readout"))?.trim() ?? "";
+  const pOutMatch = initialMapReadout.match(/P_out=(\d+(?:\.\d+)?)\s*kW/);
+  assert.ok(pOutMatch, `Expected per-unit P_out in kW in initial readout, got: ${initialMapReadout}`);
+  const pOutKw = Number(pOutMatch[1]);
+  assert.ok(
+    pOutKw >= 5 && pOutKw <= 20,
+    `Expected per-unit P_out in ~10 kW range (not double-scaled 40 kW), got ${pOutKw} kW`,
+  );
+
+  // Click inside the 2D canvas and verify readout updates with live margin + enables Adopt
+  const mapBox = await page.locator("#map2d-canvas").boundingBox();
+  assert.ok(mapBox && mapBox.width > 0 && mapBox.height > 0);
+  await page.mouse.click(mapBox.x + mapBox.width * 0.3, mapBox.y + mapBox.height * 0.35);
+  const clickedMapReadout = (await page.textContent("#map2d-readout"))?.trim() ?? "";
+  assert.notEqual(clickedMapReadout, initialMapReadout, "Clicking 2D Map canvas should update .map2d-readout");
+  assert.match(clickedMapReadout, /[+-]?\d+%/, `Expected live margin % in readout, got: ${clickedMapReadout}`);
+  const mapAdoptEnabled = await page.evaluate(() => !document.getElementById("map2d-adopt")?.hasAttribute("disabled"));
+  assert.equal(mapAdoptEnabled, true, "Clicking 2D Map canvas should enable Adopt as Case");
+
+  // 10b. Stress tab: >= 2 ranked failure scenarios with WCCA / N-1 / SPOF badges + hover preview
+  await page.click('#pareto-popover .explore-tabs [data-tab="stress"]');
+  await page.waitForSelector(".stress-list .stress-card");
+  const stressInfo = await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".stress-list .stress-card")).map((c, idx) => ({
+      idx,
+      badge: c.querySelector(".stress-badge")?.textContent?.trim() ?? "",
+      hasFail: Boolean(c.querySelector(".pareto-gates.fail")),
+    })),
+  );
+  assert.ok(stressInfo.length >= 2, `Expected >= 2 ranked stress scenarios, got ${stressInfo.length}`);
+  const validBadges = new Set(["WCCA", "N-1", "SPOF", "EXTREME"]);
+  const foundBadges = new Set(stressInfo.map((s) => s.badge));
+  assert.ok(
+    stressInfo.every((s) => validBadges.has(s.badge)),
+    `Unexpected stress badges: ${Array.from(foundBadges).join(", ")}`,
+  );
+  assert.ok(
+    foundBadges.has("WCCA") || foundBadges.has("N-1") || foundBadges.has("SPOF"),
+    `Expected WCCA / N-1 / SPOF badges, got: ${Array.from(foundBadges).join(", ")}`,
+  );
+
+  // Hover a failing stress scenario to preview it on the canvas and verify HUD reflects the preview
+  const failingIdx = stressInfo.findIndex((s) => s.hasFail);
+  assert.ok(failingIdx >= 0, "Expected at least one failing stress scenario to preview");
+  await page.locator(`.stress-list .stress-card[data-sidx="${failingIdx}"]`).hover();
+  await page.waitForFunction(
+    () => document.getElementById("status-gates")?.textContent !== "2/2 gates",
+  );
+  assert.notEqual(
+    await page.textContent("#status-gates"),
+    "2/2 gates",
+    "Hovering failing stress scenario should preview gate drop",
+  );
+
+  // Press Escape to close Explore -> #pareto-popover hidden AND status-gates cleanly restored to 2/2 gates
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () => document.getElementById("pareto-popover")?.classList.contains("hidden"),
+  );
+  await page.waitForFunction(
+    () => document.getElementById("status-gates")?.textContent === "2/2 gates",
+  );
+
+  // 11. Right-click empty canvas opens contextual menu -> "+ New Card here" -> Undo
   const beforeCtxCount = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length);
   await page.mouse.click(640, 680, { button: "right" });
   await page.waitForFunction(
@@ -177,7 +305,7 @@ try {
     beforeCtxCount,
   );
 
-  // 11. Archive roundtrip inside browser WASM
+  // 12. Archive roundtrip inside browser WASM
   const roundtripOk = await page.evaluate(() => {
     const { engine } = window.__MANIFOLD__;
     const bytes = engine.saveArchive();
@@ -186,9 +314,43 @@ try {
     return engine.revision() === revBefore && Object.keys(engine.document().cards).length === 4;
   });
   assert.equal(roundtripOk, true);
+
+  // 13. Guided Multi-Knob Back-Solve on failing case (336h Night + Reactor-Out) + Escape cancel
+  await page.click('button[data-case-id="night-n1"]');
+  await page.waitForFunction(
+    () => document.getElementById("status-gates")?.textContent === "1/2 gates",
+  );
+  const revBeforeBackSolve = await page.evaluate(() => window.__MANIFOLD__.engine.revision());
+  await page.mouse.click(640, 680, { button: "right" });
+  await page.waitForFunction(
+    () => !document.getElementById("context-menu")?.classList.contains("hidden"),
+  );
+  await page.click('#context-menu button:has-text("Back-Solve All Failing Gates")');
+  await page.waitForFunction(
+    () =>
+      !document.getElementById("toast")?.classList.contains("hidden") &&
+      (document.getElementById("toast")?.textContent ?? "").includes("Back-Solve Preview:"),
+  );
+  const backSolveToast = await page.textContent("#toast");
+  assert.ok(
+    backSolveToast?.includes("Back-Solve Preview:") && backSolveToast.includes("→"),
+    `Expected Back-Solve preview toast with adjustment arrow, got: ${backSolveToast}`,
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () => (document.getElementById("toast")?.textContent ?? "").includes("Back-Solve preview cancelled"),
+  );
+  assert.equal(
+    await page.textContent("#status-gates"),
+    "1/2 gates",
+    "Cancelling Back-Solve preview with Escape must restore 1/2 gates cleanly",
+  );
+  const revAfterBackSolveCancel = await page.evaluate(() => window.__MANIFOLD__.engine.revision());
+  assert.equal(revAfterBackSolveCancel, revBeforeBackSolve, "Back-Solve preview + Escape must not mutate revision");
+
   assert.deepEqual(errors, [], `Unexpected browser errors: ${errors.join("; ")}`);
 
-  console.log("web/tests/e2e.mjs: ok (Chromium + WASM Lunar Base + Phase 2.6 Lego/Instrument UX verified)");
+  console.log("web/tests/e2e.mjs: ok (Chromium + WASM Lunar Base + Explore 3-Tab & Back-Solve verified)");
 } finally {
   if (browser) await browser.close();
   server.kill("SIGTERM");

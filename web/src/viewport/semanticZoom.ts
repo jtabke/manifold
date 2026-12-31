@@ -27,38 +27,34 @@ export interface SubsystemHull {
   failing: number;
 }
 
+export function drawArrowhead(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  len: number,
+  spread = 0.42,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x - len * Math.cos(angle - spread), y - len * Math.sin(angle - spread));
+  ctx.lineTo(x - len * Math.cos(angle + spread), y - len * Math.sin(angle + spread));
+  ctx.closePath();
+  ctx.fill();
+}
+
 export function segmentIntersectsRect(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  rx: number,
-  ry: number,
-  rw: number,
-  rh: number,
+  x1: number, y1: number, x2: number, y2: number,
+  rx: number, ry: number, rw: number, rh: number,
 ): boolean {
-  let t0 = 0;
-  let t1 = 1;
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const checks: Array<[number, number]> = [
-    [-dx, x1 - rx],
-    [dx, rx + rw - x1],
-    [-dy, y1 - ry],
-    [dy, ry + rh - y1],
-  ];
-  for (const [p, q] of checks) {
-    if (Math.abs(p) < 1e-9) {
-      if (q < 0) return false;
-    } else {
+  let t0 = 0, t1 = 1;
+  const dx = x2 - x1, dy = y2 - y1;
+  for (const [p, q] of [[-dx, x1 - rx], [dx, rx + rw - x1], [-dy, y1 - ry], [dy, ry + rh - y1]]) {
+    if (Math.abs(p) < 1e-9) { if (q < 0) return false; }
+    else {
       const t = q / p;
-      if (p < 0) {
-        if (t > t1) return false;
-        if (t > t0) t0 = t;
-      } else {
-        if (t < t0) return false;
-        if (t < t1) t1 = t;
-      }
+      if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+      else { if (t < t0) return false; if (t < t1) t1 = t; }
     }
   }
   return t0 <= t1;
@@ -88,69 +84,42 @@ export function computeSubsystemHulls(
   const byTag = new Map<string, Card[]>();
   for (const card of Object.values(doc.cards)) {
     const tag = card.tags[0];
-    if (!tag) continue;
-    const list = byTag.get(tag) ?? [];
-    list.push(card);
-    byTag.set(tag, list);
+    if (tag) byTag.set(tag, [...(byTag.get(tag) ?? []), card]);
   }
   const hulls: SubsystemHull[] = [];
   for (const [tag, cards] of byTag.entries()) {
     if (cards.length < 2) continue;
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    let passing = 0, failing = 0;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, passing = 0, failing = 0;
     for (const c of cards) {
       const ch = heightOf(c, snap.cards[c.id], cardPlots.has(c.id));
-      minX = Math.min(minX, c.bounds.x);
-      minY = Math.min(minY, c.bounds.y);
-      maxX = Math.max(maxX, c.bounds.x + c.bounds.width);
-      maxY = Math.max(maxY, c.bounds.y + ch);
-      for (const g of snap.cards[c.id]?.gates ?? []) {
-        if (g.pass) passing++;
-        else failing++;
-      }
+      minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y);
+      maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + ch);
+      for (const g of snap.cards[c.id]?.gates ?? []) { if (g.pass) passing++; else failing++; }
     }
     const padX = 28, padY = 26;
     hulls.push({
-      tag,
-      label: tag.toUpperCase(),
-      cardIds: cards.map((c) => c.id),
+      tag, label: tag.toUpperCase(), cardIds: cards.map((c) => c.id), passing, failing,
       rect: { x: minX - padX, y: minY - padY, width: maxX - minX + padX * 2, height: maxY - minY + padY * 2 },
-      passing,
-      failing,
     });
   }
   return hulls;
 }
 
 function computeHullBudgetSummary(hull: SubsystemHull, doc: Document, snap: EvaluatedSnapshot): string {
-  // Domain-agnostic rollup: sum any symbol marked `rollup: "sum"`, and track peak non-rollup unit
-  const rollupByUnit = new Map<string, number>();
-  const peakByUnit = new Map<string, number>();
+  const rollupByUnit = new Map<string, number>(), peakByUnit = new Map<string, number>();
   for (const cid of hull.cardIds) {
-    const ce = snap.cards[cid];
-    const card = doc.cards[cid];
+    const ce = snap.cards[cid], card = doc.cards[cid];
     if (!ce || card?.muted || ce.status.state === "muted") continue;
     for (const [sym, ev] of Object.entries(ce.symbols)) {
       const parsed = parseAnyQuantity(ev.formatted);
       if (!parsed || !parsed.baseUnit) continue;
-      if (card?.model?.symbols[sym]?.rollup === "sum") {
-        rollupByUnit.set(parsed.baseUnit, (rollupByUnit.get(parsed.baseUnit) ?? 0) + parsed.value);
-      } else {
-        peakByUnit.set(parsed.baseUnit, Math.max(peakByUnit.get(parsed.baseUnit) ?? 0, parsed.value));
-      }
+      if (card?.model?.symbols[sym]?.rollup === "sum") rollupByUnit.set(parsed.baseUnit, (rollupByUnit.get(parsed.baseUnit) ?? 0) + parsed.value);
+      else peakByUnit.set(parsed.baseUnit, Math.max(peakByUnit.get(parsed.baseUnit) ?? 0, parsed.value));
     }
   }
   const parts: string[] = [];
-  for (const [u, v] of peakByUnit.entries()) {
-    if (!rollupByUnit.has(u) && v > 0) {
-      parts.push(formatScaledUnit(v, u));
-      break;
-    }
-  }
-  for (const [u, v] of rollupByUnit.entries()) {
-    if (v > 0) parts.push(formatScaledUnit(v, u));
-    if (parts.length >= 2) break;
-  }
+  for (const [u, v] of peakByUnit.entries()) { if (!rollupByUnit.has(u) && v > 0) { parts.push(formatScaledUnit(v, u)); break; } }
+  for (const [u, v] of rollupByUnit.entries()) { if (v > 0) parts.push(formatScaledUnit(v, u)); if (parts.length >= 2) break; }
   return parts.join(" · ");
 }
 
@@ -218,47 +187,25 @@ export function drawSubsystemHull(
   ctx.fillText(labelStr, headerX, headerY);
 
   let rightLimitX = r.x + r.width - 4 / zoom;
-  if (allMuted) {
-    const badgeText = "SHED";
+  const drawHullBadge = (text: string, bg: string, fg: string) => {
     ctx.font = `600 ${(10 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-    const bw = ctx.measureText(badgeText).width + 12 / zoom;
-    const bh = 18 / zoom;
-    const bx = rightLimitX - bw;
+    const bw = ctx.measureText(text).width + 12 / zoom, bh = 18 / zoom, bx = rightLimitX - bw;
     roundRect(ctx, bx, headerY - bh / 2, bw, bh, 4.5 / zoom);
-    ctx.fillStyle = t.badgeNeutralBg;
-    ctx.fill();
-    ctx.fillStyle = t.badgeNeutralFg;
-    ctx.fillText(badgeText, bx + 6 / zoom, headerY + 0.5 / zoom);
+    ctx.fillStyle = bg; ctx.fill();
+    ctx.fillStyle = fg; ctx.fillText(text, bx + 6 / zoom, headerY + 0.5 / zoom);
     rightLimitX = bx - 8 / zoom;
-  } else if (lod >= 1 && hull.passing + hull.failing > 0) {
-    const badgeText = hasFail ? `✕ ${hull.failing} FAIL` : `✓ ${hull.passing} PASS`;
-    ctx.font = `600 ${(10 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-    const bw = ctx.measureText(badgeText).width + 12 / zoom;
-    const bh = 18 / zoom;
-    const bx = rightLimitX - bw;
-    roundRect(ctx, bx, headerY - bh / 2, bw, bh, 4.5 / zoom);
-    ctx.fillStyle = hasFail ? t.failBg : t.passBg;
-    ctx.fill();
-    ctx.fillStyle = hasFail ? t.failFg : t.passFg;
-    ctx.fillText(badgeText, bx + 6 / zoom, headerY + 0.5 / zoom);
-    rightLimitX = bx - 8 / zoom;
+  };
+  if (allMuted) drawHullBadge("SHED", t.badgeNeutralBg, t.badgeNeutralFg);
+  else if (lod >= 1 && hull.passing + hull.failing > 0) {
+    drawHullBadge(hasFail ? `✕ ${hull.failing} FAIL` : `✓ ${hull.passing} PASS`, hasFail ? t.failBg : t.passBg, hasFail ? t.failFg : t.passFg);
   }
 
   // Register header & body hit regions BEFORE mini-cards so mini-cards win clicks on top of the hull body
   opts.hitRegions.push({
-    kind: "subsystemHeader",
-    cardId: hull.cardIds[0],
-    subsystemTag: hull.tag,
+    kind: "subsystemHeader", cardId: hull.cardIds[0], subsystemTag: hull.tag,
     rect: { x: r.x, y: r.y - 30 / zoom, width: r.width, height: 30 / zoom },
   });
-  if (lod === 2) {
-    opts.hitRegions.push({
-      kind: "subsystem",
-      cardId: hull.cardIds[0],
-      subsystemTag: hull.tag,
-      rect: r,
-    });
-  }
+  if (lod === 2) opts.hitRegions.push({ kind: "subsystem", cardId: hull.cardIds[0], subsystemTag: hull.tag, rect: r });
 
   if (lod === 2) {
     const budget = computeHullBudgetSummary(hull, doc, snap);
@@ -293,17 +240,10 @@ export function drawSubsystemHull(
       roundRect(ctx, card.bounds.x, card.bounds.y, card.bounds.width, ch, 12);
       ctx.fillStyle = cFail ? t.failRowWash : t.cardBg;
       ctx.fill();
-      ctx.strokeStyle = cSelected
-        ? t.cardSelectedBorder
-        : shadowPct !== undefined
-          ? t.amberFg
-          : cUp
-            ? t.amberFg
-            : cDown
-              ? t.accent
-              : cFail
-                ? t.failFg
-                : t.cardBorder;
+      ctx.strokeStyle = cSelected ? t.cardSelectedBorder
+        : shadowPct !== undefined || cUp ? t.amberFg
+        : cDown ? t.accent
+        : cFail ? t.failFg : t.cardBorder;
       ctx.globalAlpha *= cSelected || shadowPct !== undefined || cUp || cDown ? 1 : cFail ? 0.55 : 0.78;
       ctx.lineWidth = (cSelected ? 2.0 : shadowPct !== undefined || cUp || cDown || cFail ? 1.5 : 1.0) / zoom;
       ctx.stroke();
@@ -314,15 +254,11 @@ export function drawSubsystemHull(
       if (shadowPct !== undefined && shadowPct >= 5 && !cMuted) {
         const spText = `${shadowPct.toFixed(0)}%`;
         ctx.font = `700 ${Math.min(22, 8.2 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-        const sw = ctx.measureText(spText).width + 8 / zoom;
-        const sh = 14 / zoom;
-        const sx = card.bounds.x + card.bounds.width - 10 - sw;
-        const sy = card.bounds.y + 10;
+        const sw = ctx.measureText(spText).width + 8 / zoom, sh = 14 / zoom;
+        const sx = card.bounds.x + card.bounds.width - 10 - sw, sy = card.bounds.y + 10;
         roundRect(ctx, sx, sy, sw, sh, 3.5 / zoom);
-        ctx.fillStyle = t.amberBg;
-        ctx.fill();
-        ctx.fillStyle = t.amberFg;
-        ctx.textBaseline = "middle";
+        ctx.fillStyle = t.amberBg; ctx.fill();
+        ctx.fillStyle = t.amberFg; ctx.textBaseline = "middle";
         ctx.fillText(spText, sx + 4 / zoom, sy + sh / 2 + 0.5 / zoom);
         nameRightLimit = sx - 6;
       }
@@ -332,17 +268,10 @@ export function drawSubsystemHull(
       if (ripple) {
         const p = Math.min(1, (nowMs - ripple.startMs) / 260);
         if (p < 1) {
-          const expand = (p * 16) / zoom;
+          const ex = (p * 16) / zoom;
           ctx.save();
           ctx.globalAlpha = (1 - p) * 0.75;
-          roundRect(
-            ctx,
-            card.bounds.x - expand,
-            card.bounds.y - expand,
-            card.bounds.width + expand * 2,
-            ch + expand * 2,
-            12 + expand,
-          );
+          roundRect(ctx, card.bounds.x - ex, card.bounds.y - ex, card.bounds.width + ex * 2, ch + ex * 2, 12 + ex);
           ctx.strokeStyle = ripple.pass ? t.passFg : t.failFg;
           ctx.lineWidth = ((1 - p) * 3.5 + 1) / zoom;
           ctx.stroke();
@@ -350,54 +279,32 @@ export function drawSubsystemHull(
         }
       }
 
-      const padX = 14;
-      const topY = card.bounds.y + ch * 0.32;
-      const botY = card.bounds.y + ch * 0.7;
-      const dotR = 3.0 / zoom;
+      const padX = 14, topY = card.bounds.y + ch * 0.32, botY = card.bounds.y + ch * 0.7, dotR = 3.0 / zoom;
       ctx.fillStyle = cMuted ? t.inkSubtle : cFail ? t.failFg : cPass ? t.passFg : t.inkSubtle;
-      ctx.beginPath();
-      ctx.arc(card.bounds.x + padX + dotR, topY, dotR, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(card.bounds.x + padX + dotR, topY, dotR, 0, Math.PI * 2); ctx.fill();
 
       ctx.font = `600 ${Math.min(26, 8.8 / zoom).toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
-      ctx.fillStyle = t.inkMuted;
-      ctx.textBaseline = "middle";
+      ctx.fillStyle = t.inkMuted; ctx.textBaseline = "middle";
       const nameStart = card.bounds.x + padX + dotR * 2.8;
-      ctx.fillText(
-        truncateToWidth(ctx, shortModuleName(card.name), Math.max(24, nameRightLimit - nameStart)),
-        nameStart,
-        topY,
-      );
+      ctx.fillText(truncateToWidth(ctx, shortModuleName(card.name), Math.max(24, nameRightLimit - nameStart)), nameStart, topY);
 
       const firstSym = ce ? Object.values(ce.symbols)[0] : undefined;
       const valStr = cMuted ? "MUTED" : firstSym ? compactValueText(firstSym.formatted).split("±")[0].trim() : "";
       const worst = failingGates[0];
-      const marginStr =
-        !cMuted && cFail && worst?.marginPct !== undefined && worst.marginPct !== null
-          ? `${worst.marginPct.toFixed(0)}%`
-          : "";
+      const marginStr = !cMuted && cFail && worst?.marginPct != null ? `${worst.marginPct.toFixed(0)}%` : "";
 
       ctx.font = `600 ${Math.min(30, 10 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
       if (marginStr) {
         const mw = ctx.measureText(marginStr).width;
         ctx.fillStyle = t.failFg;
         ctx.fillText(marginStr, card.bounds.x + card.bounds.width - padX - mw, botY);
-        if (valStr) {
-          ctx.fillStyle = t.ink;
-          ctx.fillText(truncateToWidth(ctx, valStr, card.bounds.width - padX * 2 - mw - 12), card.bounds.x + padX, botY);
-        }
+        if (valStr) { ctx.fillStyle = t.ink; ctx.fillText(truncateToWidth(ctx, valStr, card.bounds.width - padX * 2 - mw - 12), card.bounds.x + padX, botY); }
       } else if (valStr) {
         ctx.fillStyle = cMuted ? t.inkSubtle : t.ink;
         ctx.fillText(truncateToWidth(ctx, valStr, card.bounds.width - padX * 2), card.bounds.x + padX, botY);
       }
 
-      // Mini-card hit region (so clicking selects & illuminates upstream sensitivity; Alt+Hold pokes N-1)
-      opts.hitRegions.push({
-        kind: "title",
-        cardId: cid,
-        subsystemTag: hull.tag,
-        rect: { x: card.bounds.x, y: card.bounds.y, width: card.bounds.width, height: ch },
-      });
+      opts.hitRegions.push({ kind: "title", cardId: cid, subsystemTag: hull.tag, rect: { x: card.bounds.x, y: card.bounds.y, width: card.bounds.width, height: ch } });
       ctx.restore();
     }
   }
@@ -563,35 +470,17 @@ export function drawSubsystemFlowBundles(
     ctx.setLineDash([]);
 
     const prev = pts[pts.length - 2];
-    const ang = Math.atan2(end.y - prev.y, end.x - prev.x);
-    const al = 7 / zoom;
     ctx.fillStyle = stroke;
-    ctx.beginPath();
-    ctx.moveTo(end.x, end.y);
-    ctx.lineTo(end.x - al * Math.cos(ang - 0.42), end.y - al * Math.sin(ang - 0.42));
-    ctx.lineTo(end.x - al * Math.cos(ang + 0.42), end.y - al * Math.sin(ang + 0.42));
-    ctx.closePath();
-    ctx.fill();
+    drawArrowhead(ctx, end.x, end.y, Math.atan2(end.y - prev.y, end.x - prev.x), 7 / zoom);
     ctx.restore();
 
     let text: string;
-    if (b.allMuted) {
-      text = "0";
-    } else if (b.unitSums.size === 1) {
-      const [[unit, agg]] = Array.from(b.unitSums.entries());
-      text = formatScaledUnit(agg.sum, unit);
-    } else if (b.count === 1 && b.sampleLabel) {
-      text = b.sampleLabel;
-    } else if (b.unitSums.size > 1) {
-      const top = Array.from(b.unitSums.entries()).sort((a, c) => c[1].count - a[1].count)[0];
-      text = `${formatScaledUnit(top[1].sum, top[0])} · ${b.count}`;
-    } else {
-      text = `${b.count} flows`;
-    }
-    placedPills.push({
-      x: labelPt.x, y: labelPt.y, text, key: b.key, linkIds: b.linkIds,
-      isHighlighted: hi, stroke, allMuted: b.allMuted,
-    });
+    if (b.allMuted) text = "0";
+    else if (b.unitSums.size === 1) { const [[unit, agg]] = Array.from(b.unitSums.entries()); text = formatScaledUnit(agg.sum, unit); }
+    else if (b.count === 1 && b.sampleLabel) text = b.sampleLabel;
+    else if (b.unitSums.size > 1) { const top = Array.from(b.unitSums.entries()).sort((a, c) => c[1].count - a[1].count)[0]; text = `${formatScaledUnit(top[1].sum, top[0])} · ${b.count}`; }
+    else text = `${b.count} flows`;
+    placedPills.push({ x: labelPt.x, y: labelPt.y, text, key: b.key, linkIds: b.linkIds, isHighlighted: hi, stroke, allMuted: b.allMuted });
   }
 
   const minSepY = 24 / zoom;
@@ -607,27 +496,15 @@ export function drawSubsystemFlowBundles(
   for (const pill of placedPills) {
     ctx.save();
     ctx.font = `600 ${(9.5 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-    const pw = ctx.measureText(pill.text).width + 12 / zoom;
-    const ph = 17 / zoom;
-    const px = pill.x - pw / 2;
-    const py = pill.y - ph / 2;
+    const pw = ctx.measureText(pill.text).width + 12 / zoom, ph = 17 / zoom;
+    const px = pill.x - pw / 2, py = pill.y - ph / 2;
     roundRect(ctx, px, py, pw, ph, 8.5 / zoom);
-    ctx.fillStyle = theme.linkPillBg;
-    ctx.globalAlpha = pill.allMuted ? 0.5 : 1;
-    ctx.fill();
-    if (pill.isHighlighted) {
-      ctx.strokeStyle = pill.stroke;
-      ctx.lineWidth = 1.2 / zoom;
-      ctx.stroke();
-    }
-    ctx.fillStyle = pill.isHighlighted ? theme.ink : theme.inkSecondary;
-    ctx.textBaseline = "middle";
+    ctx.fillStyle = theme.linkPillBg; ctx.globalAlpha = pill.allMuted ? 0.5 : 1; ctx.fill();
+    if (pill.isHighlighted) { ctx.strokeStyle = pill.stroke; ctx.lineWidth = 1.2 / zoom; ctx.stroke(); }
+    ctx.fillStyle = pill.isHighlighted ? theme.ink : theme.inkSecondary; ctx.textBaseline = "middle";
     ctx.fillText(pill.text, px + 6 / zoom, pill.y + 0.5 / zoom);
     opts?.hitRegions.push({
-      kind: "bundle",
-      cardId: pill.linkIds[0] ?? "",
-      bundleKey: pill.key,
-      linkIds: pill.linkIds,
+      kind: "bundle", cardId: pill.linkIds[0] ?? "", bundleKey: pill.key, linkIds: pill.linkIds,
       rect: { x: px - 6 / zoom, y: py - 6 / zoom, width: pw + 12 / zoom, height: ph + 12 / zoom },
     });
     ctx.restore();

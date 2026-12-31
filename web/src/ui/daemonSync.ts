@@ -1,5 +1,5 @@
 import type { CommandBatch, PluginEvalResponse, Proposal } from "../engine/generated/index.ts";
-import { escapeHtml, type AppState } from "../state.ts";
+import { el, escapeHtml, type AppState } from "../state.ts";
 
 /**
  * Connects `AppState` to a live `manifoldd` HTTP + WebSocket daemon (`?daemon=...&token=...`)
@@ -27,12 +27,21 @@ export function initDaemonSync(state: AppState): void {
   const trustDetails = document.getElementById("trust-details")!;
   const compareDrawer = document.getElementById("compare-drawer")!;
 
-  const authHeaders = (jsonBody = false): Record<string, string> => {
-    const h: Record<string, string> = {};
-    if (daemonToken) h["Authorization"] = `Bearer ${daemonToken}`;
-    if (jsonBody) h["Content-Type"] = "application/json";
-    return h;
-  };
+  const authHeaders = (jsonBody = false): Record<string, string> => ({
+    ...(daemonToken ? { Authorization: `Bearer ${daemonToken}` } : {}),
+    ...(jsonBody ? { "Content-Type": "application/json" } : {}),
+  });
+  const post = (path: string, body?: unknown) =>
+    fetch(`${daemonUrl}${path}`, {
+      method: "POST",
+      headers: authHeaders(body !== undefined),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+  const gateTag = (pass: boolean | null | undefined, nil: string) => (pass == null ? nil : pass ? "PASS" : "FAIL");
+  const affectedCardIds = (p: Proposal) =>
+    [...p.diff.updatedCards, ...p.diff.addedCards, ...p.diff.removedCards, ...p.gateDeltas.map((g) => g.cardId)].filter(
+      (id) => Boolean(state.doc.cards[id]),
+    );
 
   const artifactUrls = new Map<string, string>();
   const syncPluginArtifacts = () => {
@@ -84,8 +93,24 @@ export function initDaemonSync(state: AppState): void {
     state.proposalPreviewActive = false;
     state.baselineSnap = null;
     state.snap = state.engine.evaluateActive();
-    btnPreviewProposal?.classList.remove("active");
+    if (btnPreviewProposal) {
+      btnPreviewProposal.classList.remove("active");
+      btnPreviewProposal.textContent = "Preview";
+    }
+    const blinkEl = document.getElementById("blink-indicator");
+    if (blinkEl && !state.blinkActive) {
+      blinkEl.textContent = "BLINK COMPARE";
+      blinkEl.classList.add("hidden");
+    }
     state.scheduleDraw();
+  };
+
+  const resolveCardName = (p: Proposal, cardId: string): string => {
+    if (state.doc.cards[cardId]?.name) return state.doc.cards[cardId].name;
+    for (const cmd of p.batch.commands) {
+      if (cmd.op === "addCard" && (cmd.card.id === cardId || cmd.alias === cardId)) return cmd.card.name;
+    }
+    return cardId;
   };
 
   const formatProposalDiff = (p: Proposal): string => {
@@ -96,16 +121,18 @@ export function initDaemonSync(state: AppState): void {
     if (d.removedCards.length) parts.push(`-${d.removedCards.length} removed`);
     if (d.addedLinks.length) parts.push(`+${d.addedLinks.length} link${d.addedLinks.length > 1 ? "s" : ""}`);
     if (d.removedLinks.length) parts.push(`-${d.removedLinks.length} link${d.removedLinks.length > 1 ? "s" : ""}`);
-    const sem = d.semanticChanges
-      .slice(0, 3)
-      .map((c) => ("symbol" in c ? `${c.symbol}: ${c.before ?? "∅"} → ${c.after ?? "∅"}` : ""))
-      .filter(Boolean);
-    const gates = p.gateDeltas
-      .slice(0, 2)
-      .map(
-        (g) =>
-          `${g.beforePass == null ? "NEW" : g.beforePass ? "PASS" : "FAIL"}→${g.afterPass == null ? "DEL" : g.afterPass ? "PASS" : "FAIL"}`,
-      );
+    const seenSem = new Set<string>();
+    const sem: string[] = [];
+    for (const c of d.semanticChanges) {
+      if (!("symbol" in c)) continue;
+      const line = `${resolveCardName(p, c.cardId)} · ${c.symbol}: ${c.before ?? "∅"} → ${c.after ?? "∅"}`;
+      if (!seenSem.has(line)) {
+        seenSem.add(line);
+        sem.push(line);
+        if (sem.length >= 3) break;
+      }
+    }
+    const gates = p.gateDeltas.slice(0, 2).map((g) => `${gateTag(g.beforePass, "NEW")}→${gateTag(g.afterPass, "DEL")}`);
     const qPrefix = state.proposalQueue.size > 1 ? `[${state.proposalIndex + 1}/${state.proposalQueue.size}] ` : "";
     const detail = [...parts, ...sem, ...gates].join(" · ");
     return `${qPrefix}Proposal: ${p.batch.summary ?? p.proposalId}${detail ? ` — ${detail}` : ""}`;
@@ -122,51 +149,42 @@ export function initDaemonSync(state: AppState): void {
       state.scheduleDraw();
       return;
     }
+    const wasHidden = proposalBar.classList.contains("hidden");
     const p = activeProposal()!;
     proposalCounter.textContent = `${state.proposalIndex + 1}/${list.length}`;
     proposalSummary.textContent = formatProposalDiff(p);
 
     proposalHunks.innerHTML = "";
+    const addHunk = (text: string, cls = "", cardId?: string) => {
+      const row = el("div", `hunk-card${cls ? ` ${cls}` : ""}`, text);
+      if (cardId && state.doc.cards[cardId]) row.onclick = () => state.fitCameraToCards([cardId]);
+      proposalHunks.appendChild(row);
+    };
     if (p.baseRevision !== state.doc.revision) {
-      const warn = document.createElement("div");
-      warn.className = "hunk-card hunk-fail";
-      warn.textContent = `STALE: staged at rev ${p.baseRevision}, live is rev ${state.doc.revision}`;
-      proposalHunks.appendChild(warn);
+      addHunk(`STALE: staged at rev ${p.baseRevision}, live is rev ${state.doc.revision}`, "hunk-fail");
     }
     for (const g of p.gateDeltas) {
-      const row = document.createElement("div");
-      const improved = g.afterPass === true && g.beforePass !== true;
-      row.className = `hunk-card ${improved ? "hunk-pass" : g.afterPass === false ? "hunk-fail" : ""}`;
-      row.textContent = `Gate: ${g.gateRaw} (${g.beforePass == null ? "NEW" : g.beforePass ? "PASS" : "FAIL"} → ${g.afterPass == null ? "DEL" : g.afterPass ? "PASS" : "FAIL"})`;
-      row.onclick = () => state.fitCameraToCards([g.cardId]);
-      proposalHunks.appendChild(row);
+      const cls = g.afterPass === true && g.beforePass !== true ? "hunk-pass" : g.afterPass === false ? "hunk-fail" : "";
+      addHunk(`Gate (${resolveCardName(p, g.cardId)}): ${g.gateRaw} (${gateTag(g.beforePass, "NEW")} → ${gateTag(g.afterPass, "DEL")})`, cls, g.cardId);
     }
-    for (const sc of p.diff.semanticChanges.slice(0, 6)) {
-      if ("symbol" in sc) {
-        const row = document.createElement("div");
-        row.className = "hunk-card";
-        row.textContent = `Δ ${sc.symbol}: ${sc.before ?? "∅"} → ${sc.after ?? "∅"}`;
-        if ("cardId" in sc && typeof sc.cardId === "string" && state.doc.cards[sc.cardId]) {
-          row.onclick = () => state.fitCameraToCards([sc.cardId]);
-        }
-        proposalHunks.appendChild(row);
-      }
+    const seenDelta = new Set<string>();
+    for (const sc of p.diff.semanticChanges) {
+      if (!("symbol" in sc)) continue;
+      const text = `Δ ${resolveCardName(p, sc.cardId)} · ${sc.symbol}: ${sc.before ?? "∅"} → ${sc.after ?? "∅"}`;
+      if (seenDelta.has(text)) continue;
+      seenDelta.add(text);
+      if (seenDelta.size > 8) break;
+      addHunk(text, "", sc.cardId);
     }
     for (const cid of [...p.diff.addedCards, ...p.diff.updatedCards, ...p.diff.removedCards]) {
-      const tag = p.diff.addedCards.includes(cid)
-        ? "+ ADD"
-        : p.diff.removedCards.includes(cid)
-          ? "- DEL"
-          : "~ UPD";
-      const row = document.createElement("div");
-      row.className = "hunk-card";
-      row.textContent = `${tag} ${state.doc.cards[cid]?.name ?? cid}`;
-      row.onclick = () => {
-        if (state.doc.cards[cid]) state.fitCameraToCards([cid]);
-      };
-      proposalHunks.appendChild(row);
+      const tag = p.diff.addedCards.includes(cid) ? "+ ADD" : p.diff.removedCards.includes(cid) ? "- DEL" : "~ UPD";
+      addHunk(`${tag} ${resolveCardName(p, cid)}`, "", cid);
     }
     proposalBar.classList.remove("hidden");
+    if (wasHidden) {
+      const affected = affectedCardIds(p);
+      state.fitCameraToCards(affected.length > 0 ? affected : undefined);
+    }
     state.scheduleDraw();
   };
 
@@ -198,34 +216,18 @@ export function initDaemonSync(state: AppState): void {
   state.daemonBridge = {
     onDispatch(batch: CommandBatch) {
       enqueueSync(async () => {
-        const r = await fetch(`${daemonUrl}/api/dispatch`, {
-          method: "POST",
-          headers: authHeaders(true),
-          body: JSON.stringify(batch),
-        });
+        const r = await post("/api/dispatch", batch);
         if (r.status === 409) {
           state.showToast("Workspace updated externally — resyncing");
           await syncArchiveFromDaemon();
         }
       });
     },
-    onUndo() {
-      enqueueSync(async () => {
-        await fetch(`${daemonUrl}/api/undo`, { method: "POST", headers: authHeaders() });
-      });
-    },
-    onRedo() {
-      enqueueSync(async () => {
-        await fetch(`${daemonUrl}/api/redo`, { method: "POST", headers: authHeaders() });
-      });
-    },
+    onUndo() { enqueueSync(async () => { await post("/api/undo"); }); },
+    onRedo() { enqueueSync(async () => { await post("/api/redo"); }); },
     async runPluginCard(cardId: string) {
       state.showToast(`Running compute plugin for ${state.doc.cards[cardId]?.name ?? cardId}…`);
-      const res = await fetch(`${daemonUrl}/api/plugins/run`, {
-        method: "POST",
-        headers: authHeaders(true),
-        body: JSON.stringify({ cardId, caseIds: state.doc.activeCases }),
-      });
+      const res = await post("/api/plugins/run", { cardId, caseIds: state.doc.activeCases });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         state.showToast(body.message ?? `Plugin run failed (HTTP ${res.status})`);
@@ -235,10 +237,7 @@ export function initDaemonSync(state: AppState): void {
         state.engine.putPluginResult(body.inputHash, body.response as PluginEvalResponse);
         state.refresh();
         syncPluginArtifacts();
-        const ms = body.response.runtimeMs ?? 0;
-        state.showToast(
-          `${body.pluginId ?? "Plugin"} ${body.cacheHit ? "cache hit" : `solved in ${ms} ms`}`,
-        );
+        state.showToast(`${body.pluginId ?? "Plugin"} ${body.cacheHit ? "cache hit" : `solved in ${body.response.runtimeMs ?? 0} ms`}`);
       }
     },
   };
@@ -274,6 +273,12 @@ export function initDaemonSync(state: AppState): void {
         state.snap = afterSnap;
         state.proposalPreviewActive = true;
         btnPreviewProposal.classList.add("active");
+        btnPreviewProposal.textContent = "Exit Preview";
+        const blinkEl = document.getElementById("blink-indicator");
+        if (blinkEl) {
+          blinkEl.textContent = "PREVIEW: PROPOSAL";
+          blinkEl.classList.remove("hidden");
+        }
         state.scheduleDraw();
         state.showToast("Previewing proposal live on canvas");
       } catch {
@@ -284,13 +289,7 @@ export function initDaemonSync(state: AppState): void {
   if (btnFocusProposal) {
     btnFocusProposal.onclick = () => {
       const p = activeProposal();
-      if (!p) return;
-      const ids = [
-        ...p.diff.updatedCards,
-        ...p.diff.addedCards,
-        ...p.diff.removedCards,
-        ...p.gateDeltas.map((g) => g.cardId),
-      ].filter((id) => Boolean(state.doc.cards[id]));
+      const ids = p ? affectedCardIds(p) : [];
       if (ids.length > 0) state.fitCameraToCards(ids);
     };
   }
@@ -299,10 +298,7 @@ export function initDaemonSync(state: AppState): void {
     const active = activeProposal();
     if (!active) return;
     clearProposalPreview();
-    const res = await fetch(`${daemonUrl}/api/proposals/${active.proposalId}/apply`, {
-      method: "POST",
-      headers: authHeaders(),
-    });
+    const res = await post(`/api/proposals/${active.proposalId}/apply`);
     if (res.ok) {
       state.proposalQueue.delete(active.proposalId);
       renderProposalRail();
@@ -310,9 +306,7 @@ export function initDaemonSync(state: AppState): void {
       state.showToast("Proposal applied");
     } else if (res.status === 409) {
       const err = await res.json().catch(() => ({}));
-      state.showToast(
-        `Proposal stale (rev ${err.expectedRevision ?? "?"} vs ${err.currentRevision ?? "?"}) — Dismiss to clear`,
-      );
+      state.showToast(`Proposal stale (rev ${err.expectedRevision ?? "?"} vs ${err.currentRevision ?? "?"}) — Dismiss to clear`);
     } else {
       state.showToast(`Apply failed (HTTP ${res.status})`);
     }
@@ -321,23 +315,14 @@ export function initDaemonSync(state: AppState): void {
     const active = activeProposal();
     if (!active) return;
     clearProposalPreview();
-    await fetch(`${daemonUrl}/api/proposals/${active.proposalId}/dismiss`, {
-      method: "POST",
-      headers: authHeaders(),
-    });
+    await post(`/api/proposals/${active.proposalId}/dismiss`);
     state.proposalQueue.delete(active.proposalId);
     renderProposalRail();
   };
 
   void syncArchiveFromDaemon();
-  const wsUrl = `${daemonUrl.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(daemonToken)}`;
-  const ws = new WebSocket(wsUrl);
-  ws.onclose = () => {
-    daemonBeaconLabel.textContent = "Offline";
-  };
-  ws.onerror = () => {
-    daemonBeaconLabel.textContent = "Offline";
-  };
+  const ws = new WebSocket(`${daemonUrl.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(daemonToken)}`);
+  ws.onclose = ws.onerror = () => { daemonBeaconLabel.textContent = "Offline"; };
   ws.onmessage = (ev) => {
     try {
       const msg = JSON.parse(String(ev.data));
