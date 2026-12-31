@@ -320,10 +320,10 @@ try {
     await page.waitForTimeout(150);
     await rec.snap(page, 21); // Hold visibly scrambled graph (~0.70s)
 
-    // Click Organize -> Sugiyama snaps all 22 cards into clean left-to-right flow
+    // Click Organize -> Sugiyama snaps all 22 cards into clean left-to-right flow with 220ms eased glide
     await page.click("#btn-organize");
-    await page.waitForTimeout(180);
-    await rec.snap(page, 30); // Hold organized view (~1.00s)
+    await rec.snapLive(page, 10); // Capture smooth 220ms camera glide
+    await rec.snap(page, 24); // Hold organized view (~0.80s)
 
     // Compute world center of organized outpost for smooth semantic zoom LOD 0 -> LOD 1 -> LOD 2
     const zoomInfo = await page.evaluate(() => {
@@ -533,8 +533,20 @@ try {
     await page.keyboard.press("f");
     await page.waitForTimeout(150);
 
-    // Hold baseline STD-FET FAIL with sweep plot open (~0.90s)
-    await rec.snap(page, 27);
+    // Hold baseline STD-FET FAIL with sweep plot open & Bottleneck Radar glowing (~0.80s)
+    await rec.snap(page, 24);
+
+    // Click Bottleneck Radar chip -> smooth 220ms camera glide straight to the failing thermal gate
+    const hasBottleneck = await page.evaluate(
+      () => !document.getElementById("status-bottleneck")?.classList.contains("hidden"),
+    );
+    if (hasBottleneck) {
+      await page.click("#status-bottleneck");
+      await rec.snapLive(page, 10);
+      await rec.snap(page, 12);
+      await page.keyboard.press("f");
+      await rec.snapLive(page, 10);
+    }
 
     // Switch Case -> PRO-GaN Upgrade (PASS: 3/3 gates, ~0.80s)
     await page.click('button[data-case-id="pro-gan"]');
