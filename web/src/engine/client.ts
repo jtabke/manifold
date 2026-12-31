@@ -13,6 +13,7 @@ export interface FeasibleMap2DOptions {
 }
 export interface GoalSeekResponse extends GoalSeekResult { solutionUnit?: string; solutionInUnit?: number; solutionDisplay?: string; }
 export interface ConvertedQuantity { value: number; siValue: number; unit: string; formatted: string; autoFormatted: string; absolute: boolean; }
+export interface UnitConversionOption { unit: string; value: number; formatted: string; }
 export interface RegisteredPluginInfo { id: string; name: string; inputs: Array<{ name: string; unit: string }>; outputs: Array<{ name: string; unit: string }>; }
 export interface BackSolveOptions {
   gateCardId?: string; gateLineIndex?: number; targetMarginPct?: number; maxDeltaPct?: number; caseIds?: string[];
@@ -86,6 +87,9 @@ export class EngineClient {
     return JSON.parse(this.wasm.convertQuantityJson(value, fromUnit, toUnit, absolute)) as ConvertedQuantity;
   }
   formatInUnit(siValue: number, unit: string, absolute = false): string { return this.wasm.formatInUnit(siValue, unit, absolute); }
+  compatibleUnitsForValue(siValue: number, unit: string, absolute = false): UnitConversionOption[] {
+    return JSON.parse(this.wasm.compatibleUnitsForValueJson(siValue, unit, absolute)) as UnitConversionOption[];
+  }
   commonUnits(): string[] { return JSON.parse(this.wasm.commonUnitsJson()) as string[]; }
   paretoExplore(caseIds?: string[], objectiveSymbol?: string, maximize?: boolean): ParetoResult {
     return JSON.parse(this.wasm.paretoExploreJson(optJson(caseIds), objectiveSymbol, maximize)) as ParetoResult;

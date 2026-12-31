@@ -1,7 +1,7 @@
 import type { RegisteredPluginInfo } from "../engine/client.ts";
-import type { MultiplicityScale, RollupKind, SymbolMeta } from "../engine/generated/index.ts";
+import type { Command, MultiplicityScale, RollupKind, SymbolMeta } from "../engine/generated/index.ts";
 import { activeTabOf, addCardLine, cardsByTag, el, escapeHtml, makeCard, makeCase, muteCards, parseAssignSym, pointInRect, uniqueCaseId, type AppState } from "../state.ts";
-import { shortModuleName } from "../viewport/mathFormat.ts";
+import { parseScrubLiteral, shortModuleName, splitInlineComment } from "../viewport/mathFormat.ts";
 import { THEME_LIST, subsystemAccent } from "../viewport/theme.ts";
 import { ACTIONS, addSankeyCard, runPluginCard } from "./actions.ts";
 import type { HudController } from "./hud.ts";
@@ -145,6 +145,84 @@ export function showContextMenu(state: AppState, screenX: number, screenY: numbe
   window.addEventListener("keydown", activeKeyHandler, true);
 }
 
+const TRAILING_IN_RE = /^(.*?\S)\s+in\s+([A-Za-z°µμΩ%$][^\s#]*)\s*$/;
+const AFFINE_TEMP_RE = /^(?:°|deg)[CF]$/;
+
+function extractSymbolQty(state: AppState, cardId: string, symbol: string): { siValue: number; unit: string; absolute: boolean } | null {
+  const v = state.snap.cards[cardId]?.symbols[symbol]?.value;
+  if (!v || (v.kind !== "scalar" && v.kind !== "ensemble") || !v.unit || v.unit === "1") return null;
+  return { siValue: v.kind === "scalar" ? v.value : v.nominal, unit: v.unit, absolute: v.absolute };
+}
+
+function applyUnitConversion(state: AppState, cardId: string, symbol: string, lineIndex: number | undefined, targetUnit: string | null): void {
+  const card = state.doc.cards[cardId], ce = state.snap.cards[cardId], tab = activeTabOf(card, ce);
+  const qty = extractSymbolQty(state, cardId, symbol);
+  if (!card?.model || !qty) return;
+  const idx = lineIndex !== undefined ? lineIndex : tab ? tab.lines.findIndex((l) => parseAssignSym(l) === symbol) : -1;
+  const rawLine = tab && idx >= 0 ? tab.lines[idx] ?? "" : "";
+  const ac = state.getNonNominalCase();
+  const isCaseOverride = Boolean(ce?.boundSymbols?.includes(symbol)) || (ac?.kind.kind === "overlay" && ac.overrides[`${cardId}.${symbol}`] !== undefined);
+  const lit = rawLine ? parseScrubLiteral(rawLine) : null;
+  const cmds: Command[] = [];
+  if (tab && idx >= 0) {
+    const nextLines = [...tab.lines];
+    if (targetUnit && lit && !isCaseOverride) {
+      const fromUnit = lit.unit || (AFFINE_TEMP_RE.test(qty.unit) ? "K" : qty.unit);
+      const fromVal = lit.unit ? lit.num : qty.siValue;
+      const conv = state.engine.convertQuantity(fromVal, fromUnit, targetUnit, qty.absolute);
+      const nextNum = Number(conv.value.toPrecision(5));
+      let nextTol = lit.tolStr;
+      if (lit.tolOp && lit.tolStr && !lit.tolStr.endsWith("%")) {
+        const spread = Number(lit.tolStr);
+        if (Number.isFinite(spread)) nextTol = String(Number(state.engine.convertQuantity(spread, fromUnit, targetUnit, false).value.toPrecision(4)));
+      }
+      const rhs = lit.tolOp
+        ? (lit.unitFirst ? `${nextNum} ${targetUnit} ${lit.tolOp} ${nextTol}` : `${nextNum} ${lit.tolOp} ${nextTol} ${targetUnit}`)
+        : `${nextNum} ${targetUnit}`;
+      nextLines[idx] = `${lit.sym} ${lit.op} ${rhs}${lit.comment ? ` ${lit.comment}` : ""}`;
+      cmds.push({ op: "patchTabLines", cardId, tabId: tab.id, lines: nextLines });
+    } else {
+      const [code, comment] = splitInlineComment(rawLine), inM = code.match(TRAILING_IN_RE);
+      if (inM) {
+        nextLines[idx] = `${inM[1]}${targetUnit ? ` in ${targetUnit}` : ""}${comment ? ` ${comment}` : ""}`;
+        cmds.push({ op: "patchTabLines", cardId, tabId: tab.id, lines: nextLines });
+      }
+    }
+  }
+  const baseMeta: SymbolMeta = card.model.symbols[symbol] ?? { scaleBy: "none", lock: "tunable" };
+  cmds.push({ op: "setSymbolMeta", cardId, symbol, meta: { ...baseMeta, unit: targetUnit } });
+  state.commit(cmds, targetUnit ? `Convert ${symbol} → ${targetUnit}` : `Reset ${symbol} to Auto SI`);
+  state.showToast(targetUnit ? `${symbol} → ${targetUnit}` : `${symbol} → Auto SI`);
+}
+
+export function openUnitSwitcher(state: AppState, cardId: string, symbol: string, lineIndex: number | undefined, screenX: number, screenY: number): void {
+  const qty = extractSymbolQty(state, cardId, symbol);
+  if (!qty) { state.showToast(`${symbol}: dimensionless or non-numeric`); return; }
+  const options = state.engine.compatibleUnitsForValue(qty.siValue, qty.unit, qty.absolute);
+  const card = state.doc.cards[cardId], ce = state.snap.cards[cardId], tab = activeTabOf(card, ce);
+  const rawLine = tab && lineIndex !== undefined ? tab.lines[lineIndex] ?? "" : "";
+  const curUnit = card?.model?.symbols[symbol]?.unit || rawLine.match(TRAILING_IN_RE)?.[2] || parseScrubLiteral(rawLine)?.unit || qty.unit;
+  const entries: ContextMenuEntry[] = [
+    hdr("Convert · ", symbol),
+    ...options.map((opt) =>
+      item(`${opt.unit === curUnit ? "✓ " : ""}${opt.unit}`, () => applyUnitConversion(state, cardId, symbol, lineIndex, opt.unit), { shortcut: opt.formatted }),
+    ),
+    "sep",
+    item("Custom unit…", () => {
+      const target = window.prompt(`Convert ${symbol} to unit:`, curUnit)?.trim();
+      if (!target) return;
+      try {
+        state.engine.convertQuantity(qty.siValue, AFFINE_TEMP_RE.test(qty.unit) ? "K" : qty.unit, target, qty.absolute);
+        applyUnitConversion(state, cardId, symbol, lineIndex, target);
+      } catch (err) {
+        state.showToast(`Incompatible unit "${target}": ${err instanceof Error ? err.message : String(err)}`, 4000);
+      }
+    }),
+    item("Auto SI", () => applyUnitConversion(state, cardId, symbol, lineIndex, null)),
+  ];
+  showContextMenu(state, screenX, screenY, entries);
+}
+
 export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: HudController): void {
   e.preventDefault();
   const world = state.screenToWorld(e.clientX, e.clientY);
@@ -231,7 +309,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
     }
 
     const lineHit = state.hitRegions.find(
-      (r) => r.cardId === cardId && (r.kind === "line" || r.kind === "scrub" || r.kind === "errorRow") && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect),
+      (r) => r.cardId === cardId && (r.kind === "line" || r.kind === "scrub" || r.kind === "valueXray" || r.kind === "errorRow") && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect),
     );
     const activeTab = activeTabOf(card, state.snap.cards[cardId]);
     if (lineHit?.lineIndex !== undefined) {
@@ -241,6 +319,9 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
       if (tab) {
         entries.push(hdr(sym ? "EQUATION · " : "EQUATION", sym));
         if (rowErr) entries.push(errBanner(rowErr));
+        if (sym && card.model && extractSymbolQty(state, cardId, sym)) {
+          entries.push(item("Convert / Display Unit ▸", () => openUnitSwitcher(state, cardId, sym, lineHit.lineIndex, e.clientX, e.clientY), { shortcut: "Shift+Click" }));
+        }
         entries.push(item("Edit Equation…", () => {
           hud.openTransientInput(lineHit.rect, rawLine, (val) => {
             const next = [...tab.lines];

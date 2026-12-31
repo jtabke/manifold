@@ -253,6 +253,7 @@ pub fn plugin_input_hash(
 pub(crate) struct InternalEval {
     pub(crate) snapshot: EvaluatedSnapshot,
     pub(crate) raw_card_values: BTreeMap<CardId, BTreeMap<String, Quantity>>,
+    pub(crate) raw_display_units: BTreeMap<CardId, BTreeMap<String, String>>,
 }
 
 /// Fast hot-path evaluation for the active Case stack (skips `CompareMatrix`).
@@ -771,10 +772,17 @@ fn evaluate_with_ensemble(
                                 dimension: min_q.dimension,
                                 absolute: *absolute,
                             };
-                            let pref_unit = card_opt
-                                .and_then(|c| c.model.as_ref())
-                                .and_then(|m| m.symbols.get(sym))
-                                .and_then(|meta| meta.unit.as_deref());
+                            let pref_unit = nominal
+                                .raw_display_units
+                                .get(cid)
+                                .and_then(|m| m.get(sym))
+                                .map(String::as_str)
+                                .or_else(|| {
+                                    card_opt
+                                        .and_then(|c| c.model.as_ref())
+                                        .and_then(|m| m.symbols.get(sym))
+                                        .and_then(|meta| meta.unit.as_deref())
+                                });
                             se.formatted = format!(
                                 "{} [{}..{}]",
                                 se.formatted,
@@ -2448,6 +2456,7 @@ pub(crate) fn evaluate_core(
 
     let mut link_evals: Vec<Option<LinkEval>> = vec![None; eff_links.len()];
     let mut raw_card_values: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
+    let mut raw_display_units: BTreeMap<CardId, BTreeMap<String, String>> = BTreeMap::new();
     let mut raw_series: BTreeMap<CardId, BTreeMap<String, Value>> = BTreeMap::new();
     let mut card_evals: BTreeMap<CardId, CardEval> = BTreeMap::new();
     let mut failed_cycle_cards: HashSet<&str> = HashSet::new();
@@ -2478,6 +2487,7 @@ pub(crate) fn evaluate_core(
                 &failed_cycle_cards,
                 &mut link_evals,
                 &mut raw_card_values,
+                &mut raw_display_units,
                 &mut raw_series,
                 &mut card_evals,
                 None,
@@ -2509,6 +2519,7 @@ pub(crate) fn evaluate_core(
                         &failed_cycle_cards,
                         &mut link_evals,
                         &mut raw_card_values,
+                        &mut raw_display_units,
                         &mut raw_series,
                         &mut card_evals,
                         None,
@@ -2546,6 +2557,7 @@ pub(crate) fn evaluate_core(
                             &failed_cycle_cards,
                             &mut link_evals,
                             &mut raw_card_values,
+                            &mut raw_display_units,
                             &mut raw_series,
                             &mut card_evals,
                             Some(&scc),
@@ -2674,6 +2686,7 @@ pub(crate) fn evaluate_core(
             stale_links: Vec::new(),
         },
         raw_card_values,
+        raw_display_units,
     }
 }
 
@@ -2691,6 +2704,7 @@ fn eval_single_card(
     failed_cycle_cards: &HashSet<&str>,
     link_evals: &mut [Option<LinkEval>],
     raw_card_values: &mut BTreeMap<CardId, BTreeMap<String, Quantity>>,
+    raw_display_units: &mut BTreeMap<CardId, BTreeMap<String, String>>,
     raw_series: &mut BTreeMap<CardId, BTreeMap<String, Value>>,
     card_evals: &mut BTreeMap<CardId, CardEval>,
     active_scc: Option<&[&str]>,
@@ -2899,6 +2913,24 @@ fn eval_single_card(
                 }
             }
 
+            let link_pref_unit = raw_display_units
+                .get(from_cid)
+                .and_then(|m| m.get(src_sym))
+                .map(String::as_str)
+                .or_else(|| {
+                    eff_cards
+                        .get(from_cid)
+                        .and_then(|c| c.model.as_ref())
+                        .and_then(|m| m.symbols.get(src_sym))
+                        .and_then(|meta| meta.unit.as_deref())
+                })
+                .or_else(|| {
+                    model
+                        .symbols
+                        .get(dst_sym)
+                        .and_then(|meta| meta.unit.as_deref())
+                });
+
             bus_buckets
                 .entry(dst_sym.to_string())
                 .or_default()
@@ -2906,7 +2938,7 @@ fn eval_single_card(
             link_evals[l_idx] = Some(LinkEval {
                 link_id: link.id.clone(),
                 status: LinkStatus::Ok,
-                formatted: display(qty, None),
+                formatted: format_symbol_quantity(qty, link_pref_unit),
                 message: None,
             });
         }
@@ -3183,15 +3215,34 @@ fn eval_single_card(
     }
 
     let mut symbols = BTreeMap::new();
+    let mut card_display_units: BTreeMap<String, String> = BTreeMap::new();
     for (sym, &q) in &combined {
-        let pref_unit = model.symbols.get(sym).and_then(|m| m.unit.as_deref());
-        let err = pref_unit.and_then(|u| {
-            let (edim, eabs) = parse_unit_dim(u)?;
-            if !q.dimension.same(edim) || q.absolute != eabs {
-                Some(format!("Expected {u}, got {}.", unit_label(q)))
+        let inline_unit = solved.display_units.get(sym).map(String::as_str);
+        let meta_unit = model.symbols.get(sym).and_then(|m| m.unit.as_deref());
+        let pref_unit = inline_unit.or(meta_unit);
+        if let Some(u) = pref_unit.map(str::trim).filter(|u| !u.is_empty()) {
+            if display_in_unit(q, u, None).is_ok() {
+                card_display_units.insert(sym.clone(), u.to_string());
+            }
+        }
+        // Check if an inline `in <unit>` on this symbol failed dimensional validation
+        let inline_err = solved.statements.iter().find_map(|(line_id, stmt)| {
+            if stmt.relation == Relation::Assign && stmt.name == *sym && stmt.display_unit.is_some()
+            {
+                solved.errors.get(line_id).cloned()
             } else {
                 None
             }
+        });
+        let err = inline_err.or_else(|| {
+            meta_unit.and_then(|u| {
+                let (edim, eabs) = parse_unit_dim(u)?;
+                if !q.dimension.same(edim) || q.absolute != eabs {
+                    Some(format!("Expected {u}, got {}.", unit_label(q)))
+                } else {
+                    None
+                }
+            })
         });
         symbols.insert(
             sym.clone(),
@@ -3202,6 +3253,9 @@ fn eval_single_card(
                 error: err,
             },
         );
+    }
+    if !card_display_units.is_empty() {
+        raw_display_units.insert(cid.to_string(), card_display_units);
     }
 
     for (sym, sv) in &card_series {
@@ -3431,6 +3485,7 @@ impl<'a> FastEvalContext<'a> {
                         raw: String::new(),
                         anonymous: false,
                         params: None,
+                        display_unit: None,
                     },
                 );
             } else if let (Some(raw_lines), Some(rate_raw)) =
@@ -6954,5 +7009,114 @@ mod tests {
             "inactive Case override on Sacred symbol must warn: {:?}",
             prop_case.issues
         );
+    }
+
+    #[test]
+    fn inline_display_units_and_flow_link_pill_formatting() {
+        let mut engine = GraphEngine::new("fluid-units-eval");
+        let motor = card(
+            "motor",
+            "Motor",
+            vec![
+                "T_motor = 2.53 Nm in Nm",
+                "L_in = 10 in",
+                "L_mm_to_in = 50 mm in in",
+                "L_in_to_mm = 10 in in mm",
+                "P_shaft = 10 Nm * 3000 rpm in hp",
+                "T_amb = 25 degC in degF",
+                "T_unc = 20 ± 2 Nm in lbf*ft",
+                "P_bad = 10 W in kg",
+            ],
+            BTreeMap::new(),
+        );
+        // Set SymbolMeta.unit on T_out to "Nm" to verify inline `in lbf*ft` takes priority!
+        let mut gb_syms = BTreeMap::new();
+        gb_syms.insert(
+            "T_out".to_string(),
+            manifold_protocol::SymbolMeta {
+                unit: Some("Nm".to_string()),
+                ..manifold_protocol::SymbolMeta::default()
+            },
+        );
+        let gearbox = card(
+            "gearbox",
+            "Gearbox",
+            vec![
+                "ratio = 5",
+                "T_out = T_in * ratio in lbf*ft",
+            ],
+            gb_syms,
+        );
+        let link = Link {
+            id: "l-torque".to_string(),
+            from: LinkAnchor::Symbol {
+                card_id: "motor".to_string(),
+                symbol: "T_motor".to_string(),
+            },
+            to: LinkAnchor::Symbol {
+                card_id: "gearbox".to_string(),
+                symbol: "T_in".to_string(),
+            },
+            kind: LinkKind::Flow { label: None },
+            muted: false,
+            waypoints: vec![],
+        };
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![
+                    Command::AddCard { card: motor, alias: None },
+                    Command::AddCard { card: gearbox, alias: None },
+                    Command::AddLink { link, alias: None },
+                ],
+            })
+            .unwrap();
+
+        let snap = evaluate_document(engine.document(), None);
+        let m = &snap.cards["motor"];
+        assert_eq!(m.symbols["T_motor"].formatted, "2.53 Nm");
+        assert_eq!(m.symbols["L_in"].formatted, "254 mm");
+        assert_eq!(m.symbols["L_mm_to_in"].formatted, "1.969 in");
+        assert_eq!(m.symbols["L_in_to_mm"].formatted, "254 mm");
+        assert!(
+            m.symbols["P_shaft"].formatted.ends_with(" hp"),
+            "expected hp, got {}",
+            m.symbols["P_shaft"].formatted
+        );
+        assert_eq!(m.symbols["T_amb"].formatted, "77 °F");
+        // Ensemble bounds also formatted in `lbf*ft`!
+        assert!(
+            m.symbols["T_unc"].formatted.contains("lbf·ft")
+                && m.symbols["T_unc"].formatted.contains('['),
+            "expected ensemble in lbf·ft, got {}",
+            m.symbols["T_unc"].formatted
+        );
+        // Incompatible `P_bad = 10 W in kg` surfaces clear error on both line and symbol
+        assert_eq!(
+            m.errors.get(&7).map(String::as_str),
+            Some("Cannot display 'W' in 'kg' (incompatible dimensions).")
+        );
+        assert_eq!(
+            m.symbols["P_bad"].error.as_deref(),
+            Some("Cannot display 'W' in 'kg' (incompatible dimensions).")
+        );
+
+        // Inline `in lbf*ft` takes priority over SymbolMeta.unit = "Nm"
+        let g = &snap.cards["gearbox"];
+        assert!(
+            g.symbols["T_out"].formatted.ends_with(" lbf·ft"),
+            "expected lbf·ft, got {}",
+            g.symbols["T_out"].formatted
+        );
+
+        // Flow link pill respects source display unit `Nm` instead of falling back to `J`!
+        let link_eval = snap
+            .links
+            .iter()
+            .find(|l| l.link_id == "l-torque")
+            .expect("l-torque link eval");
+        assert_eq!(link_eval.status, LinkStatus::Ok);
+        assert_eq!(link_eval.formatted, "2.53 Nm");
     }
 }

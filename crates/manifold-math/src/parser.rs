@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use manifold_units::{is_bracket_only_unit, is_known_unit};
+use manifold_units::{is_bracket_only_unit, is_known_unit, parse_unit_expression};
 
 use crate::ast::{
     canonicalize_unit_token, is_reserved_unit_name, BinaryOp, Expr, MathError, Relation, Statement,
@@ -360,7 +360,13 @@ fn parse_statement_inner(text: &str, allow_user_calls: bool) -> Result<Statement
         )));
     }
 
-    let tokens = tokenize(body)?;
+    let (expr_body, display_unit) = if relation == Relation::Assign && params.is_none() {
+        split_display_unit(body)
+    } else {
+        (body, None)
+    };
+
+    let tokens = tokenize(expr_body)?;
     let mut parser = Parser {
         tokens,
         pos: 0,
@@ -387,7 +393,74 @@ fn parse_statement_inner(text: &str, allow_user_calls: bool) -> Result<Statement
         raw: text.to_string(),
         anonymous: false,
         params,
+        display_unit,
     })
+}
+
+fn is_valid_display_unit(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let first = trimmed.chars().next().unwrap();
+    if matches!(first, '+' | '-' | '*' | '/' | '^') {
+        return false;
+    }
+    if !trimmed
+        .chars()
+        .any(|c| c.is_alphabetic() || matches!(c, 'µ' | 'μ' | 'Ω' | 'Ω' | '°' | 'Å'))
+    {
+        return false;
+    }
+    matches!(trimmed, "degC" | "degF" | "°C" | "°F") || parse_unit_expression(trimmed).is_ok()
+}
+
+/// Split an optional trailing `in <unit_expr>` display clause from an assignment RHS.
+///
+/// Disambiguates safely against `in` as inches (`L = 10 in`, `A = 10 in^2`, `tau = 20 lbf*in`,
+/// `L = 10 in in mm`, `L = 50 mm in in`) by scanning standalone `in` tokens at paren depth 0
+/// from right to left and requiring:
+/// 1. The text before `in` is non-empty and does not end in an incomplete operator.
+/// 2. The text after `in` is a valid non-empty unit expression running to end-of-line.
+fn split_display_unit(body: &str) -> (&str, Option<String>) {
+    let bytes = body.as_bytes();
+    let mut depth = 0usize;
+    let mut candidates = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b'i' if depth == 0
+                && i > 0
+                && i + 2 < bytes.len()
+                && bytes[i + 1] == b'n'
+                && bytes[i - 1].is_ascii_whitespace()
+                && bytes[i + 2].is_ascii_whitespace() =>
+            {
+                candidates.push(i);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    for pos in candidates.into_iter().rev() {
+        let lhs = body[..pos].trim_end();
+        let rhs = body[pos + 2..].trim();
+        if lhs.is_empty() || rhs.is_empty() {
+            continue;
+        }
+        if let Some(last_ch) = lhs.chars().next_back() {
+            if matches!(last_ch, '+' | '-' | '*' | '/' | '^' | '(' | ',' | '±') {
+                continue;
+            }
+        }
+        if is_valid_display_unit(rhs) {
+            return (lhs, Some(rhs.to_string()));
+        }
+    }
+    (body, None)
 }
 
 fn split_relation(s: &str) -> Option<(Relation, &str)> {

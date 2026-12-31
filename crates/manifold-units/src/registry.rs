@@ -124,7 +124,7 @@ fn lookup_exact_unit(name: &str) -> Option<Quantity> {
 
         // Speed
         "mph" => Quantity::new(MILE_TO_M / 3600.0, Dimension::VELOCITY),
-        "knot" => Quantity::new(NMI_TO_M / 3600.0, Dimension::VELOCITY),
+        "knot" | "kt" => Quantity::new(NMI_TO_M / 3600.0, Dimension::VELOCITY),
 
         // Time
         "s" => Quantity::new(1.0, Dimension::TIME),
@@ -136,7 +136,7 @@ fn lookup_exact_unit(name: &str) -> Option<Quantity> {
         // Mass
         "kg" => Quantity::new(1.0, Dimension::MASS),
         "g" => Quantity::new(1e-3, Dimension::MASS),
-        "tonne" => Quantity::new(1e3, Dimension::MASS),
+        "tonne" | "t" => Quantity::new(1e3, Dimension::MASS),
         "lb" => Quantity::new(LB_TO_KG, Dimension::MASS),
         "oz" => Quantity::new(LB_TO_KG / 16.0, Dimension::MASS),
 
@@ -342,10 +342,83 @@ pub fn is_core_unit(name: &str) -> bool {
     )
 }
 
-/// Units that must be bracketed (`[lb]`, `[nmi]`, `[C]`) in source expressions to avoid
+/// Curated, ordered candidate table of common engineering units (simple and compound)
+/// used for purely dimensional compatibility lookup.
+const COMPATIBLE_UNIT_CANDIDATES: &[&str] = &[
+    // Power
+    "mW", "W", "kW", "MW", "hp", "BTU/h",
+    // Torque & Energy
+    "mNm", "Nm", "kNm", "lbf*ft", "lbf*in", "mJ", "J", "kJ", "MJ", "Wh", "kWh", "MWh", "BTU",
+    "cal", "kcal",
+    // Force
+    "mN", "N", "kN", "MN", "lbf", "kgf",
+    // Length
+    "µm", "mm", "cm", "m", "km", "mil", "in", "ft", "mi",
+    // Area
+    "mm^2", "cm^2", "m^2", "in^2", "ft^2",
+    // Volume
+    "mL", "L", "m^3", "gal",
+    // Volumetric Flow
+    "L/min", "L/h", "m^3/s", "cfm", "gpm",
+    // Mass
+    "mg", "g", "kg", "t", "oz", "lb",
+    // Density
+    "kg/m^3", "g/cm^3",
+    // Pressure
+    "Pa", "kPa", "MPa", "GPa", "bar", "mbar", "psi", "ksi", "atm", "mmHg", "inH2O",
+    // Time
+    "ns", "µs", "ms", "s", "min", "h", "day",
+    // Speed / Velocity
+    "mm/s", "m/s", "km/h", "mph", "ft/s", "kt",
+    // Acceleration
+    "m/s^2", "ft/s^2",
+    // Angular Speed & Frequency
+    "rpm", "rad/s", "Hz", "kHz", "MHz", "GHz",
+    // Thermal
+    "K/W", "degC/W", "K/mW", "W/K", "mW/K", "W/(m*K)", "W/(m^2*K)", "W/m^2", "kW/m^2", "W/cm^2",
+    // Stiffness & Specific Quantities
+    "N/m", "N/mm", "lbf/in", "J/kg", "kJ/kg", "Wh/kg", "W/kg", "kW/kg", "Nm/A", "mNm/A",
+    "V/(rad/s)",
+    // Electrical & Electromagnetics
+    "µA", "mA", "A", "kA",
+    "mV", "V", "kV",
+    "mOhm", "ohm", "kOhm", "MOhm",
+    "µS", "mS", "S",
+    "pF", "nF", "µF", "mF", "F",
+    "nH", "µH", "mH", "H",
+    "mC", "C", "mAh", "Ah",
+    "µT", "mT", "T",
+    "mWb", "Wb",
+];
+
+/// Return an ordered list of common engineering units that are dimensionally compatible
+/// with `q`. Purely dimensional lookup with zero domain hardcoding.
+pub fn compatible_units_for_quantity(q: Quantity) -> Vec<&'static str> {
+    if q.dimension.is_dimensionless() {
+        return Vec::new();
+    }
+    if q.dimension.same(Dimension::TEMPERATURE) {
+        return if q.absolute {
+            vec!["degC", "degF", "K"]
+        } else {
+            vec!["K"]
+        };
+    }
+    COMPATIBLE_UNIT_CANDIDATES
+        .iter()
+        .copied()
+        .filter(|&candidate| {
+            parse_unit_expression(candidate)
+                .map(|u| u.dimension.same(q.dimension))
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+/// Units that must be bracketed (`[lb]`, `[nmi]`, `[C]`, `[t]`) in source expressions to avoid
 /// colliding with user variable names.
 pub fn is_bracket_only_unit(name: &str) -> bool {
-    matches!(name, "lb" | "nmi" | "C")
+    matches!(name, "lb" | "nmi" | "C" | "t")
 }
 
 pub fn is_known_unit(name: &str) -> bool {
@@ -416,6 +489,8 @@ pub fn parse_unit_expression(input: &str) -> Result<Quantity, UnitError> {
     }
     let normalized = expand_unicode_superscripts(
         &trimmed
+            .replace("°C", "degC")
+            .replace("°F", "degF")
             .replace(['×', '·'], "*")
             .replace('−', "-"),
     );
@@ -627,6 +702,14 @@ impl UnitParser {
             }
             Some(UnitTok::Ident(name)) => {
                 self.pos += 1;
+                if self.tokens.len() > 1 {
+                    if name == "degC" {
+                        return Ok(Quantity::new(1.0, Dimension::TEMPERATURE));
+                    }
+                    if name == "degF" {
+                        return Ok(Quantity::new(5.0 / 9.0, Dimension::TEMPERATURE));
+                    }
+                }
                 lookup_unit(&name).ok_or(UnitError::UnsupportedUnit(name))
             }
             Some(UnitTok::Number(1.0)) => {

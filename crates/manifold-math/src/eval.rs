@@ -17,6 +17,7 @@ use crate::parser::{is_comment_or_blank, parse_statement};
 pub struct Solved {
     pub statements: BTreeMap<String, Statement>,
     pub values: BTreeMap<String, Quantity>,
+    pub display_units: BTreeMap<String, String>,
     pub errors: BTreeMap<String, String>,
     pub constraints: BTreeMap<String, CheckedConstraint>,
 }
@@ -444,6 +445,7 @@ fn solve_lines_internal(
     };
 
     let mut constraints = BTreeMap::new();
+    let mut display_units = BTreeMap::new();
 
     for (id, stmt) in &statements {
         if ctx.errors.contains_key(id) {
@@ -459,8 +461,35 @@ fn solve_lines_internal(
             continue;
         }
         if stmt.relation == Relation::Assign {
-            if let Err(err) = ctx.resolve(&stmt.name) {
-                ctx.errors.insert(id.clone(), err.to_string());
+            match ctx.resolve(&stmt.name) {
+                Ok(q) => {
+                    if let Some(ref target_u) = stmt.display_unit {
+                        if let Err(err) = q.to_unit(target_u) {
+                            let actual_u = unit_label(q);
+                            let actual_label = if actual_u.is_empty() {
+                                "dimensionless"
+                            } else {
+                                &actual_u
+                            };
+                            let msg = match err {
+                                manifold_units::UnitError::TemperatureConventionMismatch => {
+                                    format!(
+                                        "Cannot display '{actual_label}' in '{target_u}' (cannot convert relative temperature difference into absolute scale)."
+                                    )
+                                }
+                                _ => format!(
+                                    "Cannot display '{actual_label}' in '{target_u}' (incompatible dimensions)."
+                                ),
+                            };
+                            ctx.errors.insert(id.clone(), msg);
+                        } else {
+                            display_units.insert(stmt.name.clone(), target_u.clone());
+                        }
+                    }
+                }
+                Err(err) => {
+                    ctx.errors.insert(id.clone(), err.to_string());
+                }
             }
         } else {
             let res = (|| -> Result<CheckedConstraint, MathError> {
@@ -509,6 +538,7 @@ fn solve_lines_internal(
     Solved {
         statements,
         values,
+        display_units,
         errors,
         constraints,
     }

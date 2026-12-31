@@ -954,4 +954,63 @@ mod tests {
             Some("Circular function definition: f -> g -> f")
         );
     }
+
+    #[test]
+    fn inline_display_unit_syntax_and_inches_disambiguation() {
+        use manifold_units::display_in_unit;
+
+        let lines = rows(&[
+            "L1 = 10 in",
+            "A1 = 10 in^2",
+            "tau1 = 20 lbf*in",
+            "L2 = 50 mm in in",
+            "L3 = 10 in in mm",
+            "P = 10 Nm * 3000 rpm in hp",
+            "T = 25 degC in degF",
+            "v = 60 km/h in m/s # speed",
+            "k = 20 lbf/in in N/mm",
+            "sum_in = 10 in + 5 in",
+        ]);
+        let solved = solve_lines(&lines, &BTreeMap::new());
+        assert!(solved.errors.is_empty(), "{:?}", solved.errors);
+
+        // `in` as inches (no display_unit clause)
+        assert!(!solved.display_units.contains_key("L1"));
+        assert!((solved.values["L1"].value - 0.254).abs() < 1e-12);
+        assert!(!solved.display_units.contains_key("A1"));
+        assert!((solved.values["A1"].value - 10.0 * 0.0254 * 0.0254).abs() < 1e-12);
+        assert!(!solved.display_units.contains_key("tau1"));
+        assert!(!solved.display_units.contains_key("sum_in"));
+        assert!((solved.values["sum_in"].value - 15.0 * 0.0254).abs() < 1e-12);
+
+        // `in <unit>` display clauses
+        assert_eq!(solved.display_units.get("L2").map(String::as_str), Some("in"));
+        assert_eq!(
+            display_in_unit(solved.values["L2"], "in", None).unwrap(),
+            "1.969 in"
+        );
+        assert_eq!(solved.display_units.get("L3").map(String::as_str), Some("mm"));
+        assert_eq!(
+            display_in_unit(solved.values["L3"], "mm", None).unwrap(),
+            "254 mm"
+        );
+        assert_eq!(solved.display_units.get("P").map(String::as_str), Some("hp"));
+        let expected_hp = (10.0 * 3000.0 * std::f64::consts::PI / 30.0) / 745.6998715822702;
+        assert!((solved.values["P"].to_unit("hp").unwrap() - expected_hp).abs() < 1e-9);
+        assert_eq!(solved.display_units.get("T").map(String::as_str), Some("degF"));
+        assert_eq!(
+            display_in_unit(solved.values["T"], "degF", None).unwrap(),
+            "77 °F"
+        );
+        assert_eq!(solved.display_units.get("v").map(String::as_str), Some("m/s"));
+        assert_eq!(solved.display_units.get("k").map(String::as_str), Some("N/mm"));
+
+        // Incompatible display unit produces a clear error
+        let bad = solve_lines(&rows(&["P = 10 W in kg"]), &BTreeMap::new());
+        assert_eq!(
+            bad.errors.get("0").map(String::as_str),
+            Some("Cannot display 'W' in 'kg' (incompatible dimensions).")
+        );
+        assert!(!bad.display_units.contains_key("P"));
+    }
 }

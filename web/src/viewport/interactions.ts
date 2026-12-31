@@ -4,7 +4,7 @@ import {
   muteCards, parseAssignSym, pointInRect, upsertCaseDelta, type AppState,
 } from "../state.ts";
 import { ACTIONS, runPluginCard } from "../ui/actions.ts";
-import { handleCanvasContextMenu } from "../ui/contextMenu.ts";
+import { handleCanvasContextMenu, openUnitSwitcher } from "../ui/contextMenu.ts";
 import type { HudController } from "../ui/hud.ts";
 import { loadBenchTargets, parseBenchCsv } from "../ui/paretoExplorer.ts";
 import { parseAnyQuantity, type ScrubLiteral } from "./mathFormat.ts";
@@ -353,6 +353,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
     if (r.kind === "runPlugin") { runPluginCard(state, r.cardId); return true; }
     if (r.kind === "sankeyUnit") { cycleSankeyUnit(r.cardId); return true; }
     if (r.kind === "valueXray" && r.symbol) {
+      if (e.shiftKey) { openUnitSwitcher(state, r.cardId, r.symbol, r.lineIndex, e.clientX, e.clientY); return true; }
       const same = state.xrayTarget?.cardId === r.cardId && state.xrayTarget?.symbol === r.symbol;
       state.xrayTarget = same ? null : { cardId: r.cardId, symbol: r.symbol, screenX: e.clientX, screenY: e.clientY };
       state.scheduleDraw(); return true;
@@ -365,6 +366,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       return true;
     }
     if (r.kind === "scrub" && r.tabId && r.lineIndex !== undefined && r.symbol) {
+      if (e.shiftKey) { openUnitSwitcher(state, r.cardId, r.symbol, r.lineIndex, e.clientX, e.clientY); return true; }
       const lit = parseScrubLiteral(getTab(r.cardId, r.tabId)?.lines[r.lineIndex] ?? "");
       if (!lit) return false;
       state.baselineSnap = state.snap; state.deltaFadeUntil = 0;

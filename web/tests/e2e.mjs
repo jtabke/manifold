@@ -612,6 +612,73 @@ try {
   assert.equal(actuatorCheck.caseErrors, 0, `Expected 0 case errors in Actuator Drive, got ${actuatorCheck.caseErrors}`);
   assert.equal(actuatorCheck.statusErrorsHidden, true, "Expected #status-errors hidden in Actuator Drive");
 
+  // 22. Fluid Unit Conversion: compatibleUnitsForValue, inline `in degF` / `in hp`, and Shift+Click Unit Switcher on T_out
+  const fluidUnitCheck = await page.evaluate(() => {
+    const { engine } = window.__MANIFOLD__;
+    const compat = engine.compatibleUnitsForValue(212.5, "Nm", false);
+    const lbfFt = compat.find((o) => o.unit === "lbf*ft");
+    const baseRev = engine.revision();
+    engine.dispatch({
+      expectedRevision: baseRev,
+      summary: "Test inline in-unit syntax",
+      commands: [{
+        op: "addCard",
+        card: {
+          id: "unit-probe", name: "Unit Probe", revision: 0,
+          bounds: { x: 40, y: 520, width: 220, height: 100 },
+          planes: [{ visible: true, opacity: 1 }, { visible: true, opacity: 1 }, { visible: true, opacity: 1 }],
+          tags: ["scratch"], muted: false, count: 1, markup: [], metadata: {},
+          model: {
+            tabs: [{ id: "t", name: "T", fidelity: { kind: "equations" }, lines: ["T_room = 25 degC in degF", "P_hp = 10 kW in hp"] }],
+            activeTab: "t", symbols: {}, iterative: false,
+          },
+        },
+      }],
+    });
+    const probeSnap = engine.evaluateActive();
+    const tRoom = probeSnap.cards["unit-probe"]?.symbols?.T_room?.formatted ?? "";
+    const pHp = probeSnap.cards["unit-probe"]?.symbols?.P_hp?.formatted ?? "";
+    const probeErrors = Object.keys(probeSnap.cards["unit-probe"]?.errors ?? {}).length;
+    engine.undo();
+    return { lbfFt, tRoom, pHp, probeErrors };
+  });
+  assert.ok(
+    fluidUnitCheck.lbfFt && Math.abs(fluidUnitCheck.lbfFt.value - 156.73) < 0.2 && /156\.7\s+lbf[·*]ft/.test(fluidUnitCheck.lbfFt.formatted),
+    `Expected compatibleUnitsForValue(212.5, "Nm", false) to include lbf*ft ~156.7, got ${JSON.stringify(fluidUnitCheck.lbfFt)}`,
+  );
+  assert.equal(fluidUnitCheck.probeErrors, 0, "Expected 0 errors for inline `in degF` / `in hp`");
+  assert.ok(fluidUnitCheck.tRoom.includes("77") && fluidUnitCheck.tRoom.includes("°F"), `Expected 25 degC in degF -> 77 °F, got '${fluidUnitCheck.tRoom}'`);
+  assert.ok(fluidUnitCheck.pHp.includes("13.4") && fluidUnitCheck.pHp.includes("hp"), `Expected 10 kW in hp -> ~13.41 hp, got '${fluidUnitCheck.pHp}'`);
+
+  // Shift+Click on Actuator Drive's gearbox T_out valueXray opens Unit Switcher -> click lbf*ft -> updates T_out
+  const tOutScreen = await page.evaluate(async () => {
+    const doc = window.__MANIFOLD__.engine.document();
+    const card = doc.cards["gearbox"];
+    const b = card.bounds;
+    const tab = card.model.tabs.find((t) => t.id === card.model.activeTab) ?? card.model.tabs[0];
+    const lineIdx = tab.lines.findIndex((l) => l.trim().startsWith("T_out ="));
+    const curY = b.y + 40 + (card.model.tabs.length > 1 ? 24 : 0) + lineIdx * 25 + 9;
+    window.__MANIFOLD__.setZoom(1, { x: b.x + b.width / 2, y: curY });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const rect = document.getElementById("canvas").getBoundingClientRect();
+    return { x: rect.left + rect.width / 2 + b.width / 2 - 42, y: rect.top + rect.height / 2 };
+  });
+  await page.keyboard.down("Shift");
+  await page.mouse.click(tOutScreen.x, tOutScreen.y);
+  await page.keyboard.up("Shift");
+  await page.waitForFunction(
+    () => !document.getElementById("context-menu")?.classList.contains("hidden"),
+  );
+  const switcherHeader = await page.textContent("#context-menu .ctx-header");
+  assert.ok(switcherHeader?.includes("T_out"), `Expected Unit Switcher header for T_out, got '${switcherHeader}'`);
+  await page.click('#context-menu button:has-text("lbf*ft")');
+  const tOutAfterSwitch = await page.evaluate(() => window.__MANIFOLD__.engine.evaluateActive().cards["gearbox"]?.symbols?.T_out?.formatted ?? "");
+  assert.ok(
+    /lbf[·*]ft/.test(tOutAfterSwitch) && /156\.7|157|158|159|16[0-9]/.test(tOutAfterSwitch),
+    `Expected T_out updated to lbf*ft after 1-click unit switch, got '${tOutAfterSwitch}'`,
+  );
+  await page.click("#btn-undo");
+
   assert.deepEqual(errors, [], `Unexpected browser errors: ${errors.join("; ")}`);
 
   console.log("web/tests/e2e.mjs: ok (Chromium + WASM Lunar Base, Actuator Nm, Diagnostics, Smart Spawn, Sweep kW, Canonical JSON & Sequence Integration verified)");

@@ -17,8 +17,8 @@ use manifold_protocol::{
 };
 use manifold_spatial::{route_all_links, SpatialIndex};
 use manifold_units::{
-    display, display_in_unit, is_known_unit, list_common_units, parse_unit_expression,
-    reading_unit, Dimension, Quantity,
+    compatible_units_for_quantity, display, display_in_unit, is_known_unit, list_common_units,
+    parse_unit_expression, reading_unit, Dimension, Quantity,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -147,6 +147,56 @@ struct ConvertedQuantity {
     formatted: String,
     auto_formatted: String,
     absolute: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CompatibleUnitOption {
+    unit: String,
+    value: f64,
+    formatted: String,
+}
+
+fn compatible_units_for_value_data(
+    si_value: f64,
+    unit: &str,
+    absolute: bool,
+) -> Vec<CompatibleUnitOption> {
+    if !si_value.is_finite() {
+        return Vec::new();
+    }
+    let trimmed = unit.trim();
+    if trimmed.is_empty() || trimmed == "1" {
+        return Vec::new();
+    }
+    let q = if matches!(trimmed, "°C" | "degC" | "°F" | "degF") {
+        Quantity {
+            value: si_value,
+            dimension: Dimension::TEMPERATURE,
+            absolute: true,
+        }
+    } else {
+        let Ok(parsed) = parse_unit_expression(trimmed) else {
+            return Vec::new();
+        };
+        Quantity {
+            value: si_value,
+            dimension: parsed.dimension,
+            absolute: absolute && parsed.dimension.same(Dimension::TEMPERATURE),
+        }
+    };
+    compatible_units_for_quantity(q)
+        .into_iter()
+        .filter_map(|u| {
+            let val = q.to_unit(u).ok()?;
+            let formatted = display_in_unit(q, u, None).ok()?;
+            Some(CompatibleUnitOption {
+                unit: u.to_string(),
+                value: if val == 0.0 { 0.0 } else { val },
+                formatted,
+            })
+        })
+        .collect()
 }
 
 fn convert_bound_for_symbol(
@@ -931,6 +981,18 @@ impl WasmEngine {
     #[wasm_bindgen(js_name = commonUnitsJson)]
     pub fn common_units_json(&self) -> String {
         serde_json::to_string(list_common_units()).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// Dimension-matched live unit conversion candidates for an evaluated SI quantity.
+    #[wasm_bindgen(js_name = compatibleUnitsForValueJson)]
+    pub fn compatible_units_for_value_json(
+        &self,
+        si_value: f64,
+        unit: &str,
+        absolute: bool,
+    ) -> String {
+        let items = compatible_units_for_value_data(si_value, unit, absolute);
+        serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
     }
 
     #[wasm_bindgen(js_name = backSolveJson)]
@@ -1946,5 +2008,53 @@ mod tests {
         assert_eq!(p_min.objective_symbol, "P_in");
         assert_eq!(p_max.objective_symbol, "P_in");
         assert!(p_max.evaluated_count > 0);
+    }
+
+    #[test]
+    fn compatible_units_for_value_and_compound_conversions() {
+        let engine = WasmEngine::new("units-menu");
+
+        // Torque: 212.5 Nm -> includes Nm and lbf*ft with accurate converted values
+        let raw = engine.compatible_units_for_value_json(212.5, "Nm", false);
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&raw).expect("valid json");
+        let nm = parsed
+            .iter()
+            .find(|v| v["unit"] == "Nm")
+            .expect("Nm candidate");
+        assert!((nm["value"].as_f64().unwrap() - 212.5).abs() < 1e-9);
+        assert_eq!(nm["formatted"], "212.5 Nm");
+
+        let lbfft = parsed
+            .iter()
+            .find(|v| v["unit"] == "lbf*ft")
+            .expect("lbf*ft candidate");
+        let expected_lbfft = 212.5 / (0.45359237 * 9.80665 * 0.3048);
+        assert!((lbfft["value"].as_f64().unwrap() - expected_lbfft).abs() < 1e-6);
+        assert!(lbfft["formatted"].as_str().unwrap().contains("lbf·ft"));
+
+        // Absolute temperature: 298.15 K (25 °C) -> degC, degF, K
+        let temp_raw = engine.compatible_units_for_value_json(298.15, "°C", true);
+        let temp_parsed: Vec<serde_json::Value> =
+            serde_json::from_str(&temp_raw).expect("valid temp json");
+        assert_eq!(temp_parsed.len(), 3);
+        assert_eq!(temp_parsed[0]["unit"], "degC");
+        assert_eq!(temp_parsed[0]["formatted"], "25 °C");
+        assert_eq!(temp_parsed[1]["unit"], "degF");
+        assert_eq!(temp_parsed[1]["formatted"], "77 °F");
+        assert_eq!(temp_parsed[2]["unit"], "K");
+
+        // Dimensionless returns []
+        assert_eq!(engine.compatible_units_for_value_json(42.0, "", false), "[]");
+        assert_eq!(engine.compatible_units_for_value_json(42.0, "1", false), "[]");
+
+        // Compound conversions via convert_quantity_data
+        let c1 = convert_quantity_data(100.0, "Nm", "lbf*ft", false).unwrap();
+        assert!((c1.value - 100.0 / (0.45359237 * 9.80665 * 0.3048)).abs() < 1e-6);
+        let c2 = convert_quantity_data(36.0, "km/h", "m/s", false).unwrap();
+        assert!((c2.value - 10.0).abs() < 1e-12);
+        let c3 = convert_quantity_data(1.0, "kW", "BTU/h", false).unwrap();
+        assert!((c3.value - 3600.0 * 1000.0 / 1055.05585262).abs() < 1e-6);
+        let c4 = convert_quantity_data(0.25, "Nm/A", "V/(rad/s)", false).unwrap();
+        assert!((c4.value - 0.25).abs() < 1e-12);
     }
 }

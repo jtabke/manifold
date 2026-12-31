@@ -14,8 +14,8 @@ pub use format::{
     typeset_unit, unit_label, FormatMode, NumberFormat, Reading,
 };
 pub use registry::{
-    is_bracket_only_unit, is_core_unit, is_known_unit, list_common_units, lookup_unit,
-    parse_unit_expression, scale_unit_value, unscale_unit_value,
+    compatible_units_for_quantity, is_bracket_only_unit, is_core_unit, is_known_unit,
+    list_common_units, lookup_unit, parse_unit_expression, scale_unit_value, unscale_unit_value,
 };
 
 /// Base SI dimension names in canonical order.
@@ -1200,5 +1200,91 @@ mod tests {
             display_in_unit(Quantity::from_unit(3.6, "MJ").unwrap(), "kWh", None).unwrap(),
             "1 kWh"
         );
+    }
+
+    #[test]
+    fn compatible_units_and_compound_registry_coverage() {
+        // Verify all required engineering & compound units resolve cleanly via parse_unit_expression
+        let required_non_affine = [
+            "hp", "BTU/h", "lbf*ft", "lbf*in", "ft^2", "in^2", "cm^2", "mm^2", "km/h", "mph",
+            "ft/s", "kt", "L/min", "L/h", "degC/W", "K/W", "K/mW", "oz", "lb", "t", "lbf", "kgf",
+            "bar", "psi", "atm", "kPa", "MPa", "inH2O", "mmHg", "rpm", "rad/s", "Hz", "kHz",
+            "MHz", "GHz", "Wh", "kWh", "MWh", "mNm", "Nm", "kNm", "K", "mil", "in", "ft", "mi",
+            "µm", "mm", "cm", "m", "km", "mW", "W", "kW", "MW", "µA", "mA", "A", "mV", "V", "kV",
+            "mOhm", "ohm", "kOhm", "MOhm", "pF", "nF", "µF", "mF", "nH", "µH", "mH", "H",
+        ];
+        for u in required_non_affine {
+            assert!(
+                parse_unit_expression(u).is_ok(),
+                "expected parse_unit_expression({u:?}) to succeed"
+            );
+        }
+        assert_eq!(
+            display_in_unit(Quantity::from_unit(1.5, "K/W").unwrap(), "degC/W", None).unwrap(),
+            "1.5 °C/W"
+        );
+
+        // Power
+        let power_units = compatible_units_for_quantity(Quantity::from_unit(100.0, "W").unwrap());
+        for expected in ["mW", "W", "kW", "MW", "hp", "BTU/h"] {
+            assert!(power_units.contains(&expected), "power missing {expected}: {power_units:?}");
+        }
+
+        // Torque / Energy
+        let torque_units = compatible_units_for_quantity(Quantity::from_unit(10.0, "Nm").unwrap());
+        for expected in ["mNm", "Nm", "kNm", "lbf*ft", "lbf*in", "J", "kJ", "Wh", "kWh", "BTU"] {
+            assert!(torque_units.contains(&expected), "torque/energy missing {expected}: {torque_units:?}");
+        }
+
+        // Length
+        let len_units = compatible_units_for_quantity(Quantity::from_unit(1.0, "m").unwrap());
+        for expected in ["µm", "mm", "cm", "m", "km", "mil", "in", "ft", "mi"] {
+            assert!(len_units.contains(&expected), "length missing {expected}: {len_units:?}");
+        }
+
+        // Mass
+        let mass_units = compatible_units_for_quantity(Quantity::from_unit(1.0, "kg").unwrap());
+        for expected in ["mg", "g", "kg", "t", "oz", "lb"] {
+            assert!(mass_units.contains(&expected), "mass missing {expected}: {mass_units:?}");
+        }
+
+        // Pressure
+        let press_units = compatible_units_for_quantity(Quantity::from_unit(1.0, "bar").unwrap());
+        for expected in ["Pa", "kPa", "MPa", "bar", "psi", "atm", "mmHg", "inH2O"] {
+            assert!(press_units.contains(&expected), "pressure missing {expected}: {press_units:?}");
+        }
+
+        // Temperature (absolute vs relative delta)
+        let abs_temp_units = compatible_units_for_quantity(Quantity::from_celsius(25.0));
+        assert_eq!(abs_temp_units, vec!["degC", "degF", "K"]);
+        let rel_temp_units = compatible_units_for_quantity(Quantity::from_unit(10.0, "K").unwrap());
+        assert_eq!(rel_temp_units, vec!["K"]);
+
+        // Angular speed / Frequency
+        let freq_units = compatible_units_for_quantity(Quantity::from_unit(3000.0, "rpm").unwrap());
+        for expected in ["rpm", "rad/s", "Hz", "kHz", "MHz", "GHz"] {
+            assert!(freq_units.contains(&expected), "freq missing {expected}: {freq_units:?}");
+        }
+
+        // Speed
+        let speed_units = compatible_units_for_quantity(Quantity::from_unit(10.0, "m/s").unwrap());
+        for expected in ["m/s", "km/h", "mph", "ft/s", "kt"] {
+            assert!(speed_units.contains(&expected), "speed missing {expected}: {speed_units:?}");
+        }
+
+        // Resistance
+        let res_units = compatible_units_for_quantity(Quantity::from_unit(100.0, "ohm").unwrap());
+        for expected in ["mOhm", "ohm", "kOhm", "MOhm"] {
+            assert!(res_units.contains(&expected), "resistance missing {expected}: {res_units:?}");
+        }
+
+        // Capacitance
+        let cap_units = compatible_units_for_quantity(Quantity::from_unit(10.0, "µF").unwrap());
+        for expected in ["pF", "nF", "µF", "mF", "F"] {
+            assert!(cap_units.contains(&expected), "capacitance missing {expected}: {cap_units:?}");
+        }
+
+        // Dimensionless scalar returns empty
+        assert!(compatible_units_for_quantity(Quantity::scalar(42.0)).is_empty());
     }
 }

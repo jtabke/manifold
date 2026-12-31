@@ -80,6 +80,7 @@ export function extractFreeRhsVars(lines: string[], definedSyms: Set<string>): M
     const stripped = expr
       .replace(/"[^"]*"/g, " ")
       .replace(/\[[A-Za-z][A-Za-z0-9]*\]/g, " ")
+      .replace(new RegExp(`\\s+in\\s+${UNIT_RE_SRC}\\s*$`), " ")
       .replace(NUM_UNIT_CHAIN_RE, (whole) => {
         const nm = whole.match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/)![0], rest = whole.slice(nm.length);
         if (!rest.trim()) return " ";
@@ -238,7 +239,15 @@ export function drawEquationText(
   const eqW = drawFormattedMath(ctx, eq, x + symW, centerY, maxW - symW, FONT_MONO);
   if (maxW - symW - eqW < 8) return;
   ctx.fillStyle = opts.isLiteral ? t.inkMuted : t.inkSecondary;
-  drawComment(symW + eqW + drawFormattedMath(ctx, rhs, x + symW + eqW, centerY, maxW - symW - eqW, provDerived ? FONT_MONO_ITALIC : FONT_MONO));
+  const rhsFont = provDerived ? FONT_MONO_ITALIC : FONT_MONO, inM = rhs.match(/^(.*?\S)(\s+in\s+[A-Za-z°µμΩ%$][^\s#]*\s*)$/);
+  if (inM) {
+    const exprW = drawFormattedMath(ctx, inM[1], x + symW + eqW, centerY, maxW - symW - eqW, rhsFont);
+    ctx.fillStyle = t.inkMuted;
+    const inW = drawFormattedMath(ctx, inM[2], x + symW + eqW + exprW, centerY, maxW - symW - eqW - exprW, FONT_MONO);
+    drawComment(symW + eqW + exprW + inW);
+  } else {
+    drawComment(symW + eqW + drawFormattedMath(ctx, rhs, x + symW + eqW, centerY, maxW - symW - eqW, rhsFont));
+  }
 }
 
 export function splitTelemetryValue(text: string): { num: string; unit: string; unc: string } {
