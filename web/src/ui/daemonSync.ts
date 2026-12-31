@@ -19,6 +19,7 @@ export function initDaemonSync(state: AppState): void {
   const proposalCounter = $("proposal-counter");
   const btnPreviewProposal = document.getElementById("btn-preview-proposal") as HTMLButtonElement | null;
   const btnFocusProposal = document.getElementById("btn-focus-proposal") as HTMLButtonElement | null;
+  const btnApplyProposal = $<HTMLButtonElement>("btn-apply-proposal");
   const daemonBeacon = $<HTMLButtonElement>("daemon-beacon");
   const daemonBeaconLabel = $("daemon-beacon-label");
   const compareDrawer = $("compare-drawer");
@@ -86,14 +87,51 @@ export function initDaemonSync(state: AppState): void {
     else if (!state.blinkActive) { blinkEl.textContent = "BLINK COMPARE"; blinkEl.classList.add("hidden"); }
   };
 
+  let proposalPreviewPinned = false;
+  let proposalHoverPreview = false;
+
+  const setPreviewBtn = (active: boolean) => {
+    if (!btnPreviewProposal) return;
+    btnPreviewProposal.classList.toggle("active", active);
+    btnPreviewProposal.textContent = active ? "Exit Preview" : "Preview";
+  };
+
+  const enterProposalPreview = (pinned: boolean): boolean => {
+    const p = activeProposal();
+    if (!p) return false;
+    if (pinned && proposalHoverPreview && state.proposalPreviewActive) {
+      proposalHoverPreview = false; proposalPreviewPinned = true;
+      setPreviewBtn(true); state.showToast("Previewing proposal live on canvas");
+      return true;
+    }
+    if (!pinned && (proposalPreviewPinned || state.proposalPreviewActive || state.blinkActive)) return false;
+    try {
+      const afterSnap = state.engine.previewBatch(p.batch);
+      state.baselineSnap = state.snap; state.snap = afterSnap; state.proposalPreviewActive = true;
+      proposalPreviewPinned = pinned; proposalHoverPreview = !pinned;
+      if (pinned) setPreviewBtn(true);
+      setBlink("PREVIEW: PROPOSAL"); state.scheduleDraw();
+      if (pinned) state.showToast("Previewing proposal live on canvas");
+      return true;
+    } catch {
+      if (pinned) state.showToast("Cannot preview stale proposal — rebase or dismiss");
+      return false;
+    }
+  };
+
+  const exitHoverPreview = () => {
+    if (!proposalHoverPreview || proposalPreviewPinned) return;
+    proposalHoverPreview = false; state.proposalPreviewActive = false;
+    state.snap = state.baselineSnap ?? state.engine.evaluateActive();
+    state.baselineSnap = null; setBlink(); state.scheduleDraw();
+  };
+
   const clearProposalPreview = () => {
+    proposalPreviewPinned = false; proposalHoverPreview = false;
     if (!state.proposalPreviewActive) return;
-    state.proposalPreviewActive = false;
-    state.baselineSnap = null;
+    state.proposalPreviewActive = false; state.baselineSnap = null;
     state.snap = state.engine.evaluateActive();
-    if (btnPreviewProposal) { btnPreviewProposal.classList.remove("active"); btnPreviewProposal.textContent = "Preview"; }
-    setBlink();
-    state.scheduleDraw();
+    setPreviewBtn(false); setBlink(); state.scheduleDraw();
   };
 
   const resolveCardName = (p: Proposal, cardId: string): string => {
@@ -134,6 +172,7 @@ export function initDaemonSync(state: AppState): void {
   };
 
   const renderProposalRail = () => {
+    if (proposalHoverPreview) exitHoverPreview();
     const list = Array.from(state.proposalQueue.values());
     daemonBeacon.classList.remove("hidden");
     daemonBeaconLabel.textContent = list.length > 0 ? `Live · ${list.length}` : "Live";
@@ -153,6 +192,8 @@ export function initDaemonSync(state: AppState): void {
     const addHunk = (text: string, cls = "", cardId?: string) => {
       const row = el("div", `hunk-card${cls ? ` ${cls}` : ""}`, text);
       if (cardId && state.doc.cards[cardId]) row.onclick = () => state.fitCameraToCards([cardId]);
+      row.onmouseenter = () => enterProposalPreview(false);
+      row.onmouseleave = () => exitHoverPreview();
       proposalHunks.appendChild(row);
     };
     if (p.baseRevision !== state.doc.revision) {
@@ -231,23 +272,8 @@ export function initDaemonSync(state: AppState): void {
 
   if (btnPreviewProposal) {
     btnPreviewProposal.onclick = () => {
-      const p = activeProposal();
-      if (!p) return;
-      if (state.proposalPreviewActive) { clearProposalPreview(); return; }
-      // Preview the proposal's evaluated snapshot live on the canvas without mutating document!
-      try {
-        const afterSnap = state.engine.previewBatch(p.batch);
-        state.baselineSnap = state.snap;
-        state.snap = afterSnap;
-        state.proposalPreviewActive = true;
-        btnPreviewProposal.classList.add("active");
-        btnPreviewProposal.textContent = "Exit Preview";
-        setBlink("PREVIEW: PROPOSAL");
-        state.scheduleDraw();
-        state.showToast("Previewing proposal live on canvas");
-      } catch {
-        state.showToast("Cannot preview stale proposal — rebase or dismiss");
-      }
+      if (proposalPreviewPinned) { clearProposalPreview(); return; }
+      enterProposalPreview(true);
     };
   }
   if (btnFocusProposal) {
@@ -258,7 +284,9 @@ export function initDaemonSync(state: AppState): void {
     };
   }
 
-  $<HTMLButtonElement>("btn-apply-proposal").onclick = async () => {
+  btnApplyProposal.onmouseenter = () => enterProposalPreview(false);
+  btnApplyProposal.onmouseleave = () => exitHoverPreview();
+  btnApplyProposal.onclick = async () => {
     const active = activeProposal();
     if (!active) return;
     clearProposalPreview();

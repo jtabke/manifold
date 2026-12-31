@@ -1,13 +1,8 @@
 export type ShadingLens = "schematic" | "margin" | "provenance" | "time";
 
 export type ThemeId =
-  | "studio-slate"
-  | "cobalt-cream"
-  | "racing-green"
-  | "espresso-chartreuse"
-  | "drafting-mat"
-  | "aubergine-tungsten"
-  | "milled-titanium";
+  | "studio-slate" | "cobalt-cream" | "racing-green" | "espresso-chartreuse"
+  | "drafting-mat" | "aubergine-tungsten" | "milled-titanium";
 
 export type ThemeMode = ThemeId;
 export type ThemePolarity = "light" | "dark";
@@ -16,92 +11,37 @@ export const DEFAULT_THEME_ID: ThemeId = "studio-slate";
 const THEME_STORAGE_KEY = "manifold.theme";
 
 export interface ThemePalette {
-  bg: string;
-  dotMinor: string;
-  gridMajor: string;
-  cardBg: string;
-  cardBgBlink: string;
-  cardHeaderBg: string;
-  cardBorder: string;
-  cardSelectedBorder: string;
-  cardShadow: string;
-  cardSelectedShadow: string;
-  divider: string;
-  ink: string;
-  inkSecondary: string;
-  inkMuted: string;
-  inkSubtle: string;
-  pillBg: string;
-  pillBorder: string;
-  pillHoverBorder: string;
-  badgeNeutralBg: string;
-  badgeNeutralFg: string;
-  passBg: string;
-  passFg: string;
-  passRowWash: string;
-  failBg: string;
-  failFg: string;
-  failRowWash: string;
-  amberBg: string;
-  amberFg: string;
-  overrideBg: string;
-  overrideFg: string;
-  accent: string;
-  linkDefault: string;
-  linkPillBg: string;
-  plotBg: string;
-  plotGrid: string;
-  gaugeTrack: string;
+  bg: string; dotMinor: string; gridMajor: string;
+  cardBg: string; cardBgBlink: string; cardHeaderBg: string; cardBorder: string; cardSelectedBorder: string;
+  cardShadow: string; cardSelectedShadow: string; divider: string;
+  ink: string; inkSecondary: string; inkMuted: string; inkSubtle: string;
+  pillBg: string; pillBorder: string; pillHoverBorder: string;
+  badgeNeutralBg: string; badgeNeutralFg: string;
+  passBg: string; passFg: string; passRowWash: string;
+  failBg: string; failFg: string; failRowWash: string;
+  amberBg: string; amberFg: string; overrideBg: string; overrideFg: string;
+  accent: string; linkDefault: string; linkPillBg: string;
+  plotBg: string; plotGrid: string; gaugeTrack: string;
 }
 
 export interface ThemeHudTokens {
-  surface: string;
-  surfaceSolid: string;
-  surfaceElev: string;
-  border: string;
-  borderSubtle: string;
-  accentFg: string;
-  shadowSm: string;
-  shadowLg: string;
+  surface: string; surfaceSolid: string; surfaceElev: string;
+  border: string; borderSubtle: string; accentFg: string; shadowSm: string; shadowLg: string;
 }
 
 export interface ThemeDefinition {
-  id: ThemeId;
-  name: string;
-  polarity: ThemePolarity;
-  swatches: [string, string, string];
-  palette: ThemePalette;
-  hud: ThemeHudTokens;
+  id: ThemeId; name: string; polarity: ThemePolarity;
+  swatches: [string, string, string]; palette: ThemePalette; hud: ThemeHudTokens;
 }
 
 interface ThemeSeed {
-  id: ThemeId;
-  name: string;
-  polarity: ThemePolarity;
-  bg: string;
-  cardBg: string;
-  cardHeaderBg: string;
-  cardBgBlink?: string;
-  pillBg: string;
-  ink: string;
-  inkSecondary: string;
-  inkMuted: string;
-  inkSubtle: string;
-  accent: string;
-  accentFg?: string;
-  passBg?: string;
-  passFg?: string;
-  failBg?: string;
-  failFg?: string;
-  amberBg?: string;
-  amberFg?: string;
-  overrideBg?: string;
-  overrideFg?: string;
-  linkDefault: string;
-  hudSurface: string;
-  hudSolid: string;
-  hudElev: string;
-  border?: string;
+  id: ThemeId; name: string; polarity: ThemePolarity;
+  bg: string; cardBg: string; cardHeaderBg: string; cardBgBlink?: string; pillBg: string;
+  ink: string; inkSecondary: string; inkMuted: string; inkSubtle: string;
+  accent: string; accentFg?: string; linkDefault: string;
+  passBg?: string; passFg?: string; failBg?: string; failFg?: string;
+  amberBg?: string; amberFg?: string; overrideBg?: string; overrideFg?: string;
+  hudSurface: string; hudSolid: string; hudElev: string; border?: string;
 }
 
 function makeTheme(s: ThemeSeed): ThemeDefinition {
@@ -109,31 +49,21 @@ function makeTheme(s: ThemeSeed): ThemeDefinition {
   const border = s.border ?? (d ? "rgba(255, 255, 255, 0.12)" : "rgba(20, 21, 26, 0.15)");
   const divider = d ? "rgba(255, 255, 255, 0.08)" : "rgba(20, 21, 26, 0.085)";
   return {
-    id: s.id,
-    name: s.name,
-    polarity: s.polarity,
-    swatches: [s.bg, s.cardBg, s.accent],
+    id: s.id, name: s.name, polarity: s.polarity, swatches: [s.bg, s.cardBg, s.accent],
     palette: {
       bg: s.bg,
       dotMinor: d ? "rgba(255, 255, 255, 0.11)" : "rgba(20, 21, 26, 0.15)",
       gridMajor: d ? "rgba(255, 255, 255, 0.036)" : "rgba(20, 21, 26, 0.05)",
-      cardBg: s.cardBg,
-      cardBgBlink: s.cardBgBlink ?? (d ? "#383224" : "#fffbeb"),
-      cardHeaderBg: s.cardHeaderBg,
-      cardBorder: border,
-      cardSelectedBorder: s.accent,
+      cardBg: s.cardBg, cardBgBlink: s.cardBgBlink ?? (d ? "#383224" : "#fffbeb"), cardHeaderBg: s.cardHeaderBg,
+      cardBorder: border, cardSelectedBorder: s.accent,
       cardShadow: d ? "rgba(0, 0, 0, 0.32)" : "rgba(20, 21, 26, 0.08)",
       cardSelectedShadow: d ? "rgba(0, 0, 0, 0.38)" : "rgba(20, 21, 26, 0.14)",
       divider,
-      ink: s.ink,
-      inkSecondary: s.inkSecondary,
-      inkMuted: s.inkMuted,
-      inkSubtle: s.inkSubtle,
+      ink: s.ink, inkSecondary: s.inkSecondary, inkMuted: s.inkMuted, inkSubtle: s.inkSubtle,
       pillBg: s.pillBg,
       pillBorder: d ? "rgba(255, 255, 255, 0.16)" : "rgba(20, 21, 26, 0.17)",
       pillHoverBorder: s.accent,
-      badgeNeutralBg: d ? "rgba(255, 255, 255, 0.09)" : s.hudElev,
-      badgeNeutralFg: s.inkSecondary,
+      badgeNeutralBg: d ? "rgba(255, 255, 255, 0.09)" : s.hudElev, badgeNeutralFg: s.inkSecondary,
       passBg: s.passBg ?? (d ? "rgba(34, 197, 94, 0.18)" : "#dcfce7"),
       passFg: s.passFg ?? (d ? "#6ee7b7" : "#116338"),
       passRowWash: d ? "rgba(34, 197, 94, 0.08)" : "rgba(17, 99, 56, 0.055)",
@@ -144,20 +74,14 @@ function makeTheme(s: ThemeSeed): ThemeDefinition {
       amberFg: s.amberFg ?? (d ? "#fcd34d" : "#9a4a06"),
       overrideBg: s.overrideBg ?? (d ? "rgba(92, 168, 255, 0.18)" : "#e5e8ff"),
       overrideFg: s.overrideFg ?? (d ? "#7cc0ff" : "#1725cc"),
-      accent: s.accent,
-      linkDefault: s.linkDefault,
-      linkPillBg: d ? s.cardHeaderBg : s.cardBg,
+      accent: s.accent, linkDefault: s.linkDefault, linkPillBg: d ? s.cardHeaderBg : s.cardBg,
       plotBg: s.pillBg,
       plotGrid: d ? "rgba(255, 255, 255, 0.07)" : "rgba(20, 21, 26, 0.07)",
       gaugeTrack: d ? "rgba(255, 255, 255, 0.11)" : s.hudElev,
     },
     hud: {
-      surface: s.hudSurface,
-      surfaceSolid: s.hudSolid,
-      surfaceElev: s.hudElev,
-      border,
-      borderSubtle: divider,
-      accentFg: s.accentFg ?? (d ? "#0d1520" : "#ffffff"),
+      surface: s.hudSurface, surfaceSolid: s.hudSolid, surfaceElev: s.hudElev,
+      border, borderSubtle: divider, accentFg: s.accentFg ?? (d ? "#0d1520" : "#ffffff"),
       shadowSm: d
         ? "0 4px 16px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.40)"
         : "0 2px 10px rgba(20, 21, 26, 0.07), 0 1px 2px rgba(20, 21, 26, 0.04)",
@@ -298,30 +222,34 @@ export function truncateToWidth(ctx: CanvasRenderingContext2D, text: string, max
   return `${text.slice(0, end)}…`;
 }
 
+export function drawPill(
+  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number,
+  fill: string, stroke?: string, lineWidth = 1,
+): void {
+  roundRect(ctx, x, y, w, h, r);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
+}
+
+export function drawTextPill(
+  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number,
+  bg: string, fg: string, text: string, textX: number, textY: number, stroke?: string, lineWidth = 1,
+): void {
+  drawPill(ctx, x, y, w, h, r, bg, stroke, lineWidth);
+  ctx.fillStyle = fg;
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, textX, textY);
+}
+
 export function drawRightBadge(
-  ctx: CanvasRenderingContext2D,
-  rightX: number,
-  centerY: number,
-  text: string,
-  bg: string,
-  fg: string,
-  border?: string,
+  ctx: CanvasRenderingContext2D, rightX: number, centerY: number,
+  text: string, bg: string, fg: string, border?: string,
 ): number {
   ctx.font = FONT_MONO_BOLD;
   ctx.letterSpacing = "0.4px";
-  const pw = ctx.measureText(text).width + 10;
-  const px = rightX - pw;
-  roundRect(ctx, px, centerY - 8, pw, 16, 4.5);
-  ctx.fillStyle = bg;
-  ctx.fill();
-  if (border) {
-    ctx.strokeStyle = border;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  ctx.fillStyle = fg;
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, px + 5, centerY);
+  const pw = ctx.measureText(text).width + 10, px = rightX - pw;
+  drawTextPill(ctx, px, centerY - 8, pw, 16, 4.5, bg, fg, text, px + 5, centerY, border);
   ctx.letterSpacing = "0px";
   return px;
 }

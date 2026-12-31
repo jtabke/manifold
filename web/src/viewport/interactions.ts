@@ -66,7 +66,13 @@ export function initInteractions(state: AppState, hud: HudController): void {
 
   const startWireDrag = (fromCardId: string, fromSymbol: string, startWorld: { x: number; y: number }, cursorWorld: { x: number; y: number }) => {
     setMode({ kind: "wire" });
-    state.draftLink = { fromCardId, fromSymbol, startWorld, cursorWorld, snappedTarget: null };
+    const compat = state.engine.compatiblePorts(fromCardId, fromSymbol);
+    const compatibleKeys = new Set(compat.compatible.map((c) => `${c.cardId}:${c.symbol}`));
+    const incompatibleMap = new Map(compat.incompatible.map((c) => [`${c.cardId}:${c.symbol}`, c.unit]));
+    state.draftLink = {
+      fromCardId, fromSymbol, startWorld, cursorWorld, snappedTarget: null,
+      sourceUnit: compat.sourceUnit, compatibleKeys, incompatibleMap, mismatchTarget: null,
+    };
     state.scheduleDraw();
   };
 
@@ -251,6 +257,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
   function handleHitRegionDown(r: HitRegion, world: { x: number; y: number }, e: PointerEvent): boolean {
     if (r.kind === "bundle" && r.linkIds?.length) {
       state.selectedCardIds.clear(); state.selectedLinkId = null; state.selectedBundleLinkIds = r.linkIds; state.impact = null;
+      state.selectionChangedAt = performance.now();
       state.showToast(`Interface ${r.bundleKey ?? ""} (${r.linkIds.length} flow${r.linkIds.length > 1 ? "s" : ""}) · press M to mute`);
       state.scheduleDraw();
       return true;
@@ -267,6 +274,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       const ids = cardsByTag(state.doc, r.subsystemTag).map((c) => c.id);
       if (ids.length === 0) return false;
       state.selectedLinkId = null; state.selectedBundleLinkIds = null; state.selectedCardIds = new Set(ids); state.impact = null;
+      state.selectionChangedAt = performance.now();
       setMode({ kind: "move", startWorld: world, origBounds: snapshotBounds(ids) });
       hud.renderHud(); state.scheduleDraw();
       return true;
@@ -363,6 +371,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     if (r.kind === "link" && r.linkId) {
       state.selectedLinkId = r.linkId; state.selectedCardIds.clear(); state.impact = null;
+      state.selectionChangedAt = performance.now();
       state.scheduleDraw();
       return true;
     }
@@ -381,6 +390,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
 
     if (mode.kind === "grab") { if (e.button === 2) cancelActiveDrag(); else commitMoveDrag(); return; }
     if (e.button === 1 || (e.button === 0 && state.activeTool === "pan")) {
+      state.cancelCameraAnim();
       setMode({ kind: "pan", startScreen: { x: e.clientX, y: e.clientY } });
       return;
     }
@@ -427,10 +437,12 @@ export function initInteractions(state: AppState, hud: HudController): void {
       }
       if (!e.shiftKey && !state.selectedCardIds.has(topId)) state.selectedCardIds.clear();
       state.selectedCardIds.add(topId);
+      state.selectionChangedAt = performance.now();
       state.impact = state.selectedCardIds.size === 1 ? state.engine.impactGraph(topId) : null;
       setMode({ kind: "move", startWorld: world, origBounds: snapshotBounds(state.selectedCardIds) });
     } else {
       state.selectedCardIds.clear(); state.selectedLinkId = null; state.selectedBundleLinkIds = null; state.impact = null;
+      state.selectionChangedAt = 0;
       state.marquee = { x: world.x, y: world.y, width: 0, height: 0 };
       setMode({ kind: "marquee", startWorld: world });
     }
@@ -507,12 +519,20 @@ export function initInteractions(state: AppState, hud: HudController): void {
     } else if (mode.kind === "wire" && state.draftLink) {
       state.draftLink.cursorWorld = world;
       let bestDist = 28, bestTarget: DraftLinkState["snappedTarget"] = null;
+      let bestMismatchDist = 28, bestMismatch: DraftLinkState["mismatchTarget"] = null;
+      const incompat = state.draftLink.incompatibleMap;
       for (const r of state.hitRegions) {
         if (r.kind !== "inHandle" || !r.symbol || r.cardId === state.draftLink.fromCardId) continue;
         const px = r.rect.x + 10, py = r.rect.y + 9, d = Math.hypot(world.x - px, world.y - py);
-        if (d < bestDist) { bestDist = d; bestTarget = { cardId: r.cardId, symbol: r.symbol, point: { x: px, y: py } }; }
+        const badUnit = incompat?.get(`${r.cardId}:${r.symbol}`);
+        if (badUnit !== undefined) {
+          if (d < bestMismatchDist) { bestMismatchDist = d; bestMismatch = { cardId: r.cardId, symbol: r.symbol, unit: badUnit, point: { x: px, y: py } }; }
+        } else if (d < bestDist) {
+          bestDist = d; bestTarget = { cardId: r.cardId, symbol: r.symbol, point: { x: px, y: py } };
+        }
       }
       state.draftLink.snappedTarget = bestTarget;
+      state.draftLink.mismatchTarget = bestTarget ? null : bestMismatch;
     } else if (mode.kind === "resize") {
       const c = state.doc.cards[mode.cardId];
       if (!c) return;
@@ -661,6 +681,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
     } else if (mode.kind === "marquee" && state.marquee) {
       const { x, y, width, height } = state.marquee;
       state.selectedCardIds = new Set(state.engine.queryRect(x, y, width, height));
+      if (state.selectedCardIds.size > 0) state.selectionChangedAt = performance.now();
       state.marquee = null; setMode({ kind: "none" }); state.scheduleDraw();
     } else if (mode.kind === "ink" && mode.points.length >= 2) {
       const { cardId, points } = mode;
@@ -734,6 +755,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
 
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
+    state.cancelCameraAnim();
     if (e.ctrlKey || e.metaKey) {
       const before = state.screenToWorld(e.clientX, e.clientY);
       state.camera.zoom = clamp(state.camera.zoom * Math.exp(-e.deltaY * 0.002), 0.12, 3);

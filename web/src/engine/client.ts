@@ -64,6 +64,18 @@ export interface TransientOverride {
   unit: string;
 }
 
+export interface PortCandidate {
+  cardId: string;
+  symbol: string;
+  unit: string;
+}
+
+export interface PortCompatibility {
+  sourceUnit: string;
+  compatible: PortCandidate[];
+  incompatible: PortCandidate[];
+}
+
 /**
  * Thin typed client wrapping the in-browser Rust WASM engine.
  * TypeScript owns zero math, zero solver logic, and zero graph invariants.
@@ -130,6 +142,12 @@ export class EngineClient {
 
   impactGraph(cardId: string): ImpactGraph {
     return JSON.parse(this.wasm.impactGraphJson(cardId)) as ImpactGraph;
+  }
+
+  compatiblePorts(fromCardId: string, fromSymbol: string): PortCompatibility {
+    return JSON.parse(
+      this.wasm.compatiblePortsJson(fromCardId, fromSymbol),
+    ) as PortCompatibility;
   }
 
   hitTest(x: number, y: number): string[] {

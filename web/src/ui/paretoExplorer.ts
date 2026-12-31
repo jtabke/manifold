@@ -1,18 +1,10 @@
 import type { CaseOverlayPreview } from "../engine/client.ts";
 import type {
-  AdversarialStressResult,
-  CalibrateResult,
-  CalibrateTarget,
-  Document,
-  EvaluatedSnapshot,
-  FeasibleMap2DResult,
-  ParetoCandidate,
-  ParetoResult,
-  StressScenario,
-  StressScenarioKind,
+  AdversarialStressResult, CalibrateResult, CalibrateTarget, Document, EvaluatedSnapshot,
+  FeasibleMap2DResult, ParetoCandidate, ParetoResult, StressScenario, StressScenarioKind,
 } from "../engine/generated/index.ts";
 import { escapeHtml, makeCard, makeCase, uniqueCaseId, type AppState } from "../state.ts";
-import { formatScaledUnit, parseAnyQuantity } from "../viewport/mathFormat.ts";
+import { clamp, fmtDisplayValUnit, fmtNum, fmtValUnit } from "../viewport/mathFormat.ts";
 import { LITERAL_SCRUB_RE } from "../viewport/renderer.ts";
 import { MAP2D_PAD, drawMap2DCanvas, map2DOverlay } from "../viewport/viewCards.ts";
 import type { HudController } from "./hud.ts";
@@ -20,11 +12,8 @@ import type { HudController } from "./hud.ts";
 export type ExploreTab = "pareto" | "map2d" | "stress" | "calibrate";
 
 export interface ParetoController {
-  open: (tab?: ExploreTab) => void;
-  close: () => void;
-  toggle: () => void;
-  previewIndex: (idx: number) => void;
-  loadBenchTargets: (targets: CalibrateTarget[], autoFit?: boolean) => void;
+  open: (tab?: ExploreTab) => void; close: () => void; toggle: () => void;
+  previewIndex: (idx: number) => void; loadBenchTargets: (targets: CalibrateTarget[], autoFit?: boolean) => void;
 }
 
 let activeExplorer: ParetoController | null = null;
@@ -72,27 +61,12 @@ export function parseBenchCsv(text: string, doc: Document): CalibrateTarget[] | 
 }
 
 const STRESS_BADGE: Record<StressScenarioKind, { text: string; cls: string }> = {
-  toleranceCorner: { text: "WCCA", cls: "wcca" },
-  nMinusOne: { text: "N-1", cls: "n1" },
-  singleCardFault: { text: "SPOF", cls: "spof" },
-  combinedExtreme: { text: "EXTREME", cls: "extreme" },
+  toleranceCorner: { text: "WCCA", cls: "wcca" }, nMinusOne: { text: "N-1", cls: "n1" },
+  singleCardFault: { text: "SPOF", cls: "spof" }, combinedExtreme: { text: "EXTREME", cls: "extreme" },
 };
 
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const shortName = (name: string): string => name.split(" ").slice(0, 2).join(" ");
-const fmtNum = (v: number, sig = 3): string => (Number.isFinite(v) ? Number(v.toPrecision(sig)).toString() : "0");
 const fmtPct = (v: number): string => (Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${Math.round(v)}%` : "—");
-const fmtValUnit = (v: number, u: string, sig = 3): string => (u && u !== "1" ? `${fmtNum(v, sig)} ${u}` : fmtNum(v, sig));
-const fmtCompact = (v: number): string => {
-  if (!Number.isFinite(v)) return "0";
-  const a = Math.abs(v);
-  return a >= 1e9 ? `${fmtNum(v / 1e9)}G` : a >= 1e6 ? `${fmtNum(v / 1e6)}M` : a >= 1e4 ? `${fmtNum(v / 1e3)}k` : a > 0 && a < 1e-3 ? v.toExponential(1) : fmtNum(v);
-};
-const fmtDisplayValUnit = (v: number, u: string): string => {
-  if (!u || u === "1") return fmtCompact(v);
-  const parsed = /^[A-Za-z]+$/.test(u) ? parseAnyQuantity(`${v} ${u}`) : null;
-  return parsed ? formatScaledUnit(parsed.value, parsed.baseUnit) : `${fmtCompact(v)} ${u}`;
-};
 const selectOpts = (items: Array<[string, string]>, selected: string): string =>
   items.map(([v, lbl]) => `<option value="${escapeHtml(v)}"${v === selected ? " selected" : ""}>${escapeHtml(lbl)}</option>`).join("");
 
@@ -100,18 +74,11 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   const panel = document.getElementById("pareto-popover")!;
   let activeTab: ExploreTab = "pareto";
   let savedSnap: EvaluatedSnapshot | null = null;
-  let currentResult: ParetoResult | null = null;
-  let activeObjective: string | undefined;
-  let selectedCandidate: ParetoCandidate | null = null;
-  let mapResult: FeasibleMap2DResult | null = null;
-  let mapXKey: string | undefined;
-  let mapYKey: string | undefined;
+  let currentResult: ParetoResult | null = null, activeObjective: string | undefined;
+  let selectedCandidate: ParetoCandidate | null = null, selectedScenario: StressScenario | null = null;
+  let mapXKey: string | undefined, mapYKey: string | undefined;
   let mapPoint: { x: number; y: number; xi: number; yi: number } | null = null;
-  let stressResult: AdversarialStressResult | null = null;
-  let selectedScenario: StressScenario | null = null;
-  let calTargets: CalibrateTarget[] = [];
-  let calSelectedKey: string | undefined;
-  let calResult: CalibrateResult | null = null;
+  let calTargets: CalibrateTarget[] = [], calSelectedKey: string | undefined, calResult: CalibrateResult | null = null;
 
   const activeCases = (): string[] | undefined => {
     const cases = (savedSnap ?? state.snap).activeCases;
@@ -392,11 +359,11 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       () => copyBrief(buildMap2DBrief(res), "2D Map Agent Brief"),
     );
 
+    const n = res.resolution, xLo = res.xValues[0] ?? 0, xHi = res.xValues[n - 1] ?? 1, yLo = res.yValues[0] ?? 0, yHi = res.yValues[n - 1] ?? 1;
     const updateReadout = () => {
-      const n = res.resolution;
       const xVal = mapPoint ? mapPoint.x : res.xCurrent, yVal = mapPoint ? mapPoint.y : res.yCurrent;
-      const xi = mapPoint ? mapPoint.xi : clamp(Math.round(((xVal - res.xValues[0]) / Math.max(1e-30, res.xValues[n - 1] - res.xValues[0])) * (n - 1)), 0, n - 1);
-      const yi = mapPoint ? mapPoint.yi : clamp(Math.round(((yVal - res.yValues[0]) / Math.max(1e-30, res.yValues[n - 1] - res.yValues[0])) * (n - 1)), 0, n - 1);
+      const xi = mapPoint ? mapPoint.xi : clamp(Math.round(((xVal - xLo) / Math.max(1e-30, xHi - xLo)) * (n - 1)), 0, n - 1);
+      const yi = mapPoint ? mapPoint.yi : clamp(Math.round(((yVal - yLo) / Math.max(1e-30, yHi - yLo)) * (n - 1)), 0, n - 1);
       const idx = yi * n + xi, m = res.worstMarginPct[idx] ?? 0, gIdx = res.bindingGateIndex[idx] ?? -1;
       const gate = gIdx >= 0 ? res.gates[gIdx] : null;
       readout.innerHTML = `<div class="map2d-readout-row"><span>${escapeHtml(res.xSymbol)}=<b>${escapeHtml(fmtDisplayValUnit(xVal, res.xUnit))}</b> · ${escapeHtml(res.ySymbol)}=<b>${escapeHtml(fmtDisplayValUnit(yVal, res.yUnit))}</b></span><span class="pareto-gates ${m >= 0 ? "pass" : "fail"}">${fmtPct(m)}</span></div><div class="map2d-binding">${gate ? `Binding: ${escapeHtml(gate.cardName)} · ${escapeHtml(gate.raw)}` : "Drag map to morph design live"}</div>`;
@@ -406,11 +373,10 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
 
     const pw = MAP2D_W - MAP2D_PAD.l - MAP2D_PAD.r, ph = MAP2D_H - MAP2D_PAD.t - MAP2D_PAD.b;
     const pickFromEvent = (ev: PointerEvent) => {
-      const rect = canvas.getBoundingClientRect(), n = res.resolution;
+      const rect = canvas.getBoundingClientRect();
       const tx = clamp((((ev.clientX - rect.left) / Math.max(1, rect.width)) * MAP2D_W - MAP2D_PAD.l) / pw, 0, 1);
       const ty = clamp(1 - (((ev.clientY - rect.top) / Math.max(1, rect.height)) * MAP2D_H - MAP2D_PAD.t) / ph, 0, 1);
-      const x = (res.xValues[0] ?? 0) + tx * ((res.xValues[n - 1] ?? 1) - (res.xValues[0] ?? 0));
-      const y = (res.yValues[0] ?? 0) + ty * ((res.yValues[n - 1] ?? 1) - (res.yValues[0] ?? 0));
+      const x = xLo + tx * (xHi - xLo), y = yLo + ty * (yHi - yLo);
       mapPoint = { x, y, xi: Math.round(tx * (n - 1)), yi: Math.round(ty * (n - 1)) };
       adoptBtn.disabled = false;
       previewOverlay(map2DOverlay(res, x, y));
@@ -645,15 +611,15 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     } else if (activeTab === "map2d") {
       const [xCardId, xSymbol] = mapXKey ? mapXKey.split("::") : [undefined, undefined];
       const [yCardId, ySymbol] = mapYKey ? mapYKey.split("::") : [undefined, undefined];
-      mapResult = state.engine.feasibleMap2D({ xCardId, xSymbol, yCardId, ySymbol, resolution: 21, caseIds: cases });
-      state.shadowPrices = new Map(mapResult.availableKnobs.map((d) => [d.cardId, d.impactPct]));
+      const res = state.engine.feasibleMap2D({ xCardId, xSymbol, yCardId, ySymbol, resolution: 21, caseIds: cases });
+      state.shadowPrices = new Map(res.availableKnobs.map((d) => [d.cardId, d.impactPct]));
       mapPoint = null;
-      renderMap2D(mapResult);
+      renderMap2D(res);
     } else if (activeTab === "stress") {
-      stressResult = state.engine.adversarialStress(cases);
+      const res = state.engine.adversarialStress(cases);
       state.shadowPrices = null;
-      selectedScenario = stressResult.scenarios[0] ?? null;
-      renderStress(stressResult);
+      selectedScenario = res.scenarios[0] ?? null;
+      renderStress(res);
     } else {
       state.shadowPrices = null;
       if (calResult) {

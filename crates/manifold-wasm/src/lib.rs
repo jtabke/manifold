@@ -1,6 +1,6 @@
 //! WebAssembly bridge (`wasm-bindgen`) for running the Manifold v2 `Card + Link + Case` engine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use manifold_eval::{
     evaluate_active, evaluate_compare_matrix, evaluate_document_with_plugins,
@@ -8,11 +8,12 @@ use manifold_eval::{
 };
 use manifold_graph::GraphEngine;
 use manifold_protocol::{
-    Case, CaseId, CaseKind, CaseStatus, CommandBatch, DispatchResponse, PluginEvalResponse, Rect,
+    CardStatus, Case, CaseId, CaseKind, CaseStatus, CommandBatch, DispatchResponse,
+    PluginEvalResponse, Rect, SymbolEval, Tab, Value,
 };
 use manifold_spatial::{route_all_links, SpatialIndex};
-use manifold_units::Quantity;
-use serde::Deserialize;
+use manifold_units::{is_known_unit, parse_unit_expression, Dimension, Quantity};
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 #[derive(Deserialize)]
@@ -90,6 +91,309 @@ struct CalibrateOptions {
     knobs: Option<Vec<CalibrateKnobSpec>>,
     max_delta_pct: Option<f64>,
     case_ids: Option<Vec<CaseId>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PortCandidate {
+    card_id: String,
+    symbol: String,
+    unit: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PortCompatibility {
+    source_unit: String,
+    compatible: Vec<PortCandidate>,
+    incompatible: Vec<PortCandidate>,
+}
+
+fn parse_unit_dim(unit: &str) -> Option<(Dimension, bool)> {
+    let trimmed = unit.trim();
+    if trimmed == "°C" || trimmed == "degC" || trimmed == "°F" || trimmed == "degF" {
+        return Some((Dimension::TEMPERATURE, true));
+    }
+    parse_unit_expression(trimmed)
+        .ok()
+        .map(|q| (q.dimension, false))
+}
+
+fn resolve_eval_unit(se: &SymbolEval) -> Option<(Dimension, bool, String)> {
+    if se.error.is_some() {
+        return None;
+    }
+    match &se.value {
+        Value::Scalar { unit, absolute, .. } | Value::Ensemble { unit, absolute, .. } => {
+            let trimmed = unit.trim();
+            if *absolute {
+                let label = if trimmed.is_empty() {
+                    "°C".to_string()
+                } else {
+                    trimmed.to_string()
+                };
+                return Some((Dimension::TEMPERATURE, true, label));
+            }
+            let (dim, abs) = parse_unit_dim(trimmed)?;
+            let label = if trimmed.is_empty() && dim.is_dimensionless() {
+                "1".to_string()
+            } else {
+                trimmed.to_string()
+            };
+            Some((dim, abs, label))
+        }
+        Value::AxisSeries { unit, .. } => {
+            let trimmed = unit.trim();
+            let (dim, abs) = parse_unit_dim(trimmed)?;
+            let label = if trimmed.is_empty() && dim.is_dimensionless() {
+                "1".to_string()
+            } else {
+                trimmed.to_string()
+            };
+            Some((dim, abs, label))
+        }
+        Value::TableRef { .. } => None,
+    }
+}
+
+fn resolve_meta_unit(unit: &str) -> Option<(Dimension, bool, String)> {
+    let trimmed = unit.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (dim, abs) = parse_unit_dim(trimmed)?;
+    Some((dim, abs, trimmed.to_string()))
+}
+
+fn is_valid_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_reserved_or_constant(ident: &str) -> bool {
+    matches!(
+        ident,
+        "pi" | "e"
+            | "tau"
+            | "inf"
+            | "nan"
+            | "true"
+            | "false"
+            | "if"
+            | "then"
+            | "else"
+            | "in"
+            | "as"
+            | "fn"
+            | "degC"
+            | "degF"
+    )
+}
+
+fn strip_inline_comment(line: &str) -> &str {
+    let hash_pos = line.find('#');
+    let slash_pos = line.find("//");
+    let cut = match (hash_pos, slash_pos) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
+    match cut {
+        Some(idx) => &line[..idx],
+        None => line,
+    }
+}
+
+fn collect_tab_candidate_symbols(tab: &Tab, out: &mut BTreeSet<String>) {
+    for raw_line in &tab.lines {
+        let stripped = strip_inline_comment(raw_line).trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        let normalized = stripped
+            .replace(":=", "=")
+            .replace("°C", "degC")
+            .replace("°F", "degF");
+
+        // Skip function declaration header (`fn f(x, y) = ...`); scan body excluding params.
+        let mut fn_params: BTreeSet<String> = BTreeSet::new();
+        let expr_str = if normalized.starts_with("fn ") || normalized.starts_with("fn\t") {
+            let rest = normalized[2..].trim_start();
+            let Some(open) = rest.find('(') else {
+                continue;
+            };
+            let Some(close_rel) = rest[open + 1..].find(')') else {
+                continue;
+            };
+            let close = open + 1 + close_rel;
+            for p in rest[open + 1..close].split(',') {
+                let p = p.trim();
+                if is_valid_ident(p) {
+                    fn_params.insert(p.to_string());
+                }
+            }
+            let after_close = rest[close + 1..].trim_start();
+            match after_close.strip_prefix('=') {
+                Some(body) => body,
+                None => continue,
+            }
+        } else if let Some(eq_idx) = find_assignment_eq(&normalized) {
+            let lhs = normalized[..eq_idx].trim();
+            if is_valid_ident(lhs) && !is_reserved_or_constant(lhs) {
+                out.insert(lhs.to_string());
+            }
+            &normalized[eq_idx + 1..]
+        } else {
+            &normalized
+        };
+
+        scan_expr_identifiers(expr_str, &fn_params, out);
+    }
+}
+
+fn find_assignment_eq(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'=' {
+            let prev = if i > 0 { Some(bytes[i - 1]) } else { None };
+            let next = bytes.get(i + 1).copied();
+            if matches!(prev, Some(b'<' | b'>' | b'!' | b'=')) || next == Some(b'=') {
+                continue;
+            }
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn scan_expr_identifiers(expr: &str, excluded: &BTreeSet<String>, out: &mut BTreeSet<String>) {
+    let bytes = expr.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut after_number = false;
+    let mut in_unit_expr = false;
+    let mut unit_paren_depth: usize = 0;
+
+    while i < len {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // Skip string literals
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            after_number = false;
+            in_unit_expr = false;
+            unit_paren_depth = 0;
+            continue;
+        }
+        // Skip bracketed unit annotations `[kW]`
+        if b == b'[' {
+            i += 1;
+            while i < len && bytes[i] != b']' {
+                i += 1;
+            }
+            if i < len {
+                i += 1;
+            }
+            after_number = false;
+            in_unit_expr = false;
+            unit_paren_depth = 0;
+            continue;
+        }
+        // Numbers (including scientific notation like `1e-3`)
+        if b.is_ascii_digit()
+            || (b == b'.' && i + 1 < len && bytes[i + 1].is_ascii_digit())
+        {
+            while i < len && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                i += 1;
+            }
+            if i < len && (bytes[i] == b'e' || bytes[i] == b'E') {
+                let mut j = i + 1;
+                if j < len && (bytes[j] == b'+' || bytes[j] == b'-') {
+                    j += 1;
+                }
+                if j < len && bytes[j].is_ascii_digit() {
+                    i = j;
+                    while i < len && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            }
+            if !in_unit_expr {
+                after_number = true;
+            }
+            continue;
+        }
+        // Identifiers
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = &expr[start..i];
+            // Check if followed by `(` (function call)
+            let mut look = i;
+            while look < len && bytes[look].is_ascii_whitespace() {
+                look += 1;
+            }
+            let is_call = look < len && bytes[look] == b'(';
+
+            if (after_number || in_unit_expr) && !is_call && is_known_unit(ident) {
+                after_number = false;
+                in_unit_expr = true;
+                continue;
+            }
+            after_number = false;
+            in_unit_expr = false;
+            unit_paren_depth = 0;
+
+            if !is_call && !is_reserved_or_constant(ident) && !excluded.contains(ident) {
+                out.insert(ident.to_string());
+            }
+            continue;
+        }
+        // Punctuation / operators
+        match b {
+            b'/' | b'^' if in_unit_expr => {
+                // Stay in unit expression for compound units like `W/kg`, `m/s^2`
+            }
+            b'*' if in_unit_expr && unit_paren_depth > 0 => {
+                // Stay in unit expression inside `W/(m^2*K)`
+            }
+            b'(' if in_unit_expr => {
+                unit_paren_depth += 1;
+            }
+            b')' if in_unit_expr && unit_paren_depth > 0 => {
+                unit_paren_depth -= 1;
+            }
+            _ => {
+                after_number = false;
+                in_unit_expr = false;
+                unit_paren_depth = 0;
+            }
+        }
+        i += 1;
+    }
 }
 
 #[wasm_bindgen]
@@ -271,6 +575,17 @@ impl WasmEngine {
     pub fn impact_graph_json(&self, focus_card_id: &str) -> Result<String, JsValue> {
         let impact = self.graph.impact_graph(focus_card_id);
         serde_json::to_string(&impact).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Classify candidate target ports on all other non-muted model cards by dimensional compatibility.
+    #[wasm_bindgen(js_name = compatiblePortsJson)]
+    pub fn compatible_ports_json(
+        &self,
+        from_card_id: &str,
+        from_symbol: &str,
+    ) -> Result<String, JsValue> {
+        let result = self.compatible_ports_data(from_card_id, from_symbol);
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     #[wasm_bindgen(js_name = sweepJson)]
@@ -533,5 +848,254 @@ impl WasmEngine {
     #[wasm_bindgen(js_name = getAsset)]
     pub fn get_asset(&self, hash: &str) -> Option<Vec<u8>> {
         self.graph.get_asset(hash).map(|b| b.to_vec())
+    }
+}
+
+impl WasmEngine {
+    fn compatible_ports_data(
+        &self,
+        from_card_id: &str,
+        from_symbol: &str,
+    ) -> PortCompatibility {
+        let doc = self.graph.document();
+        let snap = evaluate_active(doc, None, &self.plugins);
+
+        // Resolve source (Dimension, absolute, unit_str) from active eval first, then SymbolMeta.unit.
+        let src_info = snap
+            .cards
+            .get(from_card_id)
+            .and_then(|ce| {
+                ce.symbols
+                    .get(from_symbol)
+                    .or_else(|| ce.subtree_rollups.get(from_symbol))
+            })
+            .and_then(resolve_eval_unit)
+            .or_else(|| {
+                doc.cards
+                    .get(from_card_id)
+                    .and_then(|c| c.model.as_ref())
+                    .and_then(|m| m.symbols.get(from_symbol))
+                    .and_then(|meta| meta.unit.as_deref())
+                    .and_then(resolve_meta_unit)
+            });
+
+        let source_unit = src_info
+            .as_ref()
+            .map(|(_, _, u)| u.clone())
+            .unwrap_or_default();
+        let src_constraint = src_info.map(|(dim, abs, _)| (dim, abs));
+
+        let mut compatible = Vec::new();
+        let mut incompatible = Vec::new();
+
+        for card in doc.cards.values() {
+            if card.id == from_card_id || card.muted {
+                continue;
+            }
+            let card_eval = snap.cards.get(&card.id);
+            if card_eval.is_some_and(|ce| matches!(ce.status, CardStatus::Muted)) {
+                continue;
+            }
+            let Some(model) = &card.model else {
+                continue;
+            };
+
+            let mut candidate_symbols: BTreeSet<String> = model.symbols.keys().cloned().collect();
+            let active_tab_id = card_eval
+                .and_then(|ce| ce.active_tab.as_deref())
+                .unwrap_or(&model.active_tab);
+            if let Some(tab) = model
+                .tabs
+                .iter()
+                .find(|t| t.id == active_tab_id)
+                .or_else(|| model.tabs.first())
+            {
+                collect_tab_candidate_symbols(tab, &mut candidate_symbols);
+            }
+            if let Some(ce) = card_eval {
+                for sym in ce.symbols.keys() {
+                    candidate_symbols.insert(sym.clone());
+                }
+            }
+
+            for sym in candidate_symbols {
+                let dst_info = model
+                    .symbols
+                    .get(&sym)
+                    .and_then(|meta| meta.unit.as_deref())
+                    .and_then(resolve_meta_unit)
+                    .or_else(|| {
+                        card_eval
+                            .and_then(|ce| ce.symbols.get(&sym))
+                            .and_then(resolve_eval_unit)
+                    });
+
+                match (src_constraint, dst_info) {
+                    (Some((src_dim, src_abs)), Some((dst_dim, dst_abs, dst_unit))) => {
+                        let candidate = PortCandidate {
+                            card_id: card.id.clone(),
+                            symbol: sym,
+                            unit: dst_unit,
+                        };
+                        if src_dim.same(dst_dim) && src_abs == dst_abs {
+                            compatible.push(candidate);
+                        } else {
+                            incompatible.push(candidate);
+                        }
+                    }
+                    (_, dst_info) => {
+                        compatible.push(PortCandidate {
+                            card_id: card.id.clone(),
+                            symbol: sym,
+                            unit: dst_info.map(|(_, _, u)| u).unwrap_or_default(),
+                        });
+                    }
+                }
+            }
+        }
+
+        PortCompatibility {
+            source_unit,
+            compatible,
+            incompatible,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use manifold_protocol::{
+        Card, Command, CommandBatch, ModelLayer, SymbolMeta, Tab, TabFidelity,
+    };
+
+    fn make_model_card(
+        id: &str,
+        lines: &[&str],
+        symbols: BTreeMap<String, SymbolMeta>,
+        muted: bool,
+    ) -> Card {
+        Card {
+            id: id.to_string(),
+            parent_id: None,
+            name: id.to_string(),
+            revision: 0,
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 240.0,
+                height: 160.0,
+            },
+            planes: manifold_protocol::default_planes(),
+            tags: Vec::new(),
+            muted,
+            count: 1.0,
+            active_count: None,
+            visual: None,
+            model: Some(ModelLayer {
+                tabs: vec![Tab {
+                    id: "main".to_string(),
+                    name: "Main".to_string(),
+                    fidelity: TabFidelity::Equations,
+                    lines: lines.iter().map(|s| (*s).to_string()).collect(),
+                    note: None,
+                }],
+                active_tab: "main".to_string(),
+                symbols,
+                iterative: false,
+            }),
+            data: None,
+            markup: Vec::new(),
+            metadata: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn compatible_ports_classifies_dimensions_temperatures_and_unconstrained() {
+        let mut engine = WasmEngine::new("test-ports");
+
+        let src_card = make_model_card(
+            "src",
+            &["P_out = 40 kW", "T_hot = 80 °C"],
+            BTreeMap::new(),
+            false,
+        );
+
+        let mut dst_meta = BTreeMap::new();
+        dst_meta.insert(
+            "P_declared".to_string(),
+            SymbolMeta {
+                unit: Some("kW".to_string()),
+                ..SymbolMeta::default()
+            },
+        );
+        let dst_card = make_model_card(
+            "dst",
+            &[
+                "P_in = 10 kW",
+                "m_load = 50 kg",
+                "P_sum = P_free + 5 kW",
+                "T_abs = 25 °C",
+                "dT = 10 K",
+            ],
+            dst_meta,
+            false,
+        );
+
+        let muted_card = make_model_card("muted", &["P_muted = 10 kW"], BTreeMap::new(), true);
+
+        let batch = CommandBatch {
+            summary: Some("add cards".to_string()),
+            expected_revision: 0,
+            commands: vec![
+                Command::AddCard {
+                    card: src_card,
+                    alias: None,
+                },
+                Command::AddCard {
+                    card: dst_card,
+                    alias: None,
+                },
+                Command::AddCard {
+                    card: muted_card,
+                    alias: None,
+                },
+            ],
+        };
+        engine.graph.apply_batch(&batch).expect("apply batch");
+
+        let power = engine.compatible_ports_data("src", "P_out");
+        assert_eq!(power.source_unit, "W");
+        // Muted and self cards are excluded.
+        assert!(power.compatible.iter().all(|c| c.card_id == "dst"));
+        assert!(power.incompatible.iter().all(|c| c.card_id == "dst"));
+
+        assert!(power
+            .compatible
+            .iter()
+            .any(|c| c.symbol == "P_in" && c.unit == "W"));
+        assert!(power
+            .compatible
+            .iter()
+            .any(|c| c.symbol == "P_declared" && c.unit == "kW"));
+        assert!(power
+            .compatible
+            .iter()
+            .any(|c| c.symbol == "P_free" && c.unit.is_empty()));
+        assert!(power
+            .incompatible
+            .iter()
+            .any(|c| c.symbol == "m_load" && c.unit == "kg"));
+
+        let temp = engine.compatible_ports_data("src", "T_hot");
+        assert_eq!(temp.source_unit, "°C");
+        assert!(temp
+            .compatible
+            .iter()
+            .any(|c| c.symbol == "T_abs" && c.unit == "°C"));
+        assert!(temp
+            .incompatible
+            .iter()
+            .any(|c| c.symbol == "dT" && c.unit == "K"));
     }
 }

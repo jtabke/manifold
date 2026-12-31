@@ -2,7 +2,7 @@ import type { Card, CardEval, Document, EvaluatedSnapshot, LinkEval, Point2D, Re
 import { compactValueText, drawFormattedMath, formatScaledUnit, parseAnyQuantity, shortModuleName } from "./mathFormat.ts";
 import type { CardPlotData } from "./overlays.ts";
 import type { HitRegion } from "./renderer.ts";
-import { MONO_FAMILY, SANS_FAMILY, roundRect, truncateToWidth, type ThemePalette } from "./theme.ts";
+import { MONO_FAMILY, SANS_FAMILY, drawPill, drawTextPill, roundRect, truncateToWidth, type ThemePalette } from "./theme.ts";
 
 export interface SubsystemHull {
   tag: string; label: string; cardIds: string[]; rect: Rect; passing: number; failing: number;
@@ -10,17 +10,6 @@ export interface SubsystemHull {
 
 const sansFont = (w: number, sz: number) => `${w} ${sz.toFixed(1)}px ${SANS_FAMILY}`;
 const monoFont = (w: number, sz: number) => `${w} ${sz.toFixed(1)}px ${MONO_FAMILY}`;
-
-function drawBadgePill(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, w: number, h: number, r: number,
-  bg: string, fg: string, text: string, textX: number, textY: number,
-): void {
-  roundRect(ctx, x, y, w, h, r);
-  ctx.fillStyle = bg; ctx.fill();
-  ctx.fillStyle = fg; ctx.textBaseline = "middle";
-  ctx.fillText(text, textX, textY);
-}
 
 export function drawArrowhead(
   ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, len: number, spread = 0.42,
@@ -156,7 +145,7 @@ export function drawSubsystemHull(
   const drawHullBadge = (text: string, bg: string, fg: string) => {
     ctx.font = monoFont(600, 10 / zoom);
     const bw = ctx.measureText(text).width + 12 / zoom, bh = 18 / zoom, bx = rightLimitX - bw;
-    drawBadgePill(ctx, bx, headerY - bh / 2, bw, bh, 4.5 / zoom, bg, fg, text, bx + 6 / zoom, headerY + 0.5 / zoom);
+    drawTextPill(ctx, bx, headerY - bh / 2, bw, bh, 4.5 / zoom, bg, fg, text, bx + 6 / zoom, headerY + 0.5 / zoom);
     rightLimitX = bx - 8 / zoom;
   };
   if (allMuted) drawHullBadge("SHED", t.badgeNeutralBg, t.badgeNeutralFg);
@@ -212,7 +201,7 @@ export function drawSubsystemHull(
         const spText = `${shadowPct.toFixed(0)}%`;
         ctx.font = monoFont(600, Math.min(22, 8.2 / zoom));
         const sw = ctx.measureText(spText).width + 8 / zoom, sh = 14 / zoom, sx = cx + cw - 10 - sw, sy = cy + 10;
-        drawBadgePill(ctx, sx, sy, sw, sh, 3.5 / zoom, t.amberBg, t.amberFg, spText, sx + 4 / zoom, sy + sh / 2 + 0.5 / zoom);
+        drawTextPill(ctx, sx, sy, sw, sh, 3.5 / zoom, t.amberBg, t.amberFg, spText, sx + 4 / zoom, sy + sh / 2 + 0.5 / zoom);
         nameRightLimit = sx - 6;
       }
 
@@ -404,11 +393,12 @@ export function drawSubsystemFlowBundles(
     ctx.font = monoFont(600, 9.5 / zoom);
     const pw = ctx.measureText(pill.text).width + 12 / zoom, ph = 17 / zoom;
     const px = pill.x - pw / 2, py = pill.y - ph / 2;
-    roundRect(ctx, px, py, pw, ph, 8.5 / zoom);
-    ctx.fillStyle = theme.linkPillBg; ctx.globalAlpha = pill.allMuted ? 0.5 : 1; ctx.fill();
-    if (pill.isHighlighted) { ctx.strokeStyle = pill.stroke; ctx.lineWidth = 1.2 / zoom; ctx.stroke(); }
-    ctx.fillStyle = pill.isHighlighted ? theme.ink : theme.inkSecondary; ctx.textBaseline = "middle";
-    ctx.fillText(pill.text, px + 6 / zoom, pill.y + 0.5 / zoom);
+    ctx.globalAlpha = pill.allMuted ? 0.5 : 1;
+    drawTextPill(
+      ctx, px, py, pw, ph, 8.5 / zoom, theme.linkPillBg,
+      pill.isHighlighted ? theme.ink : theme.inkSecondary, pill.text, px + 6 / zoom, pill.y + 0.5 / zoom,
+      pill.isHighlighted ? pill.stroke : undefined, 1.2 / zoom,
+    );
     opts?.hitRegions.push({
       kind: "bundle", cardId: pill.linkIds[0] ?? "", bundleKey: pill.key, linkIds: pill.linkIds,
       rect: { x: px - 6 / zoom, y: py - 6 / zoom, width: pw + 12 / zoom, height: ph + 12 / zoom },
@@ -441,8 +431,7 @@ export function drawCardSemanticPlate(
   const hasFail = failingGates.length > 0, hasPass = ce ? ce.gates.length > 0 && !hasFail : false;
 
   ctx.save();
-  roundRect(ctx, x, y, w, h, 9);
-  ctx.fillStyle = t.cardBg; ctx.fill();
+  drawPill(ctx, x, y, w, h, 9, t.cardBg);
 
   ctx.save();
   ctx.globalAlpha *= opts.isSelected ? 1 : hasFail ? 0.45 : opts.isUpstream || opts.isDownstream ? 0.65 : 1;
@@ -459,7 +448,7 @@ export function drawCardSemanticPlate(
     const gText = hasFail ? (worst?.marginPct != null ? `✕ ${worst.marginPct.toFixed(0)}%` : `✕ ${failingGates.length}`) : "✓";
     ctx.font = monoFont(600, Math.min(18, 9.5 / zoom));
     const gw = ctx.measureText(gText).width + 10 / zoom, gh = 18 / zoom, bx = x + w - padX - gw;
-    drawBadgePill(ctx, bx, y + padY, gw, gh, 4.5 / zoom, hasFail ? t.failBg : t.passBg, hasFail ? t.failFg : t.passFg, gText, bx + 5 / zoom, y + padY + gh / 2 + 0.5 / zoom);
+    drawTextPill(ctx, bx, y + padY, gw, gh, 4.5 / zoom, hasFail ? t.failBg : t.passBg, hasFail ? t.failFg : t.passFg, gText, bx + 5 / zoom, y + padY + gh / 2 + 0.5 / zoom);
     titleMaxW = Math.max(80, bx - (x + padX) - 8);
   }
 

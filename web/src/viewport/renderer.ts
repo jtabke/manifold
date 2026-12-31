@@ -3,7 +3,7 @@ import { activeTabOf, hiddenByCollapsedParent, parseAssignSym, type BlueprintTem
 import { compactValueText, drawEquationText, drawTelemetryValue, measureTelemetryValue } from "./mathFormat.ts";
 import { drawCardSweepPlot, drawDraftingGrid, drawMinimap, drawProbeHud, drawRadialPieMenu, type Camera, type CardPlotData, type PieMenuState, type ProbeHudState } from "./overlays.ts";
 import { computeSubsystemHulls, drawArrowhead, drawCardSemanticPlate, drawRoundedPolyline, drawSubsystemFlowBundles, drawSubsystemHull, segmentIntersectsRect } from "./semanticZoom.ts";
-import { FONT_KEYCAP, FONT_LINK_PILL, FONT_MONO_BOLD, FONT_SANS, FONT_SMALL, FONT_SMALL_BOLD, drawRightBadge, getTheme, roundRect, subsystemCode, truncateToWidth, type ShadingLens, type ThemeId, type ThemeMode, type ThemePalette } from "./theme.ts";
+import { FONT_KEYCAP, FONT_LINK_PILL, FONT_MONO_BOLD, FONT_SANS, FONT_SMALL, FONT_SMALL_BOLD, drawPill, drawRightBadge, drawTextPill, getTheme, roundRect, subsystemCode, truncateToWidth, type ShadingLens, type ThemeId, type ThemeMode, type ThemePalette } from "./theme.ts";
 import { drawMap2DCrosshair, drawSankeyViewCard } from "./viewCards.ts";
 
 export type { Camera, CardPlotData, PieMenuState, ProbeHudState, ShadingLens, ThemeId, ThemeMode };
@@ -26,6 +26,10 @@ export interface HitRegion {
 export interface DraftLinkState {
   fromCardId: string; fromSymbol: string; startWorld: Point2D; cursorWorld: Point2D;
   snappedTarget?: { cardId: string; symbol: string; point: Point2D } | null;
+  sourceUnit?: string;
+  compatibleKeys?: Set<string>;
+  incompatibleMap?: Map<string, string>;
+  mismatchTarget?: { cardId: string; symbol: string; unit: string; point: Point2D } | null;
 }
 
 export interface GrabAxisState { axis: "none" | "x" | "y"; originWorld: Point2D }
@@ -41,6 +45,7 @@ export interface RenderState {
   dragGhosts?: Rect[] | null;
   proposalPreviewActive?: boolean;
   proposalGhostRects?: Rect[];
+  proposalGhostLinks?: Array<{ from: Point2D; to: Point2D }>;
   camera: Camera;
   theme: ThemeMode;
   selectedCardIds: Set<string>;
@@ -88,27 +93,6 @@ function drawDivider(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
   ctx.beginPath();
   ctx.moveTo(x, y); ctx.lineTo(x + w, y);
   ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.stroke();
-}
-
-function drawPill(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, w: number, h: number, r: number,
-  fill: string, stroke?: string, lineWidth = 1,
-): void {
-  roundRect(ctx, x, y, w, h, r);
-  ctx.fillStyle = fill; ctx.fill();
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
-}
-
-function drawTextPill(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, w: number, h: number, r: number,
-  bg: string, fg: string, label: string, textX: number, textY: number,
-  stroke?: string, lineWidth = 1,
-): void {
-  drawPill(ctx, x, y, w, h, r, bg, stroke, lineWidth);
-  ctx.fillStyle = fg; ctx.textBaseline = "middle";
-  ctx.fillText(label, textX, textY);
 }
 
 function drawCardShell(
@@ -499,29 +483,21 @@ export function renderCanvas(
     ctx.restore();
   }
 
-  // 1b. Draft wire + magnetic port snap ring & pill
-  if (state.draftLink) {
-    const dl = state.draftLink, targetPt = dl.snappedTarget?.point ?? dl.cursorWorld;
-    const handle = Math.max(48, Math.abs(targetPt.x - dl.startWorld.x) * 0.45);
+  // 1b. Cyan Construction Ghosts (drag origins & staged proposal additions + ghost wires)
+  for (const g of state.dragGhosts ?? []) drawConstructionGhost(ctx, g);
+  for (const g of state.proposalGhostRects ?? []) drawConstructionGhost(ctx, g, "+ NEW");
+  if (state.proposalGhostLinks?.length) {
     ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(dl.startWorld.x, dl.startWorld.y);
-    ctx.bezierCurveTo(dl.startWorld.x + handle, dl.startWorld.y, targetPt.x - handle, targetPt.y, targetPt.x, targetPt.y);
-    ctx.strokeStyle = dl.snappedTarget ? theme.passFg : theme.accent;
-    ctx.lineWidth = 2.2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
-    if (dl.snappedTarget) {
-      drawPortSocket(ctx, targetPt.x, targetPt.y, 7, "transparent", theme.passFg, 2);
-      drawPortSocket(ctx, targetPt.x, targetPt.y, 3.2, theme.passFg, theme.passFg, 1);
-      const pill = `${dl.fromSymbol} → ${dl.snappedTarget.symbol}`;
-      ctx.font = FONT_MONO_BOLD;
-      drawTextPill(ctx, targetPt.x + 12, targetPt.y - 20, ctx.measureText(pill).width + 12, 18, 5, theme.passBg, theme.passFg, pill, targetPt.x + 18, targetPt.y - 11, theme.passFg, 1.2);
+    ctx.globalAlpha = 0.55; ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.6; ctx.setLineDash([6, 4]);
+    for (const l of state.proposalGhostLinks) {
+      const h = Math.max(40, Math.abs(l.to.x - l.from.x) * 0.42);
+      ctx.beginPath();
+      ctx.moveTo(l.from.x, l.from.y);
+      ctx.bezierCurveTo(l.from.x + h, l.from.y, l.to.x - h, l.to.y, l.to.x, l.to.y);
+      ctx.stroke();
     }
     ctx.restore();
   }
-
-  // 1c. Cyan Construction Ghosts (drag origins & staged proposal additions)
-  for (const g of state.dragGhosts ?? []) drawConstructionGhost(ctx, g);
-  for (const g of state.proposalGhostRects ?? []) drawConstructionGhost(ctx, g, "+ NEW");
 
   // 2. Unified 3-Plane Cards
   if (!(lod === 2 && hulls.length >= 2)) {
@@ -570,6 +546,32 @@ export function renderCanvas(
       previewMutedCards: state.previewMutedCards ?? null,
       hitRegions,
     });
+  }
+
+  // 2b2. Draft wire + magnetic unit-typed port snap / mismatch ring & pill (drawn above cards)
+  if (state.draftLink) {
+    const dl = state.draftLink;
+    const targetPt = dl.snappedTarget?.point ?? dl.mismatchTarget?.point ?? dl.cursorWorld;
+    const handle = Math.max(48, Math.abs(targetPt.x - dl.startWorld.x) * 0.45);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(dl.startWorld.x, dl.startWorld.y);
+    ctx.bezierCurveTo(dl.startWorld.x + handle, dl.startWorld.y, targetPt.x - handle, targetPt.y, targetPt.x, targetPt.y);
+    ctx.strokeStyle = dl.snappedTarget ? theme.passFg : dl.mismatchTarget ? theme.failFg : theme.accent;
+    ctx.lineWidth = 2.2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+    if (dl.snappedTarget) {
+      drawPortSocket(ctx, targetPt.x, targetPt.y, 7, "transparent", theme.passFg, 2);
+      drawPortSocket(ctx, targetPt.x, targetPt.y, 3.2, theme.passFg, theme.passFg, 1);
+      const pill = `${dl.fromSymbol} → ${dl.snappedTarget.symbol}`;
+      ctx.font = FONT_MONO_BOLD;
+      drawTextPill(ctx, targetPt.x + 12, targetPt.y - 20, ctx.measureText(pill).width + 12, 18, 5, theme.passBg, theme.passFg, pill, targetPt.x + 18, targetPt.y - 11, theme.passFg, 1.2);
+    } else if (dl.mismatchTarget) {
+      drawPortSocket(ctx, targetPt.x, targetPt.y, 7, "transparent", theme.failFg, 2);
+      const pill = `${dl.sourceUnit || "?"} ✕ ${dl.mismatchTarget.unit}`;
+      ctx.font = FONT_MONO_BOLD;
+      drawTextPill(ctx, targetPt.x + 12, targetPt.y - 20, ctx.measureText(pill).width + 12, 18, 5, theme.failBg, theme.failFg, pill, targetPt.x + 18, targetPt.y - 11, theme.failFg, 1.2);
+    }
+    ctx.restore();
   }
 
   // 2c. Live Datasheet Crop Drag Box
@@ -981,7 +983,22 @@ function drawCard(
         }
 
         if (c.isHovered && symName) {
-          drawPortSocket(ctx, x, curY + 9, 4, t.cardBg, t.inkMuted, 1.2);
+          const dl = state.draftLink;
+          const portKey = `${card.id}:${symName}`;
+          if (dl && card.id !== dl.fromCardId && dl.compatibleKeys?.has(portKey)) {
+            ctx.save();
+            ctx.globalAlpha *= 0.45;
+            drawPortSocket(ctx, x, curY + 9, 7, "transparent", t.passFg, 1.4);
+            ctx.restore();
+            drawPortSocket(ctx, x, curY + 9, 4, t.cardBg, t.passFg, 1.5);
+          } else if (dl && card.id !== dl.fromCardId && dl.incompatibleMap?.has(portKey)) {
+            ctx.save();
+            ctx.globalAlpha *= 0.22;
+            drawPortSocket(ctx, x, curY + 9, 4, t.cardBg, t.inkMuted, 1.2);
+            ctx.restore();
+          } else {
+            drawPortSocket(ctx, x, curY + 9, 4, t.cardBg, t.inkMuted, 1.2);
+          }
           c.hitRegions.push({ kind: "inHandle", cardId: card.id, tabId: activeTabObj.id, lineIndex: i, symbol: symName, rect: { x: x - 10, y: curY, width: 20, height: 19 } });
         }
 

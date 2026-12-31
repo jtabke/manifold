@@ -34,6 +34,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getEl
 const ICON_PLAY = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 3.2L13 8L5 12.8V3.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
 const ICON_PAUSE = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 3.5V12.5M10.5 3.5V12.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
 const ICON_SEQ = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5L9.5 6L3.5 9.5V2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+const ICON_RADAR = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.5V4M8 12V14.5M1.5 8H4M12 8H14.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
 const AC_FUNCS = ["solve(", "state(", "prev(", "lookup(", "interp(", "min(", "max(", "clamp(", "sqrt(", "exp(", "ln(", "sin(", "cos("];
 const AC_UNITS = ["kW", "W", "kg", "m^2", "K", "degC", "V", "A", "Ohm", "Nm", "Hz", "Pa", "MPa", "Mbps", "L"];
 type AcItem = { text: string; kind: "sym" | "fn" | "unit" };
@@ -44,7 +45,7 @@ const fmtDur = (s: number): string =>
 export function initHud(state: AppState): HudController {
   const casePillsEl = $("case-pills"), casePopover = $("case-popover"), tagPopover = $("tag-popover");
   const planePillsEl = $("plane-pills"), lensGroupEl = $("lens-group"), blinkEl = $("blink-indicator");
-  const statusGates = $<HTMLButtonElement>("status-gates"), btnZoom = $<HTMLButtonElement>("btn-zoom");
+  const statusGates = $<HTMLButtonElement>("status-gates"), statusBottleneck = $<HTMLButtonElement>("status-bottleneck"), btnZoom = $<HTMLButtonElement>("btn-zoom");
   const compareDrawer = $("compare-drawer"), inlineHost = $("inline-editor-host");
   const spawnPalette = $("spawn-palette"), spawnInput = $<HTMLInputElement>("spawn-input"), paletteResults = $("palette-results");
   const outlinerRail = $("outliner-rail"), outlinerSearch = $<HTMLInputElement>("outliner-search"), outlinerBody = $("outliner-body");
@@ -59,6 +60,7 @@ export function initHud(state: AppState): HudController {
   let seqTimer: number | null = null;
   let seqFullSnap: EvaluatedSnapshot | null = null;
   let seqStepSnaps: EvaluatedSnapshot[] = [];
+  let bottleneckCardId: string | null = null;
 
   const syncGateStatus = (snap: typeof state.snap) => {
     const hasFail = snap.passingGates < snap.totalGates;
@@ -66,6 +68,28 @@ export function initHud(state: AppState): HudController {
     statusGates.classList.toggle("fail", hasFail);
     statusGates.classList.toggle("neutral", snap.totalGates === 0);
     lensGroupEl.querySelector<HTMLButtonElement>('button[data-lens="margin"]')?.classList.toggle("has-alert", hasFail);
+
+    let best: { cardId: string; cardName: string; gateRaw: string; marginPct: number; pass: boolean } | null = null;
+    if (snap.totalGates > 0) {
+      for (const ce of Object.values(snap.cards)) {
+        const card = state.doc.cards[ce.cardId];
+        if (!card) continue;
+        for (const g of ce.gates) {
+          if (g.marginPct == null || !Number.isFinite(g.marginPct)) continue;
+          if (!best || (!g.pass && best.pass) || (g.pass === best.pass && g.marginPct < best.marginPct)) {
+            best = { cardId: ce.cardId, cardName: card.name, gateRaw: g.raw, marginPct: g.marginPct, pass: g.pass };
+          }
+        }
+      }
+    }
+    bottleneckCardId = best?.cardId ?? null;
+    statusBottleneck.classList.toggle("hidden", !best);
+    if (best) {
+      const pct = Math.round(best.marginPct) || 0, pctStr = `${best.marginPct >= 0 ? "+" : ""}${pct}%`;
+      statusBottleneck.innerHTML = `${ICON_RADAR}<span class="bottleneck-label">${escapeHtml(best.cardName)}</span> <span class="bottleneck-pct">${pctStr}</span>`;
+      statusBottleneck.classList.toggle("is-fail", !best.pass);
+      statusBottleneck.title = `Tightest gate: ${best.cardName} (${best.gateRaw}, ${pctStr}) — click to jump`;
+    }
   };
 
   function stopSeqPlayback(): void {
@@ -796,6 +820,10 @@ export function initHud(state: AppState): HudController {
   const btnMap = $<HTMLButtonElement>("btn-map");
   btnMap.onclick = () => { state.showMinimap = !state.showMinimap; btnMap.classList.toggle("active", state.showMinimap); state.scheduleDraw(); };
   $("sel-organize").onclick = () => state.organizeLayout();
+
+  statusBottleneck.onclick = () => {
+    if (bottleneckCardId && state.doc.cards[bottleneckCardId]) state.selectCard(bottleneckCardId, true);
+  };
 
   statusGates.onclick = () => {
     const failingCards = Object.values(state.snap.cards).filter((c) => c.gates.some((g) => !g.pass));

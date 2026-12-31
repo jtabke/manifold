@@ -1,14 +1,6 @@
 import type { Document, EvaluatedSnapshot, Rect } from "../engine/generated/index.ts";
-import {
-  FONT_MONO,
-  FONT_SANS,
-  FONT_SMALL,
-  MONO_FAMILY,
-  roundRect,
-  truncateToWidth,
-  type ShadingLens,
-  type ThemePalette,
-} from "./theme.ts";
+import { clamp, fmtValUnit } from "./mathFormat.ts";
+import { FONT_MONO, FONT_SANS, FONT_SMALL, MONO_FAMILY, drawPill, roundRect, truncateToWidth, type ShadingLens, type ThemePalette } from "./theme.ts";
 
 export interface Camera { x: number; y: number; zoom: number }
 
@@ -16,52 +8,26 @@ export const PLOT_PAD_L = 42;
 export const PLOT_PAD_R = 10;
 
 export interface CardPlotData {
-  inputCardId: string;
-  inputSymbol: string;
-  inputUnit: string;
-  outputLabel: string;
-  outputUnit?: string;
-  isSeries?: boolean;
-  xs: number[];
-  ys: number[];
-  currentX: number;
-  minX: number;
-  maxX: number;
-  limitY?: number;
-  limitOp?: "<=" | ">=";
+  inputCardId: string; inputSymbol: string; inputUnit: string;
+  outputLabel: string; outputUnit?: string; isSeries?: boolean;
+  xs: number[]; ys: number[]; currentX: number; minX: number; maxX: number;
+  limitY?: number; limitOp?: "<=" | ">=";
 }
 
 export interface PieMenuState { screenX: number; screenY: number; hovered: ShadingLens | null }
 
 export interface ProbeHudState {
-  worldX: number;
-  worldY: number;
-  title: string;
-  lines: string[];
+  worldX: number; worldY: number; title: string; lines: string[];
   sensitivities?: { label: string; elasticity: number }[];
 }
 
 const FONT_AXIS_TICK = `500 9px ${MONO_FAMILY}`;
 const FONT_AXIS_LIMIT = `600 9px ${MONO_FAMILY}`;
 
-function drawRoundBox(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, w: number, h: number, r: number,
-  fill: string, stroke?: string, lineWidth = 1,
-): void {
-  roundRect(ctx, x, y, w, h, r);
-  ctx.fillStyle = fill;
-  ctx.fill();
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
-}
-
 function drawAlignedText(
-  ctx: CanvasRenderingContext2D,
-  text: string, x: number, y: number,
-  align: CanvasTextAlign, baseline: CanvasTextBaseline,
+  ctx: CanvasRenderingContext2D, text: string, x: number, y: number, align: CanvasTextAlign, baseline: CanvasTextBaseline,
 ): void {
-  ctx.textAlign = align;
-  ctx.textBaseline = baseline;
+  ctx.textAlign = align; ctx.textBaseline = baseline;
   ctx.fillText(text, x, y);
   ctx.textAlign = "left";
 }
@@ -94,18 +60,14 @@ export function drawCardSweepPlot(
 ): void {
   const { x, y, width: w, height: h } = rect;
   ctx.save();
-  drawRoundBox(ctx, x, y, w, h, 7, t.plotBg, t.divider);
+  drawPill(ctx, x, y, w, h, 7, t.plotBg, t.divider);
 
-  ctx.font = FONT_SMALL;
-  ctx.fillStyle = t.inkMuted;
-  ctx.textBaseline = "top";
+  ctx.font = FONT_SMALL; ctx.fillStyle = t.inkMuted; ctx.textBaseline = "top";
   ctx.fillText(truncateToWidth(ctx, `${plot.isSeries ? "" : "Sweep: "}${plot.outputLabel} vs ${plot.inputSymbol}`, w - 82), x + 8, y + 4);
   ctx.fillStyle = t.accent;
   drawAlignedText(ctx, "drag to scrub", x + w - 8, y + 4, "right", "top");
 
-  const px0 = x + PLOT_PAD_L, py0 = y + 19;
-  const pw = Math.max(24, w - PLOT_PAD_L - PLOT_PAD_R), ph = h - 31;
-
+  const px0 = x + PLOT_PAD_L, py0 = y + 19, pw = Math.max(24, w - PLOT_PAD_L - PLOT_PAD_R), ph = h - 31;
   const validYs = plot.ys.filter((v) => Number.isFinite(v));
   if (validYs.length < 2) { ctx.restore(); return; }
   let minY = Math.min(...validYs), maxY = Math.max(...validYs);
@@ -115,7 +77,7 @@ export function drawCardSweepPlot(
   const spanX = Math.max(1e-9, plot.maxX - plot.minX), spanY = Math.max(1e-9, maxY - minY);
   const mapX = (vx: number) => px0 + ((vx - plot.minX) / spanX) * pw;
   const mapY = (vy: number) => py0 + ph - ((vy - minY) / spanY) * ph;
-  const fmtY = (v: number) => `${Number(v.toPrecision(3))}${plot.outputUnit && plot.outputUnit !== "1" ? ` ${plot.outputUnit}` : ""}`;
+  const fmtY = (v: number) => fmtValUnit(v, plot.outputUnit ?? "");
 
   ctx.strokeStyle = t.plotGrid;
   ctx.lineWidth = 1;
@@ -162,12 +124,12 @@ export function drawCardSweepPlot(
     ctx.fill();
   }
 
-  const curPx = Math.max(px0, Math.min(px0 + pw, mapX(plot.currentX)));
+  const curPx = clamp(mapX(plot.currentX), px0, px0 + pw);
   ctx.strokeStyle = t.inkMuted; ctx.lineWidth = 1; ctx.setLineDash([2, 2]);
   ctx.beginPath(); ctx.moveTo(curPx, py0); ctx.lineTo(curPx, py0 + ph); ctx.stroke();
   ctx.setLineDash([]);
 
-  const idx = Math.min(plot.xs.length - 1, Math.max(0, Math.round(((plot.currentX - plot.minX) / spanX) * (plot.xs.length - 1))));
+  const idx = clamp(Math.round(((plot.currentX - plot.minX) / spanX) * (plot.xs.length - 1)), 0, plot.xs.length - 1);
   const curY = plot.ys[idx];
   if (Number.isFinite(curY)) {
     ctx.beginPath(); ctx.arc(curPx, mapY(curY), 3.8, 0, Math.PI * 2);
@@ -176,9 +138,8 @@ export function drawCardSweepPlot(
   }
 
   ctx.font = FONT_SMALL; ctx.fillStyle = t.inkSubtle; ctx.textBaseline = "bottom";
-  const uSuffix = plot.inputUnit && plot.inputUnit !== "1" ? ` ${plot.inputUnit}` : "";
-  ctx.fillText(`${Number(plot.minX.toPrecision(3))}${uSuffix}`, px0, y + h - 2);
-  drawAlignedText(ctx, `${Number(plot.maxX.toPrecision(3))}${uSuffix}`, px0 + pw, y + h - 2, "right", "bottom");
+  ctx.fillText(fmtValUnit(plot.minX, plot.inputUnit), px0, y + h - 2);
+  drawAlignedText(ctx, fmtValUnit(plot.maxX, plot.inputUnit), px0 + pw, y + h - 2, "right", "bottom");
   ctx.restore();
 }
 
@@ -186,14 +147,12 @@ export function drawProbeHud(
   ctx: CanvasRenderingContext2D,
   probe: ProbeHudState, screenX: number, screenY: number, viewW: number, viewH: number,
 ): void {
-  const pw = 236;
-  const ph = 32 + (probe.lines.length + (probe.sensitivities?.length ?? 0)) * 16;
-  const px = Math.max(12, Math.min(viewW - pw - 12, screenX + 16));
-  const py = Math.max(54, Math.min(viewH - ph - 58, screenY - ph / 2));
+  const pw = 236, ph = 32 + (probe.lines.length + (probe.sensitivities?.length ?? 0)) * 16;
+  const px = clamp(screenX + 16, 12, viewW - pw - 12), py = clamp(screenY - ph / 2, 54, viewH - ph - 58);
 
   ctx.save();
   ctx.shadowColor = "rgba(0,0,0,0.24)"; ctx.shadowBlur = 16;
-  drawRoundBox(ctx, px, py, pw, ph, 9, "rgba(20, 23, 31, 0.96)", "rgba(255,255,255,0.12)");
+  drawPill(ctx, px, py, pw, ph, 9, "rgba(20, 23, 31, 0.96)", "rgba(255,255,255,0.12)");
   ctx.shadowBlur = 0;
 
   ctx.fillStyle = "#ffffff"; ctx.font = FONT_SANS; ctx.textBaseline = "top";
@@ -266,7 +225,7 @@ export function drawRadialPieMenu(ctx: CanvasRenderingContext2D, pie: PieMenuSta
   for (const [lens, label, dx, dy] of wedges) {
     const cx = pie.screenX + dx, cy = pie.screenY + dy;
     const active = pie.hovered === lens;
-    drawRoundBox(ctx, cx - 46, cy - 14, 92, 28, 14, active ? "#0284c7" : "rgba(20, 23, 31, 0.94)", active ? "#ffffff" : "rgba(255,255,255,0.18)", 1.2);
+    drawPill(ctx, cx - 46, cy - 14, 92, 28, 14, active ? "#0284c7" : "rgba(20, 23, 31, 0.94)", active ? "#ffffff" : "rgba(255,255,255,0.18)", 1.2);
     ctx.fillStyle = "#ffffff";
     drawAlignedText(ctx, label, cx, cy, "center", "middle");
   }

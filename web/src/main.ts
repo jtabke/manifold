@@ -3,6 +3,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./style.css";
 import { EngineClient } from "./engine/client.ts";
+import type { Point2D, Rect } from "./engine/generated/index.ts";
 import { seedFullOutpost, seedLunarBase } from "./engine/lunarStarter.ts";
 import { createAppState, LENSES } from "./state.ts";
 import { initDaemonSync } from "./ui/daemonSync.ts";
@@ -90,6 +91,24 @@ async function boot(): Promise<void> {
           canvas.height = Math.round(h * dpr);
         }
         const nowMs = performance.now();
+        let hasActiveCameraAnim = false;
+        if (state.cameraAnim) {
+          const anim = state.cameraAnim;
+          const t = anim.durationMs > 0 ? Math.min(1, Math.max(0, (nowMs - anim.startMs) / anim.durationMs)) : 1;
+          if (t >= 1) {
+            state.camera = { ...anim.to };
+            state.cameraAnim = null;
+            btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`;
+          } else {
+            const ease = 1 - Math.pow(1 - t, 3);
+            state.camera = {
+              x: anim.from.x + (anim.to.x - anim.from.x) * ease,
+              y: anim.from.y + (anim.to.y - anim.from.y) * ease,
+              zoom: anim.from.zoom + (anim.to.zoom - anim.from.zoom) * ease,
+            };
+            hasActiveCameraAnim = true;
+          }
+        }
         let deltaAlpha = 0;
         let hasActiveDeltaFade = false;
         if (state.baselineSnap !== null) {
@@ -107,66 +126,44 @@ async function boot(): Promise<void> {
           }
         }
         const proposalCardIds = new Set<string>();
-        const proposalGhostRects: { x: number; y: number; width: number; height: number }[] = [];
+        const proposalGhostRects: Rect[] = [];
+        const proposalGhostLinks: Array<{ from: Point2D; to: Point2D }> = [];
         for (const p of state.proposalQueue.values()) {
           for (const id of p.diff.addedCards) proposalCardIds.add(id);
           for (const id of p.diff.updatedCards) proposalCardIds.add(id);
           for (const id of p.diff.removedCards) proposalCardIds.add(id);
           if (state.proposalPreviewActive) {
+            const ghostByKey = new Map<string, Rect>();
             for (const cmd of p.batch.commands) {
               if (cmd.op === "addCard" && !state.doc.cards[cmd.card.id]) {
                 proposalGhostRects.push(cmd.card.bounds);
+                if (cmd.alias) ghostByKey.set(`$${cmd.alias}`, cmd.card.bounds);
+                if (cmd.card.id) ghostByKey.set(cmd.card.id, cmd.card.bounds);
+              }
+            }
+            const resolveRect = (id: string): Rect | undefined => ghostByKey.get(id) ?? state.doc.cards[id]?.bounds;
+            for (const cmd of p.batch.commands) {
+              if (cmd.op === "addLink") {
+                const f = resolveRect(cmd.link.from.cardId), t = resolveRect(cmd.link.to.cardId);
+                if (f && t) {
+                  proposalGhostLinks.push({
+                    from: { x: f.x + f.width, y: f.y + f.height * 0.5 },
+                    to: { x: t.x, y: t.y + t.height * 0.5 },
+                  });
+                }
               }
             }
           }
         }
         state.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         state.hitRegions = renderCanvas(state.ctx, w, h, {
-          doc: state.doc,
-          snap: state.snap,
-          baselineSnap: state.baselineSnap,
+          ...state,
           deltaAlpha,
           nowMs,
-          isDragging: state.isDragging,
-          dragGhosts: state.dragGhosts,
-          proposalPreviewActive: state.proposalPreviewActive,
-          proposalGhostRects,
-          camera: state.camera,
-          theme: state.theme,
-          selectedCardIds: state.selectedCardIds,
-          selectedLinkId: state.selectedLinkId,
-          hoveredCardId: state.hoveredCardId,
-          hoveredSubsystemTag: state.hoveredSubsystemTag,
-          hoveredBundleKey: state.hoveredBundleKey,
-          selectedBundleLinkIds: state.selectedBundleLinkIds,
-          gateFlipRipples: state.gateFlipRipples,
-          shadowPrices: state.shadowPrices,
-          previewMutedCards: state.previewMutedCards,
-          impact: state.impact,
-          activeTag: state.activeTag,
-          globalPlanes: state.globalPlanes,
           lens: LENSES[state.lensIdx],
-          blinkActive: state.blinkActive,
-          marquee: state.marquee,
-          draftLink: state.draftLink,
-          grabAxis: state.grabAxis,
-          alignGuides: state.alignGuides,
+          proposalGhostRects,
+          proposalGhostLinks,
           proposalCardIds,
-          cardPlots: state.cardPlots,
-          plotCursorX: state.plotCursorX,
-          pieMenu: state.pieMenu,
-          probe: state.probe,
-          scrubLabel: state.scrubLabel,
-          imageCache: state.imageCache,
-          viewMapCache: state.viewMapCache,
-          map2dCursors: state.map2dCursors,
-          benchResiduals: state.benchResiduals,
-          showMinimap: state.showMinimap,
-          collapsedParents: state.collapsedParents,
-          activeBlueprint: state.activeBlueprint,
-          blueprintCursor: state.blueprintCursor,
-          cropCardId: state.cropCardId,
-          cropDragRect: state.cropDragRect,
         });
         hud.positionSelectionBar();
         let hasActiveRipple = false;
@@ -177,11 +174,11 @@ async function boot(): Promise<void> {
         const hasActiveFlowPulse =
           Object.keys(state.doc.links).length > 0 &&
           (state.hoveredCardId !== null ||
-            state.selectedCardIds.size > 0 ||
-            state.selectedLinkId !== null ||
             state.scrubLabel !== null ||
-            state.baselineSnap !== null);
-        if (hasActiveRipple || hasActiveDeltaFade || hasActiveFlowPulse) state.scheduleDraw();
+            state.baselineSnap !== null ||
+            state.draftLink !== null ||
+            nowMs - state.selectionChangedAt < 1800);
+        if (hasActiveCameraAnim || hasActiveRipple || hasActiveDeltaFade || hasActiveFlowPulse) state.scheduleDraw();
       });
     },
   );
@@ -216,9 +213,10 @@ async function boot(): Promise<void> {
       state.selectedCardIds.clear();
       state.cachedCaseStatusRev = -1;
       state.refresh();
-      state.fitCameraToCards();
+      state.fitCameraToCards(undefined, true);
     },
     setZoom: (z: number, centerWorld?: { x: number; y: number }) => {
+      state.cancelCameraAnim();
       state.camera.zoom = z;
       if (centerWorld) {
         state.camera.x = canvas.clientWidth / 2 - centerWorld.x * z;
@@ -233,7 +231,7 @@ async function boot(): Promise<void> {
   };
 
   state.refresh();
-  state.fitCameraToCards();
+  state.fitCameraToCards(undefined, true);
 }
 
 boot();

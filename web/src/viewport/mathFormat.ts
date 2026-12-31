@@ -1,13 +1,6 @@
 import {
-  FONT_MONO,
-  FONT_MONO_ITALIC,
-  FONT_MONO_SEMIBOLD,
-  FONT_VALUE_LIT,
-  FONT_VALUE_NUM,
-  FONT_VALUE_UNC,
-  FONT_VALUE_UNIT,
-  truncateToWidth,
-  type ThemePalette,
+  FONT_MONO, FONT_MONO_ITALIC, FONT_MONO_SEMIBOLD, FONT_VALUE_LIT, FONT_VALUE_NUM,
+  FONT_VALUE_UNC, FONT_VALUE_UNIT, truncateToWidth, type ThemePalette,
 } from "./theme.ts";
 
 const GREEK_MAP: Record<string, string> = {
@@ -34,9 +27,22 @@ const SCALABLE_SI_UNITS = new Set([
 const SI_UP: ReadonlyArray<[number, string]> = [[1e12, "T"], [1e9, "G"], [1e6, "M"], [1e3, "k"]];
 const SI_DOWN: ReadonlyArray<[number, number, string]> = [[1e-9, 1e12, "p"], [1e-6, 1e9, "n"], [1e-3, 1e6, "µ"], [1, 1e3, "m"]];
 
-interface MathRun {
-  text: string;
-  sub?: boolean;
+interface MathRun { text: string; sub?: boolean; }
+
+export const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+export const fmtNum = (v: number, sig = 3): string => (Number.isFinite(v) ? Number(v.toPrecision(sig)).toString() : "0");
+export const fmtValUnit = (v: number, u: string, sig = 3): string => (u && u !== "1" ? `${fmtNum(v, sig)} ${u}` : fmtNum(v, sig));
+
+export function fmtCompact(v: number): string {
+  if (!Number.isFinite(v)) return "0";
+  const a = Math.abs(v);
+  return a >= 1e9 ? `${fmtNum(v / 1e9)}G` : a >= 1e6 ? `${fmtNum(v / 1e6)}M` : a >= 1e4 ? `${fmtNum(v / 1e3)}k` : a > 0 && a < 1e-3 ? v.toExponential(1) : fmtNum(v);
+}
+
+export function fmtDisplayValUnit(v: number, u: string): string {
+  if (!u || u === "1") return fmtCompact(v);
+  const p = /^[A-Za-z]+$/.test(u) ? parseAnyQuantity(`${v} ${u}`) : null;
+  return p ? formatScaledUnit(p.value, p.baseUnit) : `${fmtCompact(v)} ${u}`;
 }
 
 export function compactValueText(raw: string): string {
@@ -75,14 +81,13 @@ export function parseAnyQuantity(formatted: string): { baseUnit: string; value: 
 
 export function formatScaledUnit(value: number, baseUnit: string): string {
   const abs = Math.abs(value);
-  const fmt = (n: number) => Number(n.toPrecision(3)).toString();
-  if (!baseUnit) return fmt(value);
-  if (!SCALABLE_SI_UNITS.has(baseUnit)) return `${fmt(value)} ${baseUnit}`;
-  if (baseUnit === "g" && abs >= 1e6) return `${fmt(value / 1e6)} Mg`;
-  if (baseUnit === "g" && abs >= 1e3) return `${fmt(value / 1e3)} kg`;
-  for (const [th, p] of SI_UP) if (abs >= th) return `${fmt(value / th)} ${p}${baseUnit}`;
-  if (abs > 0) for (const [th, mul, p] of SI_DOWN) if (abs < th) return `${fmt(value * mul)} ${p}${baseUnit}`;
-  return `${fmt(value)} ${baseUnit}`;
+  if (!baseUnit) return fmtNum(value);
+  if (!SCALABLE_SI_UNITS.has(baseUnit)) return `${fmtNum(value)} ${baseUnit}`;
+  if (baseUnit === "g" && abs >= 1e6) return `${fmtNum(value / 1e6)} Mg`;
+  if (baseUnit === "g" && abs >= 1e3) return `${fmtNum(value / 1e3)} kg`;
+  for (const [th, p] of SI_UP) if (abs >= th) return `${fmtNum(value / th)} ${p}${baseUnit}`;
+  if (abs > 0) for (const [th, mul, p] of SI_DOWN) if (abs < th) return `${fmtNum(value * mul)} ${p}${baseUnit}`;
+  return `${fmtNum(value)} ${baseUnit}`;
 }
 
 export function shortModuleName(name: string): string {
@@ -92,9 +97,7 @@ export function shortModuleName(name: string): string {
 
 function tokenizeMathRuns(input: string): MathRun[] {
   const pretty = input
-    .replaceAll("<=", "≤")
-    .replaceAll(">=", "≥")
-    .replaceAll("!=", "≠")
+    .replaceAll("<=", "≤").replaceAll(">=", "≥").replaceAll("!=", "≠")
     .replace(/\^(-?[0-9]+)/g, (_m, exp: string) => [...exp].map((ch) => SUPERSCRIPT_DIGITS[ch] ?? ch).join(""));
 
   const runs: MathRun[] = [];
@@ -102,42 +105,27 @@ function tokenizeMathRuns(input: string): MathRun[] {
   let match: RegExpExecArray | null;
   while ((match = re.exec(pretty)) !== null) {
     if (match[1]) {
-      const idx = match[1].indexOf("_");
-      const rawBase = match[1].slice(0, idx);
+      const idx = match[1].indexOf("_"), rawBase = match[1].slice(0, idx);
       runs.push({ text: GREEK_MAP[rawBase] ?? rawBase }, { text: match[1].slice(idx + 1).replaceAll("_", ","), sub: true });
-    } else if (match[2]) {
-      runs.push({ text: GREEK_MAP[match[2]] ?? match[2] });
-    } else if (match[3]) {
-      runs.push({ text: match[3] });
-    }
+    } else if (match[2]) runs.push({ text: GREEK_MAP[match[2]] ?? match[2] });
+    else if (match[3]) runs.push({ text: match[3] });
   }
   return runs;
 }
 
-function subFontFrom(baseFont: string): string {
-  return baseFont.replace(/^(?:italic\s+)?\d+\s+(\d+(?:\.\d+)?)px/, (_, sz) => `400 ${(Number(sz) * 0.74).toFixed(1)}px`);
-}
+const subFontFrom = (baseFont: string): string =>
+  baseFont.replace(/^(?:italic\s+)?\d+\s+(\d+(?:\.\d+)?)px/, (_, sz) => `400 ${(Number(sz) * 0.74).toFixed(1)}px`);
 
 export function drawFormattedMath(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  centerY: number,
-  maxW: number,
-  baseFont: string,
+  ctx: CanvasRenderingContext2D, text: string, x: number, centerY: number, maxW: number, baseFont: string,
 ): number {
-  const subFont = subFontFrom(baseFont);
+  const subFont = subFontFrom(baseFont), limitX = x + maxW;
   let curX = x;
-  const limitX = x + maxW;
-
   for (const run of tokenizeMathRuns(text)) {
     ctx.font = run.sub ? subFont : baseFont;
-    const yOff = run.sub ? 3.2 : 0;
-    const w = ctx.measureText(run.text).width;
-    if (curX + w <= limitX) {
-      ctx.fillText(run.text, curX, centerY + yOff);
-      curX += w;
-    } else {
+    const yOff = run.sub ? 3.2 : 0, w = ctx.measureText(run.text).width;
+    if (curX + w <= limitX) { ctx.fillText(run.text, curX, centerY + yOff); curX += w; }
+    else {
       const avail = limitX - curX;
       if (avail > 8) {
         const clamped = truncateToWidth(ctx, run.text, avail);
@@ -151,41 +139,28 @@ export function drawFormattedMath(
 }
 
 export function drawEquationText(
-  ctx: CanvasRenderingContext2D,
-  line: string,
-  x: number,
-  centerY: number,
-  maxW: number,
+  ctx: CanvasRenderingContext2D, line: string, x: number, centerY: number, maxW: number,
   opts: { theme: ThemePalette; isError: boolean; isDerived: boolean; isLiteral: boolean; isProvenance: boolean },
 ): void {
   const t = opts.theme;
   ctx.textBaseline = "middle";
   if (opts.isError) {
-    ctx.font = FONT_MONO;
-    ctx.fillStyle = t.failFg;
+    ctx.font = FONT_MONO; ctx.fillStyle = t.failFg;
     ctx.fillText(truncateToWidth(ctx, line, maxW), x, centerY);
     return;
   }
   const m = line.match(/^(\s*[A-Za-z_][A-Za-z_0-9]*)(\s*(?::=|=)\s*)(.*)$/);
-  if (!m) {
-    ctx.fillStyle = t.inkSecondary;
-    drawFormattedMath(ctx, line, x, centerY, maxW, FONT_MONO);
-    return;
-  }
-  const [, sym, eq, rhs] = m;
-  const provDerived = opts.isProvenance && opts.isDerived;
+  if (!m) { ctx.fillStyle = t.inkSecondary; drawFormattedMath(ctx, line, x, centerY, maxW, FONT_MONO); return; }
+  const [, sym, eq, rhs] = m, provDerived = opts.isProvenance && opts.isDerived;
   ctx.fillStyle = provDerived ? t.overrideFg : t.ink;
   const symW = drawFormattedMath(ctx, sym.trim(), x, centerY, maxW, provDerived ? FONT_MONO_ITALIC : FONT_MONO_SEMIBOLD);
   const remW = maxW - symW;
   if (remW < 18) return;
-
   ctx.fillStyle = t.inkSubtle;
   const eqW = drawFormattedMath(ctx, eq, x + symW, centerY, remW, FONT_MONO);
-  const rhsRemW = remW - eqW;
-  if (rhsRemW < 8) return;
-
+  if (remW - eqW < 8) return;
   ctx.fillStyle = opts.isLiteral ? t.inkMuted : t.inkSecondary;
-  drawFormattedMath(ctx, rhs, x + symW + eqW, centerY, rhsRemW, provDerived ? FONT_MONO_ITALIC : FONT_MONO);
+  drawFormattedMath(ctx, rhs, x + symW + eqW, centerY, remW - eqW, provDerived ? FONT_MONO_ITALIC : FONT_MONO);
 }
 
 export function splitTelemetryValue(text: string): { num: string; unit: string; unc: string } {

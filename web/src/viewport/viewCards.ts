@@ -1,33 +1,27 @@
 import type { CaseOverlayPreview } from "../engine/client.ts";
 import type { Card, Document, EvaluatedSnapshot, FeasibleMap2DResult } from "../engine/generated/index.ts";
-import { formatScaledUnit, parseAnyQuantity } from "./mathFormat.ts";
-import { FONT_MONO_BOLD, FONT_SMALL, MONO_FAMILY, drawRightBadge, getTheme, roundRect, subsystemAccent, truncateToWidth, type ThemeId, type ThemePalette } from "./theme.ts";
+import { clamp, fmtCompact, fmtDisplayValUnit, fmtValUnit, formatScaledUnit, parseAnyQuantity } from "./mathFormat.ts";
+import { FONT_MONO_BOLD, FONT_SMALL, MONO_FAMILY, drawPill, drawRightBadge, drawTextPill, getTheme, roundRect, subsystemAccent, truncateToWidth, type ThemeId, type ThemePalette } from "./theme.ts";
 
 export const MAP2D_PAD = { l: 34, r: 8, t: 8, b: 22 } as const;
 
 export interface DrawMap2DOptions {
-  doc?: Document;
-  snap?: EvaluatedSnapshot;
-  theme?: ThemeId;
-  cursorX?: number;
-  cursorY?: number;
-  showCrosshair?: boolean;
+  doc?: Document; snap?: EvaluatedSnapshot; theme?: ThemeId;
+  cursorX?: number; cursorY?: number; showCrosshair?: boolean;
 }
 
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const lerp = (a: number, b: number, t: number): number => Math.round(a + (b - a) * clamp(t, 0, 1));
-const fmtNum = (v: number, sig = 3): string => (Number.isFinite(v) ? Number(v.toPrecision(sig)).toString() : "0");
-const fmtValUnit = (v: number, u: string, sig = 3): string => (u && u !== "1" ? `${fmtNum(v, sig)} ${u}` : fmtNum(v, sig));
-const fmtCompact = (v: number): string => {
-  if (!Number.isFinite(v)) return "0";
-  const a = Math.abs(v);
-  return a >= 1e9 ? `${fmtNum(v / 1e9)}G` : a >= 1e6 ? `${fmtNum(v / 1e6)}M` : a >= 1e4 ? `${fmtNum(v / 1e3)}k` : a > 0 && a < 1e-3 ? v.toExponential(1) : fmtNum(v);
-};
-const fmtDisplayValUnit = (v: number, u: string): string => {
-  if (!u || u === "1") return fmtCompact(v);
-  const p = /^[A-Za-z]+$/.test(u) ? parseAnyQuantity(`${v} ${u}`) : null;
-  return p ? formatScaledUnit(p.value, p.baseUnit) : `${fmtCompact(v)} ${u}`;
-};
+
+function map2DGeom(w: number, h: number, res: FeasibleMap2DResult) {
+  const { l, r, t, b } = MAP2D_PAD, pw = Math.max(1, w - l - r), ph = Math.max(1, h - t - b), n = res.resolution;
+  const xLo = res.xValues[0] ?? 0, xHi = res.xValues[n - 1] ?? 1, yLo = res.yValues[0] ?? 0, yHi = res.yValues[n - 1] ?? 1;
+  const dx = Math.max(1e-30, Math.abs(xHi - xLo)), dy = Math.max(1e-30, Math.abs(yHi - yLo));
+  return {
+    l, t, pw, ph, n, xLo, xHi, yLo, yHi,
+    toPxX: (v: number, cl = false) => l + (cl ? clamp((v - xLo) / dx, 0, 1) : (v - xLo) / dx) * pw,
+    toPxY: (v: number, cl = false) => t + (1 - (cl ? clamp((v - yLo) / dy, 0, 1) : (v - yLo) / dy)) * ph,
+  };
+}
 
 export function marginRgb(m: number, isDark = true): [number, number, number] {
   const mix = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] =>
@@ -68,10 +62,8 @@ export function drawMap2DCrosshair(
   ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number,
   res: FeasibleMap2DResult, cursorX: number, cursorY: number, drawDot = true,
 ): void {
-  const { l, r, t, b } = MAP2D_PAD, pw = Math.max(1, w - l - r), ph = Math.max(1, h - t - b), n = res.resolution;
-  const xLo = res.xValues[0] ?? 0, xHi = res.xValues[n - 1] ?? 1, yLo = res.yValues[0] ?? 0, yHi = res.yValues[n - 1] ?? 1;
-  const px = x + l + clamp((cursorX - xLo) / Math.max(1e-30, Math.abs(xHi - xLo)), 0, 1) * pw;
-  const py = y + t + (1 - clamp((cursorY - yLo) / Math.max(1e-30, Math.abs(yHi - yLo)), 0, 1)) * ph;
+  const { l, t, pw, ph, toPxX, toPxY } = map2DGeom(w, h, res);
+  const px = x + toPxX(cursorX, true), py = y + toPxY(cursorY, true);
   ctx.save();
   ctx.strokeStyle = "rgba(255,255,255,0.72)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
   ctx.beginPath(); ctx.moveTo(x + l, py); ctx.lineTo(x + l + pw, py); ctx.moveTo(px, y + t); ctx.lineTo(px, y + t + ph); ctx.stroke();
@@ -84,8 +76,7 @@ export function drawMap2DCrosshair(
 }
 
 export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: number, res: FeasibleMap2DResult, opts: DrawMap2DOptions = {}): void {
-  const { l: padL, r: padR, t: padT, b: padB } = MAP2D_PAD;
-  const pw = Math.max(1, w - padL - padR), ph = Math.max(1, h - padT - padB), n = res.resolution;
+  const { l: padL, t: padT, pw, ph, n, xLo, xHi, yLo, yHi, toPxX, toPxY } = map2DGeom(w, h, res);
   const themeDef = opts.theme ? getTheme(opts.theme) : null;
   const isDark = themeDef ? themeDef.polarity === "dark" : true;
   ctx.clearRect(0, 0, w, h);
@@ -129,10 +120,6 @@ export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.strokeStyle = themeDef?.palette.cardBorder ?? "rgba(148,163,184,0.35)"; ctx.lineWidth = 1;
   ctx.strokeRect(padL + 0.5, padT + 0.5, pw - 1, ph - 1);
 
-  const xLo = res.xValues[0] ?? 0, xHi = res.xValues[n - 1] ?? 1, yLo = res.yValues[0] ?? 0, yHi = res.yValues[n - 1] ?? 1;
-  const toPxX = (v: number) => padL + ((v - xLo) / Math.max(1e-30, Math.abs(xHi - xLo))) * pw;
-  const toPxY = (v: number) => padT + (1 - (v - yLo) / Math.max(1e-30, Math.abs(yHi - yLo))) * ph;
-
   ctx.fillStyle = themeDef?.palette.inkMuted ?? "#94a3b8"; ctx.font = `9px ${MONO_FAMILY}`;
   ctx.textBaseline = "middle"; ctx.textAlign = "right";
   ctx.fillText(fmtCompact(yHi), padL - 4, padT + 4); ctx.fillText(fmtCompact(yLo), padL - 4, padT + ph - 3);
@@ -156,10 +143,7 @@ export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: num
     }
     if (hit(by)) continue;
     placed.push({ x: bx, y: by, w: bw, h: bh });
-    roundRect(ctx, bx, by, bw, bh, 3);
-    ctx.fillStyle = "rgba(15,23,42,0.86)"; ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.28)"; ctx.lineWidth = 1; ctx.stroke();
-    ctx.fillStyle = "#f8fafc"; ctx.fillText(lbl, bx + 4, by + bh * 0.5 + 0.5);
+    drawTextPill(ctx, bx, by, bw, bh, 3, "rgba(15,23,42,0.86)", "#f8fafc", lbl, bx + 4, by + bh * 0.5 + 0.5, "rgba(255,255,255,0.28)");
   }
   ctx.restore();
 
@@ -255,8 +239,8 @@ export function drawSankeyViewCard(
       const lblW = Math.min(vw * 0.42, 92), barX = vx + lblW + 6, barW = Math.max(16, vw - lblW - ctx.measureText(valTxt).width - 16);
       ctx.font = FONT_SMALL; ctx.fillStyle = theme.inkSecondary; ctx.textBaseline = "middle"; ctx.textAlign = "left";
       ctx.fillText(truncateToWidth(ctx, item.card.name, lblW), vx + 2, ry + 7);
-      roundRect(ctx, barX, ry + 2, barW, 10, 3); ctx.fillStyle = theme.gaugeTrack; ctx.fill();
-      roundRect(ctx, barX, ry + 2, Math.max(4, barW * (item.mag / maxMag)), 10, 3); ctx.fillStyle = subsystemAccent(item.card.tags); ctx.fill();
+      drawPill(ctx, barX, ry + 2, barW, 10, 3, theme.gaugeTrack);
+      drawPill(ctx, barX, ry + 2, Math.max(4, barW * (item.mag / maxMag)), 10, 3, subsystemAccent(item.card.tags));
       ctx.font = FONT_MONO_BOLD; ctx.fillStyle = theme.ink; ctx.textAlign = "right";
       ctx.fillText(valTxt, vx + vw - 2, ry + 7);
       ry += 22;
@@ -314,7 +298,7 @@ export function drawSankeyViewCard(
   for (const [id, p] of pos) {
     const c = doc.cards[id];
     if (!c) continue;
-    roundRect(ctx, p.x, p.y, nodeW, p.h, 2); ctx.fillStyle = subsystemAccent(c.tags); ctx.fill();
+    drawPill(ctx, p.x, p.y, nodeW, p.h, 2, subsystemAccent(c.tags));
     const isRight = p.col === nonEmpty.length - 1, lx = isRight ? p.x - 5 : p.x + nodeW + 5, midY = p.y + p.h * 0.5;
     ctx.textAlign = isRight ? "right" : "left"; ctx.textBaseline = "middle";
     ctx.font = FONT_SMALL; ctx.fillStyle = theme.ink;

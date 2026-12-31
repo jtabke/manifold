@@ -97,6 +97,8 @@ export interface AppState {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   camera: Camera;
+  cameraAnim: { from: Camera; to: Camera; startMs: number; durationMs: number } | null;
+  selectionChangedAt: number;
   doc: Document;
   snap: EvaluatedSnapshot;
   baselineSnap: EvaluatedSnapshot | null;
@@ -171,7 +173,9 @@ export interface AppState {
   selectCard: (id: string, fit?: boolean) => void;
   toggleCardPlot: (id: string) => void;
   getNonNominalCase: () => Case | null;
-  fitCameraToCards: (ids?: string[]) => void;
+  glideCameraTo: (to: Camera, durationMs?: number) => void;
+  cancelCameraAnim: () => void;
+  fitCameraToCards: (ids?: string[], instant?: boolean) => void;
   screenToWorld: (sx: number, sy: number) => { x: number; y: number };
   worldToScreen: (wx: number, wy: number) => { x: number; y: number };
   recomputeCardPlots: () => void;
@@ -284,6 +288,8 @@ export function createAppState(
   const state: AppState = {
     engine, canvas, ctx: canvas.getContext("2d")!,
     camera: { x: 40, y: 30, zoom: 1 },
+    cameraAnim: null,
+    selectionChangedAt: 0,
     doc: engine.document(), snap: engine.evaluateActive(),
     baselineSnap: null, deltaFadeUntil: 0, backSolvePreview: null, dragGhosts: null, hitRegions: [],
     selectedCardIds: new Set<string>(), selectedLinkId: null, selectedBundleLinkIds: null,
@@ -430,6 +436,7 @@ export function createAppState(
       state.selectedCardIds.clear();
       state.selectedCardIds.add(id);
       state.selectedLinkId = null;
+      state.selectionChangedAt = performance.now();
       state.impact = state.engine.impactGraph(id);
       if (fit) state.fitCameraToCards([id]);
       else state.scheduleDraw();
@@ -447,28 +454,53 @@ export function createAppState(
     },
     screenToWorld(sx, sy) { return { x: (sx - state.camera.x) / state.camera.zoom, y: (sy - state.camera.y) / state.camera.zoom }; },
     worldToScreen(wx, wy) { return { x: wx * state.camera.zoom + state.camera.x, y: wy * state.camera.zoom + state.camera.y }; },
-    fitCameraToCards(ids) {
-      const cards = ids?.length ? ids.map((id) => state.doc.cards[id]).filter(Boolean) : Object.values(state.doc.cards);
-      if (cards.length === 0) {
-        state.camera = { x: 40, y: 30, zoom: 1 };
-        btnZoom.textContent = "100%";
+    glideCameraTo(to, durationMs = 220) {
+      if (durationMs <= 0 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        state.cameraAnim = null;
+        state.camera = { ...to };
+        btnZoom.textContent = `${Math.round(to.zoom * 100)}%`;
         state.scheduleDraw();
         return;
       }
-      const { minX, minY, maxX, maxY } = cardsBounds(cards);
-      let rightInset = 0;
-      for (const id of ["pareto-popover", "proposal-bar"]) {
-        const node = document.getElementById(id);
-        if (node && !node.classList.contains("hidden")) rightInset = Math.max(rightInset, (node.offsetWidth || 320) + 24);
-      }
-      const availW = Math.max(320, state.canvas.clientWidth - rightInset);
-      const vw = Math.max(240, availW - 152);
-      const vh = Math.max(240, state.canvas.clientHeight - 184);
-      state.camera.zoom = Math.min(1.0, Math.max(0.12, Math.min(vw / Math.max(1, maxX - minX), vh / Math.max(1, maxY - minY))));
-      state.camera.x = availW / 2 - ((minX + maxX) / 2) * state.camera.zoom;
-      state.camera.y = state.canvas.clientHeight / 2 - ((minY + maxY) / 2) * state.camera.zoom;
-      btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`;
+      state.cameraAnim = { from: { ...state.camera }, to: { ...to }, startMs: performance.now(), durationMs };
       state.scheduleDraw();
+    },
+    cancelCameraAnim() {
+      if (state.cameraAnim) {
+        state.cameraAnim = null;
+        btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`;
+      }
+    },
+    fitCameraToCards(ids, instant = false) {
+      const cards = ids?.length ? ids.map((id) => state.doc.cards[id]).filter(Boolean) : Object.values(state.doc.cards);
+      let target: Camera;
+      if (cards.length === 0) {
+        target = { x: 40, y: 30, zoom: 1 };
+      } else {
+        const { minX, minY, maxX, maxY } = cardsBounds(cards);
+        let rightInset = 0;
+        for (const id of ["pareto-popover", "proposal-bar"]) {
+          const node = document.getElementById(id);
+          if (node && !node.classList.contains("hidden")) rightInset = Math.max(rightInset, (node.offsetWidth || 320) + 24);
+        }
+        const availW = Math.max(320, state.canvas.clientWidth - rightInset);
+        const vw = Math.max(240, availW - 152);
+        const vh = Math.max(240, state.canvas.clientHeight - 184);
+        const zoom = Math.min(1.0, Math.max(0.12, Math.min(vw / Math.max(1, maxX - minX), vh / Math.max(1, maxY - minY))));
+        target = {
+          zoom,
+          x: availW / 2 - ((minX + maxX) / 2) * zoom,
+          y: state.canvas.clientHeight / 2 - ((minY + maxY) / 2) * zoom,
+        };
+      }
+      if (!instant && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        state.glideCameraTo(target, 220);
+      } else {
+        state.cameraAnim = null;
+        state.camera = target;
+        btnZoom.textContent = `${Math.round(target.zoom * 100)}%`;
+        state.scheduleDraw();
+      }
     },
     recomputeCardPlots() {
       state.cardPlots.clear();
@@ -641,6 +673,7 @@ export function createAppState(
       state.selectedCardIds.clear();
       for (const c of bp.cards) if (res.aliases[c.alias]) state.selectedCardIds.add(res.aliases[c.alias]);
       state.selectedLinkId = null;
+      state.selectionChangedAt = performance.now();
       state.impact = state.selectedCardIds.size === 1 ? state.engine.impactGraph(Array.from(state.selectedCardIds)[0]) : null;
       state.showToast(`Stamped "${bp.name}" (${bp.cards.length} cards)`);
       state.scheduleDraw();
