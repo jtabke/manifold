@@ -37,13 +37,13 @@ Every Manifold workspace composes from **three irreducible primitives**:
 
 ### Zoom from equations to system architecture—and untangle layouts in one keystroke
 
-Collapse subsystems into rolled-up chips (`Card.parent_id`), route orthogonal signal buses cleanly left-to-right, and switch into distraction-free review mode without ever redrawing a block diagram. Probe `N-1` faults or shed loads interactively on the live schematic while every downstream gate updates in real time.
+Collapse subsystems into rolled-up chips (`Card.parent_id`), wire signals with **Magnetic Unit-Typed Port Preview**, route orthogonal buses cleanly left-to-right, and reuse shared sub-assemblies across cards via **`TabFidelity::Linked`** tabs. Use **Bottleneck Radar** for a 1-click glide to the tightest gate, or probe `N-1` faults and shed loads interactively on the live schematic while every downstream gate updates in real time.
 
 ![3-Level Semantic Zoom and Auto-Organize](docs/images/semantic-zoom-organize.gif)
 
 ### Explore the entire feasible trade space—and pin live views onto the board
 
-Compare nominal, fault, and playable mission-phase `Sequence` cases side by side with a **Synchronized `Sequence` Waveform Strip**, or right-click any failing gate for guided multi-knob back-solving. Drag a live crosshair across the **2D Feasible Map** (with labeled `0%` constraint walls and a `3σ` tolerance box), **pin live `2D Feasible Map` and `Flow & Budget Sankey` cards directly onto the drafting board at 60 fps**, inspect the **Pareto Frontier**, rank **Adversarial Stress Test** corners (`WCCA`, `N-1`, `SPOF`), or **drop a bench telemetry CSV** onto a card for **live residual pills & one-click calibration**—adopting any point as a `Case` immediately.
+Compare nominal, fault, and playable mission-phase `Sequence` cases side by side with a **Synchronized `Sequence` Waveform Strip**, or right-click any failing gate for guided multi-knob back-solving. Drag a live crosshair across the **2D Feasible Map** (with labeled `0%` constraint walls and a `3σ` tolerance box), **pin live `2D Feasible Map` and `Flow & Budget Sankey` cards directly onto the drafting board at 60 fps**, explore the **LHS+Polish Multi-Objective Pareto** frontier (`minimize`/`maximize`), rank **Adversarial Stress Test** corners (`WCCA`, `N-1`, `SPOF`) alongside a **3σ Variance Tornado** inside the `Stress` tab, or **drop a bench telemetry CSV** onto a card for **live residual pills & one-click calibration**—adopting any point as a `Case` immediately.
 
 ![Live Case Overlays and 4-Tab Design Space Explorer](docs/images/live-cases-and-pareto.gif)
 
@@ -115,6 +115,17 @@ Every CLI command works transparently on both portable `.manifold` ZIP archives 
 # Git-Native Hardware CI (exit codes: 0 pass, 1 gate failure, 2 stale provenance)
 ./target/debug/manifold inspect workspace.manifold --check-gates --case all
 
+# Semantic engineering PR diff (gate transitions, budget deltas, structural changes)
+./target/debug/manifold diff base.manifold.json head.manifold.json --format md --fail-on-regression
+
+# Hardware bridge: BOM rollups & Model vs. CAD drift
+./target/debug/manifold import workspace.manifold --bom kicad_bom.csv
+./target/debug/manifold import workspace.manifold --cad cad_mass.json
+
+# Portable `$alias` sub-assembly blueprints
+./target/debug/manifold blueprint export workspace.manifold --cards card_a,card_b --out subassembly.blueprint.json
+./target/debug/manifold blueprint stamp workspace.manifold subassembly.blueprint.json --dx 420 --dy 0
+
 ./target/debug/manifold export workspace.manifold --format html --out design-review.html
 ./target/debug/manifold export workspace.manifold --format json --out workspace.manifold.json
 ./target/debug/manifold export workspace.manifold --format md --out design-review.md
@@ -171,7 +182,7 @@ Manifold's core engine is written in **Rust** and compiles to both **WebAssembly
 | `crates/manifold-eval` | Topological DAG + Anderson-accelerated Tarjan SCC solver, native implicit `solve()`, stateful RK4 `Sequence` integrator, `prepare_edit`, `explore` (`sweep`, `sensitivity`, `solve_for`, `pareto`, `calibrate`) |
 | `crates/manifold-spatial` | R-tree hit testing, marquee queries, and rounded-orthogonal link routing |
 | `crates/manifold-wasm` | `wasm-bindgen` bridge (~0.2 ms scalar / `< 1 ms` 64-draw LHS ensemble eval) |
-| `crates/manifold-cli` | Unified `manifold` binary: `init`, `inspect`, `export`, `prepare`, `apply`, `serve` (`manifoldd`), `mcp`, `plugin` |
+| `crates/manifold-cli` | Unified `manifold` binary: `init`, `inspect`, `diff`, `import`, `blueprint`, `export`, `prepare`, `apply`, `serve` (`manifoldd`), `mcp`, `plugin` |
 | `web/` | Thin immediate-mode Canvas2D spatial UI (`<= 8,000 LOC` budget, zero math/solver logic in TS) |
 | `plugins/` | Zero-dependency `@block(...)` Python JSON-RPC 2.0 SDK, `registry.json`, and `thermal_transient.py` / `cantilever_beam.py` / `lunar_radiator.py` examples |
 

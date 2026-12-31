@@ -143,7 +143,13 @@ export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: num
     }
     if (hit(by)) continue;
     placed.push({ x: bx, y: by, w: bw, h: bh });
-    drawTextPill(ctx, bx, by, bw, bh, 3, "rgba(15,23,42,0.86)", "#f8fafc", lbl, bx + 4, by + bh * 0.5 + 0.5, "rgba(255,255,255,0.28)");
+    drawTextPill(
+      ctx, bx, by, bw, bh, 3,
+      isDark ? "rgba(15,23,42,0.86)" : "rgba(255,255,255,0.92)",
+      isDark ? "#f8fafc" : "#0f172a",
+      lbl, bx + 4, by + bh * 0.5 + 0.5,
+      isDark ? "rgba(255,255,255,0.28)" : "rgba(15,23,42,0.24)",
+    );
   }
   ctx.restore();
 
@@ -158,7 +164,7 @@ export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: num
     ctx.strokeRect(rx0, ry0, Math.max(2, rx1 - rx0), Math.max(2, ry1 - ry0));
     ctx.setLineDash([]);
   }
-  ctx.fillStyle = "rgba(15,23,42,0.75)"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.4;
+  ctx.fillStyle = isDark ? "rgba(15,23,42,0.75)" : "#ffffff"; ctx.strokeStyle = isDark ? "#fff" : "#0f172a"; ctx.lineWidth = 1.4;
   ctx.beginPath(); ctx.moveTo(cx0, cy0 - 5); ctx.lineTo(cx0 + 5, cy0); ctx.lineTo(cx0, cy0 + 5); ctx.lineTo(cx0 - 5, cy0); ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.restore();
 
@@ -304,7 +310,7 @@ export function drawSankeyViewCard(
     ctx.font = FONT_SMALL; ctx.fillStyle = theme.ink;
     ctx.fillText(truncateToWidth(ctx, c.name, Math.max(30, colStep * 0.40 - 6)), lx, p.h >= 22 ? midY - 5 : midY);
     if (p.h >= 22) {
-      ctx.font = FONT_MONO_BOLD; ctx.fillStyle = theme.inkMuted;
+      ctx.font = FONT_MONO_BOLD; ctx.fillStyle = theme.inkSecondary;
       ctx.fillText(formatScaledUnit(nodeMag(id), chosenUnit), lx, midY + 7);
     }
   }
