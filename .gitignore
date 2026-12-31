@@ -1,5 +1,6 @@
 # Build and tool outputs
 /target/
+/web/src/engine/wasm/
 .venv/
 __pycache__/
 *.py[cod]
@@ -34,6 +35,3 @@ test-results/
 /evidence/
 /experiments/
 /docs/briefs/
-/packages/foundation/*EVIDENCE.md
-/scripts/check_application_foundation.mjs
-/scripts/measure_application_foundation.mjs

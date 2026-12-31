@@ -1,2 +1,8 @@
 # Use consistent line endings for source and documentation.
 * text=auto eol=lf
+
+# Exclude auto-generated ts-rs protocol bindings and WASM/build outputs from
+# GitHub Linguist language statistics and default PR diffs.
+web/src/engine/generated/** linguist-generated=true
+web/src/engine/wasm/** linguist-generated=true
+web/dist/** linguist-generated=true
