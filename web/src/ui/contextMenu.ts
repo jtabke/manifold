@@ -1,32 +1,20 @@
 import type { RegisteredPluginInfo } from "../engine/client.ts";
 import type { Command, MultiplicityScale, RollupKind, SymbolMeta } from "../engine/generated/index.ts";
-import { activeTabOf, addCardLine, cardsByTag, el, escapeHtml, makeCard, makeCase, muteCards, parseAssignSym, pointInRect, uniqueCaseId, type AppState } from "../state.ts";
-import { parseScrubLiteral, shortModuleName, splitInlineComment } from "../viewport/mathFormat.ts";
+import { $, activeTabOf, addCardLine, cardsByTag, el, ERR_LINK_STATUS, escapeHtml, makeCard, makeCase, muteCards, parseAssignSym, pointInRect, topHitRegion, uniqueCaseId, type AppState } from "../state.ts";
+import { parseScrubLiteral, patchAssignmentLine, shortModuleName, splitInlineComment } from "../viewport/mathFormat.ts";
 import { THEME_LIST, subsystemAccent } from "../viewport/theme.ts";
 import { ACTIONS, addSankeyCard, runPluginCard } from "./actions.ts";
 import type { HudController } from "./hud.ts";
 
 export interface ContextMenuItem {
-  kind: "item";
-  label: string;
-  shortcut?: string;
-  shortcutSvg?: string;
-  danger?: boolean;
-  checked?: boolean;
-  dotColor?: string;
-  swatches?: [string, string, string];
-  submenu?: ContextMenuEntry[];
-  onClick?: () => void;
+  kind: "item"; label: string; shortcut?: string; shortcutSvg?: string; danger?: boolean;
+  checked?: boolean; dotColor?: string; swatches?: [string, string, string];
+  submenu?: ContextMenuEntry[]; onClick?: () => void;
 }
-
 export interface ContextIconAction { title: string; svg: string; danger?: boolean; active?: boolean; onClick: () => void; }
-
 export type ContextMenuEntry =
-  | ContextMenuItem
-  | { kind: "header"; text: string; sym?: string }
-  | { kind: "error"; text: string }
-  | { kind: "icons"; items: ContextIconAction[] }
-  | "sep";
+  | ContextMenuItem | { kind: "header"; text: string; sym?: string } | { kind: "error"; text: string }
+  | { kind: "icons"; items: ContextIconAction[] } | "sep";
 
 const item = (label: string, onClick?: () => void, opts?: Omit<ContextMenuItem, "kind" | "label" | "onClick">): ContextMenuItem =>
   ({ kind: "item", label, ...(onClick ? { onClick } : {}), ...opts });
@@ -41,11 +29,12 @@ const metaSubmenu = <T>(title: string, options: readonly [T, string][], active: 
 const backSolveAllItem = (state: AppState): ContextMenuItem =>
   item("Back-Solve All Failing Gates…", () => { if (!state.previewBackSolve()) state.showToast("Back-Solve: all gates passing or no tunable knobs found"); });
 
-const ICON_PLOT = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 13.5H13.5M3.5 11L6.5 7.5L9.5 9L13 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-const ICON_MUTE = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 2.5L13.5 13.5M6.5 4.2A5.5 5.5 0 0 1 13.5 8c-.6 1.2-1.5 2.1-2.5 2.7M9.5 11.8A5.5 5.5 0 0 1 2.5 8c.6-1.2 1.5-2.1 2.5-2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
-const ICON_DUP = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" stroke="currentColor" stroke-width="1.4"/></svg>`;
-const ICON_DEL = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 4.5H13M6 4.5V3h4v1.5M5 4.5L5.5 13h5L11 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-const ICON_LOCK = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+const svg16 = (body: string, sz = 13) => `<svg width="${sz}" height="${sz}" viewBox="0 0 16 16" fill="none" aria-hidden="true">${body}</svg>`;
+const ICON_PLOT = svg16(`<path d="M2.5 13.5H13.5M3.5 11L6.5 7.5L9.5 9L13 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`);
+const ICON_MUTE = svg16(`<path d="M2.5 2.5L13.5 13.5M6.5 4.2A5.5 5.5 0 0 1 13.5 8c-.6 1.2-1.5 2.1-2.5 2.7M9.5 11.8A5.5 5.5 0 0 1 2.5 8c.6-1.2 1.5-2.1 2.5-2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`);
+const ICON_DUP = svg16(`<rect x="5" y="5" width="8.5" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" stroke="currentColor" stroke-width="1.4"/>`);
+const ICON_DEL = svg16(`<path d="M3 4.5H13M6 4.5V3h4v1.5M5 4.5L5.5 13h5L11 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`);
+const ICON_LOCK = svg16(`<rect x="3.2" y="7" width="9.6" height="6.8" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`, 12);
 
 const pluginMenuItem = (p: RegisteredPluginInfo, attach: (id: string) => void): ContextMenuItem => {
   const ins = p.inputs.map((x) => x.name).join(","), outs = p.outputs.map((x) => x.name).join(",");
@@ -55,7 +44,6 @@ const pluginMenuItem = (p: RegisteredPluginInfo, attach: (id: string) => void): 
 const ROLLUP_OPTS: readonly [RollupKind | null, string][] = [[null, "None"], ["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
 const SCALE_OPTS: readonly [MultiplicityScale, string][] = [["none", "None"], ["installedCount", "Installed Count"], ["activeCount", "Active Count"]];
 const BUS_OPTS: readonly [RollupKind, string][] = [["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
-const ERR_LINK_STATUS = new Set(["error", "cycle", "unit-mismatch", "missing-source"]);
 
 let activeKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 function detachMenuKeys(): void {
@@ -121,7 +109,7 @@ function buildMenuContainer(container: HTMLElement, entries: ContextMenuEntry[],
 }
 
 export function showContextMenu(state: AppState, screenX: number, screenY: number, entries: ContextMenuEntry[]): void {
-  const menu = document.getElementById("context-menu")!;
+  const menu = $("context-menu");
   detachMenuKeys();
   state.closeAllPopovers();
   menu.innerHTML = "";
@@ -160,27 +148,22 @@ function applyUnitConversion(state: AppState, cardId: string, symbol: string, li
   if (!card?.model || !qty) return;
   const idx = lineIndex !== undefined ? lineIndex : tab ? tab.lines.findIndex((l) => parseAssignSym(l) === symbol) : -1;
   const rawLine = tab && idx >= 0 ? tab.lines[idx] ?? "" : "";
-  const ac = state.getNonNominalCase();
-  const isCaseOverride = Boolean(ce?.boundSymbols?.includes(symbol)) || (ac?.kind.kind === "overlay" && ac.overrides[`${cardId}.${symbol}`] !== undefined);
+  const ac = state.getOverlayCase();
+  const isCaseOverride = Boolean(ce?.boundSymbols?.includes(symbol)) || ac?.overrides[`${cardId}.${symbol}`] !== undefined;
   const lit = rawLine ? parseScrubLiteral(rawLine) : null;
   const cmds: Command[] = [];
   if (tab && idx >= 0) {
     const nextLines = [...tab.lines];
     if (targetUnit && lit && !isCaseOverride) {
       const fromUnit = lit.unit || (AFFINE_TEMP_RE.test(qty.unit) ? "K" : qty.unit);
-      const fromVal = lit.unit ? lit.num : qty.siValue;
-      const conv = state.engine.convertQuantity(fromVal, fromUnit, targetUnit, qty.absolute);
-      const nextNum = Number(conv.value.toPrecision(5));
+      const nextNum = Number(state.engine.convertQuantity(lit.unit ? lit.num : qty.siValue, fromUnit, targetUnit, qty.absolute).value.toPrecision(5));
       let nextTol = lit.tolStr;
       if (lit.tolOp && lit.tolStr && !lit.tolStr.endsWith("%")) {
         const spread = Number(lit.tolStr);
         if (Number.isFinite(spread)) nextTol = String(Number(state.engine.convertQuantity(spread, fromUnit, targetUnit, false).value.toPrecision(4)));
       }
-      const rhs = lit.tolOp
-        ? (lit.unitFirst ? `${nextNum} ${targetUnit} ${lit.tolOp} ${nextTol}` : `${nextNum} ${lit.tolOp} ${nextTol} ${targetUnit}`)
-        : `${nextNum} ${targetUnit}`;
-      nextLines[idx] = `${lit.sym} ${lit.op} ${rhs}${lit.comment ? ` ${lit.comment}` : ""}`;
-      cmds.push({ op: "patchTabLines", cardId, tabId: tab.id, lines: nextLines });
+      const patched = patchAssignmentLine(rawLine, nextNum, { unit: targetUnit, tolStr: nextTol });
+      if (patched) { nextLines[idx] = patched; cmds.push({ op: "patchTabLines", cardId, tabId: tab.id, lines: nextLines }); }
     } else {
       const [code, comment] = splitInlineComment(rawLine), inM = code.match(TRAILING_IN_RE);
       if (inM) {
@@ -204,9 +187,7 @@ export function openUnitSwitcher(state: AppState, cardId: string, symbol: string
   const curUnit = card?.model?.symbols[symbol]?.unit || rawLine.match(TRAILING_IN_RE)?.[2] || parseScrubLiteral(rawLine)?.unit || qty.unit;
   const entries: ContextMenuEntry[] = [
     hdr("Convert · ", symbol),
-    ...options.map((opt) =>
-      item(`${opt.unit === curUnit ? "✓ " : ""}${opt.unit}`, () => applyUnitConversion(state, cardId, symbol, lineIndex, opt.unit), { shortcut: opt.formatted }),
-    ),
+    ...options.map((opt) => item(`${opt.unit === curUnit ? "✓ " : ""}${opt.unit}`, () => applyUnitConversion(state, cardId, symbol, lineIndex, opt.unit), { shortcut: opt.formatted })),
     "sep",
     item("Custom unit…", () => {
       const target = window.prompt(`Convert ${symbol} to unit:`, curUnit)?.trim();
@@ -214,9 +195,7 @@ export function openUnitSwitcher(state: AppState, cardId: string, symbol: string
       try {
         state.engine.convertQuantity(qty.siValue, AFFINE_TEMP_RE.test(qty.unit) ? "K" : qty.unit, target, qty.absolute);
         applyUnitConversion(state, cardId, symbol, lineIndex, target);
-      } catch (err) {
-        state.showToast(`Incompatible unit "${target}": ${err instanceof Error ? err.message : String(err)}`, 4000);
-      }
+      } catch (err) { state.showToast(`Incompatible unit "${target}": ${err instanceof Error ? err.message : String(err)}`, 4000); }
     }),
     item("Auto SI", () => applyUnitConversion(state, cardId, symbol, lineIndex, null)),
   ];
@@ -228,17 +207,14 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
   const world = state.screenToWorld(e.clientX, e.clientY);
 
   // 1. Subsystem Hull hit (LOD 2 / Header right-click)
-  for (let i = state.hitRegions.length - 1; i >= 0; i--) {
-    const r = state.hitRegions[i];
-    if ((r.kind === "subsystem" || r.kind === "subsystemHeader") && r.subsystemTag && pointInRect(world.x, world.y, r.rect)) {
-      const tag = r.subsystemTag;
-      const cards = cardsByTag(state.doc, tag);
-      const ids = cards.map((c) => c.id);
-      if (ids.length === 0) break;
+  const subHit = topHitRegion(state.hitRegions, world.x, world.y, (r) => (r.kind === "subsystem" || r.kind === "subsystemHeader") && Boolean(r.subsystemTag));
+  if (subHit?.subsystemTag) {
+    const tag = subHit.subsystemTag, cards = cardsByTag(state.doc, tag), ids = cards.map((c) => c.id);
+    if (ids.length > 0) {
       const allMuted = cards.every((c) => c.muted), failingCard = cards.find((c) => state.snap.cards[c.id]?.gates.some((g) => !g.pass));
       const outgoingLinks = Object.values(state.doc.links).filter((l) => ids.includes(l.from.cardId) && !ids.includes(l.to.cardId));
       state.selectedCardIds = new Set(ids); state.selectedLinkId = null; state.scheduleDraw();
-      const entries: ContextMenuEntry[] = [
+      showContextMenu(state, e.clientX, e.clientY, [
         hdr(`SUBSYSTEM · ${tag.toUpperCase()} (${ids.length})`),
         item("Zoom Into Subsystem", () => state.fitCameraToCards(ids), { shortcut: "F" }),
         item(allMuted ? "Restore Subsystem" : "Shed / Mute Subsystem", () => state.showToast(`${muteCards(state, ids, `${!allMuted ? "Shed" : "Restore"} ${tag.toUpperCase()}`) ? "Shed" : "Restored"} ${tag.toUpperCase()}`), { shortcut: "M" }),
@@ -253,36 +229,29 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
         }),
         "sep",
         item(`Delete ${tag.toUpperCase()} (${ids.length} cards)`, () => { state.selectedCardIds.clear(); state.commit([{ op: "deleteCards", cardIds: ids }], `Delete subsystem ${tag}`); }, { danger: true }),
-      ];
-      showContextMenu(state, e.clientX, e.clientY, entries);
+      ]);
       return;
     }
   }
 
   // 2. Link hit
-  for (let i = state.hitRegions.length - 1; i >= 0; i--) {
-    const r = state.hitRegions[i];
-    if (r.kind === "link" && r.linkId && pointInRect(world.x, world.y, r.rect)) {
-      const link = state.doc.links[r.linkId];
-      if (!link) break;
-      state.selectedLinkId = link.id; state.selectedCardIds.clear(); state.scheduleDraw();
-      const le = state.snap.links.find((l) => l.linkId === link.id);
-      const linkEntries: ContextMenuEntry[] = [hdr("LINK")];
-      if (le && ERR_LINK_STATUS.has(le.status)) linkEntries.push(errBanner(le.message || `Link ${le.status}`));
-      if (link.kind.type === "provenance" && state.snap.staleLinks.some((s) => s.linkId === link.id)) {
-        linkEntries.push(item("Verify & Re-pin Provenance", () => {
-          state.commit([{ op: "updateLink", linkId: link.id, pinnedRevision: state.doc.revision }], "Verify & re-pin provenance link");
-          state.showToast("Provenance verified & re-pinned");
-        }));
-      }
-      linkEntries.push(
-        item(link.muted ? "Unmute Link" : "Mute Link", () => state.commit([{ op: "setLinkMuted", linkId: link.id, muted: !link.muted }]), { shortcut: "M" }),
-        "sep",
-        item("Delete Link", () => { state.selectedLinkId = null; state.commit([{ op: "deleteLinks", linkIds: [link.id] }], "Delete link"); }, { shortcut: "Del", danger: true }),
-      );
-      showContextMenu(state, e.clientX, e.clientY, linkEntries);
-      return;
-    }
+  const linkHit = topHitRegion(state.hitRegions, world.x, world.y, (r) => r.kind === "link" && Boolean(r.linkId));
+  if (linkHit?.linkId && state.doc.links[linkHit.linkId]) {
+    const link = state.doc.links[linkHit.linkId];
+    state.selectedLinkId = link.id; state.selectedCardIds.clear(); state.scheduleDraw();
+    const le = state.snap.links.find((l) => l.linkId === link.id);
+    showContextMenu(state, e.clientX, e.clientY, [
+      hdr("LINK"),
+      ...(le && ERR_LINK_STATUS.has(le.status) ? [errBanner(le.message || `Link ${le.status}`)] : []),
+      ...(link.kind.type === "provenance" && state.snap.staleLinks.some((s) => s.linkId === link.id) ? [item("Verify & Re-pin Provenance", () => {
+        state.commit([{ op: "updateLink", linkId: link.id, pinnedRevision: state.doc.revision }], "Verify & re-pin provenance link");
+        state.showToast("Provenance verified & re-pinned");
+      })] : []),
+      item(link.muted ? "Unmute Link" : "Mute Link", () => state.commit([{ op: "setLinkMuted", linkId: link.id, muted: !link.muted }]), { shortcut: "M" }),
+      "sep",
+      item("Delete Link", () => { state.selectedLinkId = null; state.commit([{ op: "deleteLinks", linkIds: [link.id] }], "Delete link"); }, { shortcut: "Del", danger: true }),
+    ]);
+    return;
   }
 
   // 3. Card / Multi-Card / Equation row hit
@@ -336,8 +305,8 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
               if (nextName && nextName !== sym) state.commit([{ op: "renameSymbol", cardId, oldName: sym, newName: nextName }], `Rename ${sym} → ${nextName}`);
             });
           }));
-          const activeCase = state.getNonNominalCase();
-          if (activeCase && activeCase.kind.kind === "overlay") {
+          const activeCase = state.getOverlayCase();
+          if (activeCase) {
             const ovKey = `${cardId}.${sym}`, curOv = activeCase.overrides[ovKey], eqIdx = rawLine.indexOf("=");
             const defaultRhs = curOv ?? (eqIdx >= 0 ? rawLine.slice(eqIdx + 1).trim() : "");
             entries.push(item(`Override in ${activeCase.name}…`, () => {

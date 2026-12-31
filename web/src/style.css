@@ -232,7 +232,7 @@ body.presentation-mode .sequence-bar, body.presentation-mode .pareto-popover { b
 .pareto-gates.pass { color: var(--pass); }
 .pareto-gates.fail { color: var(--fail); }
 .pareto-desc { font-size: 10.5px; color: var(--muted); min-width: 0; }
-.pareto-mass { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 10px; font-weight: 600; color: var(--ink); flex-shrink: 0; }
+.pareto-obj-val { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 10px; font-weight: 600; color: var(--ink); flex-shrink: 0; }
 .pareto-drivers { border-top: 1px solid var(--border-subtle); padding-top: 6px; display: flex; flex-direction: column; gap: 3px; }
 .pareto-driver-row { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--muted); padding: 1px 4px; }
 .pareto-driver-pct { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 10px; font-weight: 600; color: var(--amber); }

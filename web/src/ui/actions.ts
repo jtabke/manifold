@@ -4,34 +4,16 @@ import type { HudController } from "./hud.ts";
 import { openExploreDrawer } from "./paretoExplorer.ts";
 
 export interface ActionDef {
-  id: string;
-  label: string;
-  shortcut?: string;
-  keywords?: string;
-  when?: (state: AppState) => boolean;
-  run: (state: AppState, hud: HudController) => void;
+  id: string; label: string; shortcut?: string; keywords?: string;
+  when?: (state: AppState) => boolean; run: (state: AppState, hud: HudController) => void;
 }
 
-/** Single declarative Action Registry shared by the `⌘K` Command Palette and Context Menus. */
 const startBlueprintStamp = (state: AppState, bp: ReturnType<AppState["listBlueprints"]>[number]) => {
-  state.activeBlueprint = bp;
-  state.blueprintCursor = state.screenToWorld(state.lastMouseScreen.x, state.lastMouseScreen.y);
-  state.showToast("Click canvas to stamp blueprint · Esc to cancel", 3600);
-  state.scheduleDraw();
+  state.activeBlueprint = bp; state.blueprintCursor = state.screenToWorld(state.lastMouseScreen.x, state.lastMouseScreen.y);
+  state.showToast("Click canvas to stamp blueprint · Esc to cancel", 3600); state.scheduleDraw();
 };
-
-const act = (
-  id: string,
-  label: string,
-  run: ActionDef["run"],
-  opts?: Pick<ActionDef, "shortcut" | "keywords" | "when">,
-): ActionDef => ({ id, label, run, ...opts });
-
-const togglePanel = (id: string, onOpen: () => void) => {
-  const panel = document.getElementById(id)!;
-  panel.classList.toggle("hidden");
-  if (!panel.classList.contains("hidden")) onOpen();
-};
+const act = (id: string, label: string, run: ActionDef["run"], opts?: Pick<ActionDef, "shortcut" | "keywords" | "when">): ActionDef => ({ id, label, run, ...opts });
+const togglePanel = (id: string, onOpen: () => void) => { const p = document.getElementById(id)!; p.classList.toggle("hidden"); if (!p.classList.contains("hidden")) onOpen(); };
 
 export function runPluginCard(state: AppState, cardId: string): void {
   if (state.daemonBridge) void state.daemonBridge.runPluginCard(cardId);
@@ -51,25 +33,14 @@ export function addCsvCard(state: AppState, hud: HudController, pos?: { x: numbe
 }
 
 export function addSankeyCard(state: AppState, hud: HudController, pos?: { x: number; y: number }): void {
-  let x: number, y: number;
-  if (pos) { x = pos.x - 170; y = pos.y - 105; }
-  else {
-    const cards = Object.values(state.doc.cards);
-    if (cards.length > 0) {
-      x = Math.max(...cards.map((c) => c.bounds.x + c.bounds.width)) + 48;
-      y = Math.min(...cards.map((c) => c.bounds.y));
-    } else {
-      const c = state.screenToWorld(state.canvas.clientWidth * 0.5, state.canvas.clientHeight * 0.5);
-      x = c.x - 170; y = c.y - 105;
-    }
-  }
-  const res = state.commit([{
+  const cards = Object.values(state.doc.cards);
+  const c = state.screenToWorld(state.canvas.clientWidth * 0.5, state.canvas.clientHeight * 0.5);
+  const x = pos ? pos.x - 170 : cards.length ? Math.max(...cards.map((k) => k.bounds.x + k.bounds.width)) + 48 : c.x - 170;
+  const y = pos ? pos.y - 105 : cards.length ? Math.min(...cards.map((k) => k.bounds.y)) : c.y - 105;
+  const newId = state.commit([{
     op: "addCard", alias: "sankey_card",
-    card: makeCard("", "Flow & Budget Sankey", { x, y, width: 340, height: 210 }, null, {
-      tags: ["view"], visual: { type: "view", viewKind: { kind: "blueprint2D" } },
-    }),
-  }], "Add Flow / Budget Sankey Card");
-  const newId = res.aliases["sankey_card"];
+    card: makeCard("", "Flow & Budget Sankey", { x, y, width: 340, height: 210 }, null, { tags: ["view"], visual: { type: "view", viewKind: { kind: "blueprint2D" } } }),
+  }], "Add Flow / Budget Sankey Card").aliases["sankey_card"];
   if (newId) { state.selectCard(newId); hud.renderHud(); }
   state.showToast("Added Flow & Budget Sankey Card");
 }

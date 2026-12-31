@@ -34,12 +34,44 @@ export const fmtNum = (v: number, sig = 3): string => (Number.isFinite(v) ? Numb
 export const fmtValUnit = (v: number, u: string, sig = 3): string => (u && u !== "1" ? `${fmtNum(v, sig)} ${u}` : fmtNum(v, sig));
 
 export function splitInlineComment(line: string): [string, string] {
-  let inQuote = false;
+  let q: string | null = null;
   for (let i = 0; i < line.length; i++) {
-    if (line[i] === '"') { inQuote = !inQuote; continue; }
-    if (!inQuote && (line[i] === "#" || (line[i] === "/" && line[i + 1] === "/"))) return [line.slice(0, i), line.slice(i)];
+    const ch = line[i];
+    if (q) { if (ch === "\\") i++; else if (ch === q) q = null; continue; }
+    if (ch === '"' || ch === "'") { q = ch; continue; }
+    if (ch === "#" || (ch === "/" && line[i + 1] === "/")) return [line.slice(0, i), line.slice(i)];
   }
   return [line, ""];
+}
+
+export const ASSIGN_SYM_RE = /^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|=)/;
+export const parseAssignSym = (line: string): string | undefined => line.match(ASSIGN_SYM_RE)?.[1];
+
+export function parseQtyText(raw: string): { num: number; unit: string } | null {
+  const norm = raw.split("±")[0].trim().replaceAll("−", "-")
+    .replace(/\s*[×x]\s*10([⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, (_, p: string) => `e${[...p].map((c) => SUP_TO_ASCII[c] ?? c).join("")}`)
+    .replace(/\s*×\s*10\^\(?([+-]?\d+)\)?/g, "e$1");
+  const m = norm.match(/^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(.*)$/);
+  const num = m ? Number(m[1]) : Number.NaN;
+  return m && Number.isFinite(num) ? { num, unit: m[2].trim() } : null;
+}
+
+export function formatLiteralRhs(val: number | string, tolOp = "", tolStr = "", unit = "", unitFirst = false): string {
+  const u = unit && unit !== "1" ? ` ${unit}` : "", t = tolOp && tolStr ? ` ${tolOp} ${tolStr}` : "";
+  return unitFirst ? `${val}${u}${t}` : `${val}${t}${u}`;
+}
+
+export function patchAssignmentLine(
+  line: string,
+  newVal: number | string,
+  opts?: { unit?: string; tolStr?: string },
+): string | null {
+  const lit = parseScrubLiteral(line);
+  if (!lit) return null;
+  const unit = opts?.unit !== undefined ? opts.unit : lit.unit;
+  const tolStr = opts?.tolStr !== undefined ? opts.tolStr : lit.tolStr;
+  const rhs = formatLiteralRhs(newVal, lit.tolOp, tolStr, unit, lit.unitFirst);
+  return `${lit.sym} ${lit.op} ${rhs}${lit.comment ? ` ${lit.comment}` : ""}`;
 }
 
 export const isUnitToken = (tok: string): boolean =>
@@ -117,14 +149,9 @@ export function fmtDisplayValUnit(v: number, u: string): string {
 }
 
 function parseQtyWithScale(formatted: string): { baseUnit: string; value: number; scale: number } | null {
-  const head = formatted
-    .replace(/\[[^\]]*\]/g, "").split("±")[0].trim().replaceAll("−", "-")
-    .replace(/\s*×\s*10([⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, (_, sup: string) => `e${[...sup].map((c) => SUP_TO_ASCII[c] ?? c).join("")}`)
-    .replace(/\s*×\s*10\^\(?([+-]?\d+)\)?/g, "e$1");
-  const m = head.match(/^(-?[\d.]+(?:[eE][+-]?\d+)?)\s*(.*)$/);
-  const value = m ? Number(m[1]) : NaN;
-  if (!m || !Number.isFinite(value)) return null;
-  const rawUnit = m[2].trim();
+  const parsed = parseQtyText(formatted.replace(/\[[^\]]*\]/g, ""));
+  if (!parsed) return null;
+  const { num: value, unit: rawUnit } = parsed;
   if (!rawUnit) return { baseUnit: "", value, scale: 1 };
   if (rawUnit === "t") return { baseUnit: "g", value: value * 1e6, scale: 1e6 };
   const norm = (u: string) => (u === "Ohm" || u === "ohm" ? "Ω" : u);

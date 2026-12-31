@@ -1,7 +1,11 @@
 import { EngineClient } from "../engine/client.ts";
 import { seedActuatorDrive, seedFullOutpost, seedLunarBase } from "../engine/lunarStarter.ts";
 import type { EvaluatedSnapshot, Rect } from "../engine/generated/index.ts";
-import { activeTabOf, addCardLine, addCardTab, clearAutosave, el, escapeHtml, LENSES, makeCard, makeCase, muteCards, parseAssignSym, uniqueCaseId, type AppState, type ToolMode } from "../state.ts";
+import {
+  $, activeTabOf, addCardLine, addCardTab, clearAutosave, copyToClipboard, downloadBlob,
+  el, ERR_LINK_STATUS, escapeHtml, LENSES, makeCard, makeCase, muteCards, parseAssignSym, selectedCardsOf, uniqueCaseId,
+  type AppState, type ToolMode,
+} from "../state.ts";
 import type { ShadingLens } from "../viewport/renderer.ts";
 import { FONT_MONO_BOLD, getTheme, THEME_LIST, truncateToWidth } from "../viewport/theme.ts";
 import { addCsvCard, addSankeyCard, matchActions } from "./actions.ts";
@@ -15,14 +19,13 @@ export interface HudController {
   openCsvEditor: (cardId: string) => void; openPalette: () => void; jumpToFirstError: () => void;
 }
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
-const ICON_PLAY = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 3.2L13 8L5 12.8V3.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
-const ICON_PAUSE = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 3.5V12.5M10.5 3.5V12.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
-const ICON_SEQ = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5L9.5 6L3.5 9.5V2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
-const ICON_CHEVRON = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const ICON_RADAR = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.5V4M8 12V14.5M1.5 8H4M12 8H14.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+const ico = (sz: number, vb: number, body: string) => `<svg width="${sz}" height="${sz}" viewBox="0 0 ${vb} ${vb}" fill="none" aria-hidden="true">${body}</svg>`;
+const ICON_PLAY = ico(12, 16, '<path d="M5 3.2L13 8L5 12.8V3.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>');
+const ICON_PAUSE = ico(12, 16, '<path d="M5.5 3.5V12.5M10.5 3.5V12.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>');
+const ICON_SEQ = ico(10, 12, '<path d="M3.5 2.5L9.5 6L3.5 9.5V2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>');
+const ICON_CHEVRON = ico(11, 12, '<path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>');
+const ICON_RADAR = ico(12, 16, '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.5V4M8 12V14.5M1.5 8H4M12 8H14.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>');
 const AC_FUNCS = ["solve(", "state(", "prev(", "lookup(", "interp(", "min(", "max(", "clamp(", "sqrt(", "exp(", "ln(", "sin(", "cos("];
-const ERR_LINK = new Set(["error", "cycle", "unit-mismatch", "missing-source"]);
 type AcItem = { text: string; kind: "sym" | "fn" | "unit" };
 
 const fmtDur = (s: number): string =>
@@ -62,7 +65,7 @@ export function initHud(state: AppState): HudController {
       if (ce.status.state === "error") out.push({ cardId: ce.cardId, message: `${state.doc.cards[ce.cardId]?.name ?? ce.cardId}: ${ce.status.message}` });
     }
     for (const le of snap.links) {
-      if (!ERR_LINK.has(le.status)) continue;
+      if (!ERR_LINK_STATUS.has(le.status)) continue;
       const l = state.doc.links[le.linkId];
       out.push({ cardId: l?.to.cardId ?? l?.from.cardId ?? null, message: le.message || `Link ${le.status}` });
     }
@@ -100,7 +103,7 @@ export function initHud(state: AppState): HudController {
     bottleneckCardId = best?.cardId ?? null;
     statusBottleneck.classList.toggle("hidden", !best);
     if (best) {
-      const pct = Math.round(best.marginPct) || 0, pctStr = `${best.marginPct >= 0 ? "+" : ""}${pct}%`;
+      const pctStr = `${best.marginPct >= 0 ? "+" : ""}${Math.round(best.marginPct) || 0}%`;
       statusBottleneck.innerHTML = `${ICON_RADAR}<span class="bottleneck-label">${escapeHtml(best.cardName)}</span> <span class="bottleneck-pct">${pctStr}</span>`;
       statusBottleneck.classList.toggle("is-fail", !best.pass);
       statusBottleneck.title = `Tightest gate: ${best.cardName} (${best.gateRaw}, ${pctStr}) — click to jump`;
@@ -109,10 +112,7 @@ export function initHud(state: AppState): HudController {
 
   function stopSeqPlayback(): void {
     if (seqTimer !== null) { window.clearInterval(seqTimer); seqTimer = null; }
-    seqPlaying = false;
-    btnSeqPlay.innerHTML = ICON_PLAY;
-    btnSeqPlay.classList.remove("active");
-    btnSeqPlay.title = "Play Sequence";
+    seqPlaying = false; btnSeqPlay.innerHTML = ICON_PLAY; btnSeqPlay.classList.remove("active"); btnSeqPlay.title = "Play Sequence";
   }
 
   function drawSeqWaveform(): void {
@@ -216,39 +216,30 @@ export function initHud(state: AppState): HudController {
     if (!kase || kase.kind.kind !== "sequence" || kase.kind.steps.length === 0) return;
     const steps = kase.kind.steps;
     seqStepIdx = ((idx % steps.length) + steps.length) % steps.length;
-    state.activeSeqStepIndex = seqStepIdx;
-    state.activeSeqStepCaseId = steps[seqStepIdx].caseId;
-    const prevSnap = state.snap;
-    const nextSnap = seqStepSnaps.length === steps.length ? seqStepSnaps[seqStepIdx] : state.engine.evaluateSequenceStep(kase.id, seqStepIdx);
+    state.activeSeqStepIndex = seqStepIdx; state.activeSeqStepCaseId = steps[seqStepIdx].caseId;
+    const prevSnap = state.snap, nextSnap = seqStepSnaps.length === steps.length ? seqStepSnaps[seqStepIdx] : state.engine.evaluateSequenceStep(kase.id, seqStepIdx);
     const now = performance.now();
     state.baselineSnap = prevSnap; state.deltaFadeUntil = now + 700;
     for (const [cid, nextCe] of Object.entries(nextSnap.cards)) {
       const prevCe = prevSnap.cards[cid];
-      if (!prevCe || nextCe.gates.length === 0) continue;
+      if (!prevCe || !nextCe.gates.length) continue;
       const prevFail = prevCe.gates.some((g) => !g.pass), nextFail = nextCe.gates.some((g) => !g.pass);
       if (prevFail !== nextFail) state.gateFlipRipples.set(cid, { startMs: now, pass: !nextFail });
     }
-    state.snap = nextSnap;
-    syncGateStatus(nextSnap);
-    seqStepsEl.querySelectorAll<HTMLButtonElement>("button[data-seq-idx]").forEach((b) => {
-      b.classList.toggle("active", Number(b.dataset.seqIdx) === seqStepIdx);
-    });
-    drawSeqWaveform();
-    state.scheduleDraw();
+    state.snap = nextSnap; syncGateStatus(nextSnap);
+    seqStepsEl.querySelectorAll<HTMLButtonElement>("button[data-seq-idx]").forEach((b) => b.classList.toggle("active", Number(b.dataset.seqIdx) === seqStepIdx));
+    drawSeqWaveform(); state.scheduleDraw();
   }
 
   function renderSequenceBar(activeCase: (typeof state.doc.cases)[number] | undefined): void {
     if (!activeCase || activeCase.kind.kind !== "sequence" || activeCase.kind.steps.length === 0) {
       stopSeqPlayback(); seqCaseId = null; seqCacheRev = -1; seqFullSnap = null; seqStepSnaps = [];
-      state.activeSeqStepIndex = null; state.activeSeqStepCaseId = null;
-      sequenceBar.classList.add("hidden");
-      return;
+      state.activeSeqStepIndex = null; state.activeSeqStepCaseId = null; sequenceBar.classList.add("hidden"); return;
     }
     const switched = seqCaseId !== activeCase.id, revChanged = seqCacheRev !== state.doc.revision;
     if (switched) { stopSeqPlayback(); seqCaseId = activeCase.id; seqStepIdx = 0; }
     if (switched || revChanged) {
-      seqCacheRev = state.doc.revision;
-      seqFullSnap = state.snap;
+      seqCacheRev = state.doc.revision; seqFullSnap = state.snap;
       seqStepSnaps = activeCase.kind.steps.map((_, i) => {
         const snap = state.engine.evaluateSequenceStep(activeCase.id, i);
         for (const [cid, ce] of Object.entries(snap.cards)) {
@@ -259,8 +250,7 @@ export function initHud(state: AppState): HudController {
       });
     }
     sequenceBar.classList.remove("hidden");
-    btnSeqPlay.innerHTML = seqPlaying ? ICON_PAUSE : ICON_PLAY;
-    btnSeqPlay.classList.toggle("active", seqPlaying);
+    btnSeqPlay.innerHTML = seqPlaying ? ICON_PAUSE : ICON_PLAY; btnSeqPlay.classList.toggle("active", seqPlaying);
     seqStepsEl.innerHTML = "";
     activeCase.kind.steps.forEach((step, i) => {
       const label = step.label || state.doc.cases.find((c) => c.id === step.caseId)?.name || step.caseId;
@@ -270,9 +260,7 @@ export function initHud(state: AppState): HudController {
       btn.onclick = () => { stopSeqPlayback(); applySeqStep(i); };
       seqStepsEl.appendChild(btn);
     });
-    if (switched) applySeqStep(0);
-    else if (revChanged) applySeqStep(seqStepIdx);
-    else drawSeqWaveform();
+    if (switched) applySeqStep(0); else if (revChanged) applySeqStep(seqStepIdx); else drawSeqWaveform();
   }
 
   function openScreenInput(box: { left: number; top: number; width: number; height: number }, initialValue: string, onCommit: (val: string) => void, opts?: { autocomplete?: boolean }): void {
@@ -430,11 +418,7 @@ export function initHud(state: AppState): HudController {
   }
 
   function openPalette(): void {
-    state.closeAllPopovers();
-    spawnPalette.classList.remove("hidden");
-    spawnInput.value = "";
-    renderPaletteList();
-    spawnInput.focus();
+    state.closeAllPopovers(); spawnPalette.classList.remove("hidden"); spawnInput.value = ""; renderPaletteList(); spawnInput.focus();
   }
 
   function renderOutliner(): void {
@@ -443,10 +427,8 @@ export function initHud(state: AppState): HudController {
     $("outliner-tab-cases").classList.toggle("active", state.outlinerTab === "cases");
     outlinerBody.innerHTML = "";
     const addRow = (name: string, dotCls: string, onClick: () => void) => {
-      const row = el("div", "rail-row");
-      row.innerHTML = `<span>${escapeHtml(name)}</span><span class="case-dot ${dotCls}"></span>`;
-      row.onclick = onClick;
-      outlinerBody.appendChild(row);
+      const row = el("div", "rail-row"); row.innerHTML = `<span>${escapeHtml(name)}</span><span class="case-dot ${dotCls}"></span>`;
+      row.onclick = onClick; outlinerBody.appendChild(row);
     };
     if (state.outlinerTab === "tree") {
       const groups = new Map<string, (typeof state.doc.cards)[string][]>();
@@ -472,12 +454,10 @@ export function initHud(state: AppState): HudController {
   }
 
   function renderThemeMenu(): void {
-    const list = $("theme-menu-list");
-    list.innerHTML = "";
+    const list = $("theme-menu-list"); list.innerHTML = "";
     for (const t of THEME_LIST) {
       const btn = el("button", "menu-item");
-      const swatches = t.swatches.map((c) => `<span class="theme-swatch-dot" style="background:${c}"></span>`).join("");
-      btn.innerHTML = `<span class="ctx-label"><span class="theme-swatch-row">${swatches}</span>${escapeHtml(t.name)}</span>${state.theme === t.id ? '<span class="ctx-check">✓</span>' : ""}`;
+      btn.innerHTML = `<span class="ctx-label"><span class="theme-swatch-row">${t.swatches.map((c) => `<span class="theme-swatch-dot" style="background:${c}"></span>`).join("")}</span>${escapeHtml(t.name)}</span>${state.theme === t.id ? '<span class="ctx-check">✓</span>' : ""}`;
       btn.onclick = () => { state.closeAllPopovers(); state.setTheme(t.id); renderThemeMenu(); };
       list.appendChild(btn);
     }
@@ -579,47 +559,34 @@ export function initHud(state: AppState): HudController {
     casePillsEl.innerHTML = ""; casePopover.innerHTML = "";
     const maxPills = 4, visibleCases = state.doc.cases.slice(0, maxPills);
     const activeCaseObj = state.doc.cases.find((c) => c.id === activeCaseId);
-    if (activeCaseObj && !visibleCases.some((c) => c.id === activeCaseObj.id) && visibleCases.length === maxPills) {
-      visibleCases[maxPills - 1] = activeCaseObj;
-    }
+    if (activeCaseObj && !visibleCases.some((c) => c.id === activeCaseObj.id) && visibleCases.length === maxPills) visibleCases[maxPills - 1] = activeCaseObj;
     for (const c of visibleCases) casePillsEl.appendChild(makeCaseBtn(c));
-    const btnCaseMore = $<HTMLButtonElement>("btn-case-more");
+    const btnCaseMore = $<HTMLButtonElement>("btn-case-more"), overflow = state.doc.cases.length > maxPills;
     btnCaseMore.classList.toggle("hidden", state.doc.cases.length === 0);
-    if (state.doc.cases.length > maxPills) {
-      btnCaseMore.textContent = `+${state.doc.cases.length - maxPills}`;
-      btnCaseMore.style.width = "auto"; btnCaseMore.style.padding = "0 7px";
-    } else {
-      btnCaseMore.innerHTML = ICON_CHEVRON;
-      btnCaseMore.style.width = ""; btnCaseMore.style.padding = "";
-    }
+    if (overflow) btnCaseMore.textContent = `+${state.doc.cases.length - maxPills}`; else btnCaseMore.innerHTML = ICON_CHEVRON;
+    btnCaseMore.style.width = overflow ? "auto" : ""; btnCaseMore.style.padding = overflow ? "0 7px" : "";
     for (const c of state.doc.cases) casePopover.appendChild(makeCaseBtn(c));
     casePopover.appendChild(el("div", "menu-sep"));
     const newSeqBtn = el("button", "menu-item");
     newSeqBtn.innerHTML = `<span class="ctx-label">${ICON_SEQ}<span>+ New Sequence…</span></span>`;
-    newSeqBtn.onclick = openSequenceBuilder;
-    casePopover.appendChild(newSeqBtn);
+    newSeqBtn.onclick = openSequenceBuilder; casePopover.appendChild(newSeqBtn);
 
-    const tags = new Set<string>();
-    for (const card of Object.values(state.doc.cards)) for (const t of card.tags) tags.add(t);
+    const tags = new Set<string>(Object.values(state.doc.cards).flatMap((c) => c.tags));
     $("btn-filter").classList.toggle("hidden", tags.size === 0);
     const filterLabel = document.getElementById("btn-filter-label");
     if (filterLabel) filterLabel.textContent = state.activeTag ? `Filter: ${state.activeTag}` : "Filter";
-    const tagPillsEl = $("tag-pills");
-    tagPillsEl.innerHTML = "";
+    const tagPillsEl = $("tag-pills"); tagPillsEl.innerHTML = "";
     for (const t of ["All", ...Array.from(tags).sort()]) {
-      const isAll = t === "All";
-      const btn = el("button", `pill-btn${(isAll ? state.activeTag === null : state.activeTag === t) ? " active" : ""}`, t);
+      const isAll = t === "All", btn = el("button", `pill-btn${(isAll ? state.activeTag === null : state.activeTag === t) ? " active" : ""}`, t);
       btn.onclick = () => { state.activeTag = isAll ? null : t; tagPopover.classList.add("hidden"); renderHud(); state.scheduleDraw(); };
       tagPillsEl.appendChild(btn);
     }
 
-    const showPlanes = Object.values(state.doc.cards).some((c) => Boolean(c.visual) || c.markup.length > 0)
-      || state.activeTool === "ink" || state.inkMode || state.globalPlanes.some((v) => !v);
+    const showPlanes = Object.values(state.doc.cards).some((c) => Boolean(c.visual) || c.markup.length > 0) || state.activeTool === "ink" || state.inkMode || state.globalPlanes.some((v) => !v);
     planePillsEl.classList.toggle("hidden", !showPlanes);
     planePillsEl.querySelectorAll<HTMLButtonElement>("button[data-plane]").forEach((b) => b.classList.toggle("active", state.globalPlanes[Number(b.dataset.plane)]));
     lensGroupEl.querySelectorAll<HTMLButtonElement>("button[data-lens]").forEach((b) => b.classList.toggle("active", b.dataset.lens === LENSES[state.lensIdx]));
     toolDock.querySelectorAll<HTMLButtonElement>("button[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === state.activeTool));
-
     blinkEl.classList.toggle("hidden", !state.blinkActive);
     $("btn-ink").classList.toggle("active", state.activeTool === "ink" || state.inkMode);
     $<HTMLButtonElement>("btn-undo").disabled = !state.engine.canUndo();
@@ -627,39 +594,28 @@ export function initHud(state: AppState): HudController {
     btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`;
 
     const perfStr = `rev ${state.doc.revision} · ${state.engine.lastEvalMs.toFixed(1)} ms`;
-    syncGateStatus(state.snap);
-    statusGates.title = `Click to jump to failing gate · ${perfStr}`;
-    $("status-perf").textContent = perfStr;
-
+    syncGateStatus(state.snap); statusGates.title = `Click to jump to failing gate · ${perfStr}`; $("status-perf").textContent = perfStr;
     renderSequenceBar(activeCaseObj);
     if (!outlinerRail.classList.contains("hidden")) renderOutliner();
   }
 
   function renderCompareTable(): void {
     const matrix = state.engine.compareCases(), activeCaseId = state.snap.activeCases[0] ?? state.doc.cases[0]?.id;
-    $("compare-mode-changed").classList.toggle("active", !compareShowAll);
-    $("compare-mode-all").classList.toggle("active", compareShowAll);
+    $("compare-mode-changed").classList.toggle("active", !compareShowAll); $("compare-mode-all").classList.toggle("active", compareShowAll);
     for (const col of matrix.columns) state.cachedCaseStatus.set(col.caseId, { passing: col.passingGates, total: col.totalGates });
     state.cachedCaseStatusRev = state.doc.revision;
 
     const colSnaps = matrix.columns.map((c) => state.engine.evaluateActive([c.caseId]));
     const cardIdByName = new Map(Object.values(state.doc.cards).map((c) => [c.name, c.id]));
     const gateKeys = new Map<string, { cardId: string; cardName: string; lineIndex: number; raw: string }>();
-    for (const sn of colSnaps) {
-      for (const ce of Object.values(sn.cards)) {
-        const card = state.doc.cards[ce.cardId];
-        if (!card) continue;
-        for (const g of ce.gates) {
-          const k = `${ce.cardId}:${g.lineIndex}`;
-          if (!gateKeys.has(k)) gateKeys.set(k, { cardId: ce.cardId, cardName: card.name, lineIndex: g.lineIndex, raw: g.raw });
-        }
-      }
+    for (const sn of colSnaps) for (const ce of Object.values(sn.cards)) {
+      const card = state.doc.cards[ce.cardId]; if (!card) continue;
+      for (const g of ce.gates) { const k = `${ce.cardId}:${g.lineIndex}`; if (!gateKeys.has(k)) gateKeys.set(k, { cardId: ce.cardId, cardName: card.name, lineIndex: g.lineIndex, raw: g.raw }); }
     }
 
     const colsHtml = matrix.columns.map((c, ci) =>
       `<th class="clickable${c.caseId === activeCaseId ? " active-col" : ""}" data-col="${ci + 1}" data-case-id="${escapeHtml(c.caseId)}" title="Click to switch active Case">${escapeHtml(c.name)} <span style="color:${c.passingGates === c.totalGates ? "var(--pass)" : "var(--fail)"}">(${c.passingGates}/${c.totalGates})</span></th>`,
     ).join("");
-
     const gateRowsHtml = Array.from(gateKeys.values()).map((gk) => {
       const cells = colSnaps.map((sn, ci) => {
         const g = sn.cards[gk.cardId]?.gates.find((x) => x.lineIndex === gk.lineIndex);
@@ -669,23 +625,14 @@ export function initHud(state: AppState): HudController {
       }).join("");
       return `<tr><td class="clickable" data-col="0" data-card-id="${escapeHtml(gk.cardId)}" title="Click to focus card">${escapeHtml(`${gk.cardName} · ${gk.raw}`)}</td>${cells}</tr>`;
     }).join("");
-
     const multiCol = matrix.columns.length > 1;
-    const filteredRows = matrix.rows.filter((r) =>
-      compareShowAll || !multiCol || r.kind === "rollup" || new Set(r.cells.map((c) => c.formatted)).size > 1,
-    );
-    const dataRowsHtml = filteredRows.map((r) => {
-      const cardName = r.kind === "output" ? r.label.split(" · ")[0] : "";
-      const cid = cardName ? cardIdByName.get(cardName) : undefined;
-      const cells = r.cells.map((cell, ci) => {
-        const delta = cell.deltaPct != null && Math.abs(cell.deltaPct) > 0.05
-          ? `<span class="delta-neutral">${cell.deltaPct > 0 ? "+" : ""}${cell.deltaPct.toFixed(1)}%</span>`
-          : "";
-        return `<td data-col="${ci + 1}">${escapeHtml(cell.formatted)}${delta}</td>`;
+    const dataRowsHtml = matrix.rows
+      .filter((r) => compareShowAll || !multiCol || r.kind === "rollup" || new Set(r.cells.map((c) => c.formatted)).size > 1)
+      .map((r) => {
+        const cid = r.kind === "output" ? cardIdByName.get(r.label.split(" · ")[0]) : undefined;
+        const cells = r.cells.map((cell, ci) => `<td data-col="${ci + 1}">${escapeHtml(cell.formatted)}${cell.deltaPct != null && Math.abs(cell.deltaPct) > 0.05 ? `<span class="delta-neutral">${cell.deltaPct > 0 ? "+" : ""}${cell.deltaPct.toFixed(1)}%</span>` : ""}</td>`).join("");
+        return `<tr${r.kind === "rollup" ? ' class="rollup-row"' : ""}><td data-col="0"${cid ? ` class="clickable" data-card-id="${escapeHtml(cid)}" title="Click to focus card"` : ""}>${escapeHtml(r.label)}</td>${cells}</tr>`;
       }).join("");
-      const lblAttr = cid ? ` class="clickable" data-card-id="${escapeHtml(cid)}" title="Click to focus card"` : "";
-      return `<tr${r.kind === "rollup" ? ' class="rollup-row"' : ""}><td data-col="0"${lblAttr}>${escapeHtml(r.label)}</td>${cells}</tr>`;
-    }).join("");
 
     const wrap = $("compare-table-wrap");
     wrap.innerHTML = `<table class="compare-table"><thead><tr><th data-col="0">Metric</th>${colsHtml}</tr></thead><tbody>${gateRowsHtml}${dataRowsHtml}</tbody></table>`;
@@ -695,8 +642,7 @@ export function initHud(state: AppState): HudController {
     table.onmouseover = (ev) => {
       const cell = (ev.target as HTMLElement | null)?.closest<HTMLTableCellElement>("td, th");
       if (!cell?.dataset.col) return;
-      clearCrosshair();
-      cell.parentElement?.classList.add("crosshair-row");
+      clearCrosshair(); cell.parentElement?.classList.add("crosshair-row");
       table.querySelectorAll(`[data-col="${cell.dataset.col}"]`).forEach((n) => n.classList.add("crosshair-col"));
       if (cell.tagName === "TD") cell.classList.add("crosshair-cell");
     };
@@ -711,21 +657,17 @@ export function initHud(state: AppState): HudController {
 
   function positionSelectionBar(): void {
     const ctxOpen = !document.getElementById("context-menu")?.classList.contains("hidden");
-    const cards = Array.from(state.selectedCardIds).map((id) => state.doc.cards[id]).filter(Boolean);
+    const cards = selectedCardsOf(state);
     if (cards.length === 0 || state.isDragging || ctxOpen) { selectionBar.classList.add("hidden"); return; }
     const isMulti = cards.length > 1;
     $("sel-single-group").classList.toggle("hidden", isMulti);
     $("sel-multi-group").classList.toggle("hidden", !isMulti);
-    if (isMulti) {
-      $("sel-multi-count").textContent = `${cards.length} selected`;
-    } else {
+    if (isMulti) $("sel-multi-count").textContent = `${cards.length} selected`;
+    else {
       const card = cards[0], hasModel = Boolean(card.model);
       $("sel-crop").classList.toggle("hidden", card.visual?.type !== "media");
-      $("sel-add-line").classList.toggle("hidden", !hasModel);
-      $("sel-add-tab").classList.toggle("hidden", !hasModel);
-      $("sel-plot").classList.toggle("hidden", !hasModel);
+      for (const id of ["sel-add-line", "sel-add-tab", "sel-plot"]) $(id).classList.toggle("hidden", !hasModel);
     }
-
     let minX = Infinity, maxX = -Infinity, minY = Infinity;
     for (const c of cards) { minX = Math.min(minX, c.bounds.x); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); minY = Math.min(minY, c.bounds.y); }
     const topCenter = state.worldToScreen((minX + maxX) / 2, minY - 10);
@@ -735,7 +677,7 @@ export function initHud(state: AppState): HudController {
   }
 
   function alignSelectedCards(mode: "left" | "top" | "distH" | "distV"): void {
-    const cards = Array.from(state.selectedCardIds).map((id) => state.doc.cards[id]).filter(Boolean);
+    const cards = selectedCardsOf(state);
     if (cards.length < 2) return;
     const axis = mode === "left" || mode === "distH" ? "x" : "y";
     let moves: { cardId: string; x: number; y: number }[] = [];
@@ -745,18 +687,14 @@ export function initHud(state: AppState): HudController {
     } else if (cards.length >= 3) {
       const sorted = [...cards].sort((a, b) => a.bounds[axis] - b.bounds[axis]);
       const step = (sorted[sorted.length - 1].bounds[axis] - sorted[0].bounds[axis]) / (sorted.length - 1);
-      moves = sorted.map((c, idx) => ({
-        cardId: c.id,
-        x: axis === "x" ? Math.round(sorted[0].bounds.x + idx * step) : c.bounds.x,
-        y: axis === "y" ? Math.round(sorted[0].bounds.y + idx * step) : c.bounds.y,
-      }));
+      moves = sorted.map((c, idx) => ({ cardId: c.id, x: axis === "x" ? Math.round(sorted[0].bounds.x + idx * step) : c.bounds.x, y: axis === "y" ? Math.round(sorted[0].bounds.y + idx * step) : c.bounds.y }));
     }
     if (moves.length) state.commit([{ op: "moveCards", moves }], `Align (${mode})`);
   }
 
   function duplicateSelectedCards(): void {
     const beforeIds = new Set(Object.keys(state.doc.cards));
-    const commands = Array.from(state.selectedCardIds).map((id) => state.doc.cards[id]).filter(Boolean).map((c) => ({
+    const commands = selectedCardsOf(state).map((c) => ({
       op: "addCard" as const,
       card: { ...JSON.parse(JSON.stringify(c)), id: "", name: `${c.name} copy`, bounds: { ...c.bounds, x: c.bounds.x + 36, y: c.bounds.y + 36 } },
     }));
@@ -806,13 +744,9 @@ export function initHud(state: AppState): HudController {
     state.onResetWorkspace?.();
   }
   async function resetWorkspace(docId: string, seed?: (e: EngineClient) => void, toast?: string): Promise<void> {
-    clearWorkspaceCaches(); clearAutosave();
-    state.closeAllPopovers();
-    state.engine = await EngineClient.create(docId);
-    seed?.(state.engine);
-    state.refresh();
-    if (seed) state.fitCameraToCards();
-    if (toast) state.showToast(toast);
+    clearWorkspaceCaches(); clearAutosave(); state.closeAllPopovers();
+    state.engine = await EngineClient.create(docId); seed?.(state.engine);
+    state.refresh(); if (seed) state.fitCameraToCards(); if (toast) state.showToast(toast);
   }
 
   btnSeqPlay.onclick = () => {
@@ -827,35 +761,22 @@ export function initHud(state: AppState): HudController {
   const scrubWaveformAt = (clientX: number) => {
     const kase = state.doc.cases.find((c) => c.id === seqCaseId);
     if (!kase || kase.kind.kind !== "sequence" || kase.kind.steps.length === 0) return;
-    const rect = seqWaveform.getBoundingClientRect();
-    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    const steps = kase.kind.steps;
-    const total = steps.reduce((s, st) => s + Math.max(1e-6, st.durationS), 0);
+    const rect = seqWaveform.getBoundingClientRect(), frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const steps = kase.kind.steps, total = steps.reduce((s, st) => s + Math.max(1e-6, st.durationS), 0);
     let acc = 0, idx = steps.length - 1;
-    for (let i = 0; i < steps.length; i++) {
-      acc += Math.max(1e-6, steps[i].durationS) / total;
-      if (frac <= acc) { idx = i; break; }
-    }
-    stopSeqPlayback();
-    if (idx !== seqStepIdx) applySeqStep(idx);
+    for (let i = 0; i < steps.length; i++) { acc += Math.max(1e-6, steps[i].durationS) / total; if (frac <= acc) { idx = i; break; } }
+    stopSeqPlayback(); if (idx !== seqStepIdx) applySeqStep(idx);
   };
   seqWaveform.onpointerdown = (e) => { scrubbingWave = true; seqWaveform.setPointerCapture(e.pointerId); scrubWaveformAt(e.clientX); };
   seqWaveform.onpointermove = (e) => { if (scrubbingWave) scrubWaveformAt(e.clientX); };
-  seqWaveform.onpointerup = (e) => {
-    if (!scrubbingWave) return;
-    scrubbingWave = false;
-    if (seqWaveform.hasPointerCapture(e.pointerId)) seqWaveform.releasePointerCapture(e.pointerId);
-  };
+  seqWaveform.onpointerup = (e) => { if (!scrubbingWave) return; scrubbingWave = false; if (seqWaveform.hasPointerCapture(e.pointerId)) seqWaveform.releasePointerCapture(e.pointerId); };
   seqWaveform.onpointercancel = () => { scrubbingWave = false; };
 
   // Button bindings
-  $("btn-menu").onclick = () => state.togglePopover($("file-menu"));
-  $("btn-menu-help").onclick = () => state.togglePopover($("help-popover"));
-  $("btn-case-more").onclick = () => state.togglePopover(casePopover);
-  $("btn-filter").onclick = () => state.togglePopover(tagPopover);
-  $("btn-help").onclick = () => state.togglePopover($("help-popover"));
-  $("btn-cmd").onclick = openPalette;
-  $("empty-new-card").onclick = openPalette;
+  for (const [btnId, popId] of [["btn-menu", "file-menu"], ["btn-menu-help", "help-popover"], ["btn-case-more", "case-popover"], ["btn-filter", "tag-popover"], ["btn-help", "help-popover"]] as const) {
+    $(btnId).onclick = () => state.togglePopover($(popId));
+  }
+  $("btn-cmd").onclick = $("empty-new-card").onclick = openPalette;
   $("empty-load-demo").onclick = () => $("btn-demo").click();
 
   $("btn-new").onclick = () => resetWorkspace(`blank-${Date.now()}`, undefined, "Blank canvas ready — press Shift+A to add a Card");
@@ -871,10 +792,7 @@ export function initHud(state: AppState): HudController {
     btn.onclick = () => { state.globalPlanes[Number(btn.dataset.plane)] = !state.globalPlanes[Number(btn.dataset.plane)]; renderHud(); state.scheduleDraw(); };
   });
   lensGroupEl.querySelectorAll<HTMLButtonElement>("button[data-lens]").forEach((btn) => {
-    btn.onclick = () => {
-      const idx = LENSES.indexOf(btn.dataset.lens as ShadingLens);
-      if (idx >= 0) { state.lensIdx = idx; renderHud(); state.scheduleDraw(); }
-    };
+    btn.onclick = () => { const idx = LENSES.indexOf(btn.dataset.lens as ShadingLens); if (idx >= 0) { state.lensIdx = idx; renderHud(); state.scheduleDraw(); } };
   });
   toolDock.querySelectorAll<HTMLButtonElement>("button[data-tool]").forEach((btn) => {
     btn.onclick = () => {
@@ -890,25 +808,19 @@ export function initHud(state: AppState): HudController {
   $("btn-close-compare").onclick = () => compareDrawer.classList.add("hidden");
   $("compare-mode-changed").onclick = () => { compareShowAll = false; renderCompareTable(); };
   $("compare-mode-all").onclick = () => { compareShowAll = true; renderCompareTable(); };
-  $("btn-copy-md").onclick = () => { void navigator.clipboard?.writeText(state.engine.exportMarkdown(state.snap.activeCases[0])).then(() => state.showToast("Copied Markdown to clipboard")); };
-  $("btn-copy-csv").onclick = () => { void navigator.clipboard?.writeText(state.engine.exportCsv(state.snap.activeCases[0])).then(() => state.showToast("Copied CSV to clipboard")); };
+  $("btn-copy-md").onclick = () => void copyToClipboard(state, state.engine.exportMarkdown(state.snap.activeCases[0]), "Markdown");
+  $("btn-copy-csv").onclick = () => void copyToClipboard(state, state.engine.exportCsv(state.snap.activeCases[0]), "CSV");
   $("doc-name").onclick = () => openScreenInput($("doc-name").getBoundingClientRect(), state.doc.id, (val) => {
     const id = val.trim();
     if (id && id !== state.doc.id) state.commit([{ op: "renameDocument", id }], `Rename workspace → ${id}`);
   });
   $("btn-undo").onclick = () => { if (state.undo()) state.refresh(); };
   $("btn-redo").onclick = () => { if (state.redo()) state.refresh(); };
-  const downloadBlob = (content: BlobPart, mime: string, filename: string) => {
-    state.closeAllPopovers();
-    const url = URL.createObjectURL(new Blob([content], { type: mime }));
-    const a = document.createElement("a");
-    a.href = url; a.download = filename; a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-  $("btn-save").onclick = () => downloadBlob(state.engine.saveArchive().slice(), "application/zip", `${state.doc.id}.manifold`);
-  $("btn-save-json").onclick = () => downloadBlob(state.engine.saveCanonicalJson(), "application/json", `${state.doc.id}.manifold.json`);
-  $("btn-export-md").onclick = () => downloadBlob(state.engine.exportMarkdown(state.snap.activeCases[0]), "text/markdown", `${state.doc.id}.md`);
-  $("btn-export-csv").onclick = () => downloadBlob(state.engine.exportCsv(state.snap.activeCases[0]), "text/csv", `${state.doc.id}.csv`);
+  const exportFile = (content: BlobPart, mime: string, ext: string) => { state.closeAllPopovers(); downloadBlob(content, mime, `${state.doc.id}${ext}`); };
+  $("btn-save").onclick = () => exportFile(state.engine.saveArchive().slice(), "application/zip", ".manifold");
+  $("btn-save-json").onclick = () => exportFile(state.engine.saveCanonicalJson(), "application/json", ".manifold.json");
+  $("btn-export-md").onclick = () => exportFile(state.engine.exportMarkdown(state.snap.activeCases[0]), "text/markdown", ".md");
+  $("btn-export-csv").onclick = () => exportFile(state.engine.exportCsv(state.snap.activeCases[0]), "text/csv", ".csv");
   const inputOpen = $<HTMLInputElement>("input-open");
   inputOpen.onchange = async () => {
     state.closeAllPopovers();
@@ -916,31 +828,22 @@ export function initHud(state: AppState): HudController {
     if (!file) return;
     try {
       state.engine.loadArchive(new Uint8Array(await file.arrayBuffer()));
-      clearWorkspaceCaches(); clearAutosave();
-      state.refresh(); state.fitCameraToCards(undefined, true);
+      clearWorkspaceCaches(); clearAutosave(); state.refresh(); state.fitCameraToCards(undefined, true);
       state.showToast(`Opened ${file.name}`);
-    } catch (err) {
-      state.showToast(`Failed to open ${file.name}: ${err instanceof Error ? err.message : String(err)}`, 4000);
-    } finally {
-      inputOpen.value = "";
-    }
+    } catch (err) { state.showToast(`Failed to open ${file.name}: ${err instanceof Error ? err.message : String(err)}`, 4000); }
+    finally { inputOpen.value = ""; }
   };
   btnZoom.onclick = () => { state.camera.zoom = 1; btnZoom.textContent = "100%"; state.scheduleDraw(); };
   $("btn-fit").onclick = () => state.fitCameraToCards(state.selectedCardIds.size > 0 ? Array.from(state.selectedCardIds) : undefined);
-  $("btn-organize").onclick = () => state.organizeLayout();
+  $("btn-organize").onclick = $("sel-organize").onclick = () => state.organizeLayout();
   const btnMap = $<HTMLButtonElement>("btn-map");
   btnMap.onclick = () => { state.showMinimap = !state.showMinimap; btnMap.classList.toggle("active", state.showMinimap); state.scheduleDraw(); };
-  $("sel-organize").onclick = () => state.organizeLayout();
-
-  statusBottleneck.onclick = () => {
-    if (bottleneckCardId && state.doc.cards[bottleneckCardId]) state.selectCard(bottleneckCardId, true);
-  };
+  statusBottleneck.onclick = () => { if (bottleneckCardId && state.doc.cards[bottleneckCardId]) state.selectCard(bottleneckCardId, true); };
 
   statusGates.onclick = () => {
     const failingCards = Object.values(state.snap.cards).filter((c) => c.gates.some((g) => !g.pass));
     if (failingCards.length === 0) { state.fitCameraToCards(); state.showToast("All gates passing"); return; }
-    const gatesPopover = $("gates-popover");
-    gatesPopover.innerHTML = "";
+    const gatesPopover = $("gates-popover"); gatesPopover.innerHTML = "";
     gatesPopover.appendChild(el("div", "ctx-header", `Failing Constraints (${failingCards.reduce((n, c) => n + c.gates.filter((g) => !g.pass).length, 0)})`));
     const grouped = new Map<string, typeof failingCards>();
     for (const ce of failingCards) {
@@ -950,8 +853,7 @@ export function initHud(state: AppState): HudController {
     for (const [sub, list] of grouped.entries()) {
       gatesPopover.appendChild(el("div", "theme-section-label", `${sub} · ${list.length}`));
       for (const ce of list) {
-        const card = state.doc.cards[ce.cardId];
-        if (!card) continue;
+        const card = state.doc.cards[ce.cardId]; if (!card) continue;
         for (const g of ce.gates.filter((g) => !g.pass)) {
           const btn = el("button", "menu-item");
           btn.innerHTML = `<span class="ctx-label">${escapeHtml(card.name)}</span><span class="menu-shortcut" style="color:var(--fail);font-weight:600">${escapeHtml(g.marginPct != null ? `${g.marginPct.toFixed(0)}%` : "FAIL")}</span>`;
@@ -970,27 +872,24 @@ export function initHud(state: AppState): HudController {
   outlinerSearch.oninput = renderOutliner;
 
   $("sel-crop").onclick = () => {
-    const card = state.doc.cards[Array.from(state.selectedCardIds)[0]];
+    const card = selectedCardsOf(state)[0];
     if (!card || card.visual?.type !== "media") return;
-    state.cropCardId = card.id; state.closeAllPopovers();
-    state.showToast("Drag a crop box on the image · Esc to cancel", 3200); state.scheduleDraw();
+    state.cropCardId = card.id; state.closeAllPopovers(); state.showToast("Drag a crop box on the image · Esc to cancel", 3200); state.scheduleDraw();
   };
   $("sel-add-line").onclick = () => {
-    const card = state.doc.cards[Array.from(state.selectedCardIds)[0]], tab = activeTabOf(card);
+    const card = selectedCardsOf(state)[0], tab = activeTabOf(card);
     if (!card || !tab) return;
     openTransientInput({ x: card.bounds.x + 8, y: card.bounds.y + (card.model!.tabs.length > 1 ? 64 : 40) + tab.lines.length * 25, width: card.bounds.width - 16, height: 22 }, "", (val) => addCardLine(state, card.id, tab.id, val), { autocomplete: true });
   };
-  $("sel-add-tab").onclick = () => { const id = Array.from(state.selectedCardIds)[0]; if (id) addCardTab(state, id); };
-  $("sel-plot").onclick = () => { const id = Array.from(state.selectedCardIds)[0]; if (id) state.toggleCardPlot(id); };
-  const toggleSelectedMute = () => { if (state.selectedCardIds.size) muteCards(state, Array.from(state.selectedCardIds)); };
-  const deleteSelected = () => {
+  $("sel-add-tab").onclick = () => { const [id] = state.selectedCardIds; if (id) addCardTab(state, id); };
+  $("sel-plot").onclick = () => { const [id] = state.selectedCardIds; if (id) state.toggleCardPlot(id); };
+  $("sel-mute").onclick = $("sel-multi-mute").onclick = () => { if (state.selectedCardIds.size) muteCards(state, Array.from(state.selectedCardIds)); };
+  $("sel-dup").onclick = duplicateSelectedCards;
+  $("sel-del").onclick = $("sel-multi-del").onclick = () => {
     if (!state.selectedCardIds.size) return;
     const cardIds = Array.from(state.selectedCardIds); state.selectedCardIds.clear(); state.impact = null;
     state.commit([{ op: "deleteCards", cardIds }], "Delete cards");
   };
-  $("sel-mute").onclick = $("sel-multi-mute").onclick = toggleSelectedMute;
-  $("sel-dup").onclick = duplicateSelectedCards;
-  $("sel-del").onclick = $("sel-multi-del").onclick = deleteSelected;
   for (const [id, m] of [["sel-align-left", "left"], ["sel-align-top", "top"], ["sel-dist-h", "distH"], ["sel-dist-v", "distV"]] as const) $(id).onclick = () => alignSelectedCards(m);
 
   const jumpToFirstError = () => {
@@ -998,7 +897,6 @@ export function initHud(state: AppState): HudController {
     if (first.cardId && state.doc.cards[first.cardId]) state.selectCard(first.cardId, true);
     state.showToast(first.message, 4000);
   };
-
   const controller: HudController = { renderHud, renderOutliner, renderCompareTable, positionSelectionBar, duplicateSelectedCards, openTransientInput, openCsvEditor, openPalette, jumpToFirstError };
   return controller;
 }

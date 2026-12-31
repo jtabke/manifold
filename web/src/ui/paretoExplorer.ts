@@ -3,9 +3,8 @@ import type {
   AdversarialStressResult, CalibrateResult, CalibrateTarget, Document, EvaluatedSnapshot,
   FeasibleMap2DResult, ParetoCandidate, ParetoResult, StressScenario, StressScenarioKind,
 } from "../engine/generated/index.ts";
-import { activeCaseStack, escapeHtml, makeCard, makeCase, uniqueCaseId, type AppState } from "../state.ts";
-import { clamp, fmtDisplayValUnit, fmtNum, fmtValUnit } from "../viewport/mathFormat.ts";
-import { LITERAL_SCRUB_RE } from "../viewport/renderer.ts";
+import { $, activeCaseStack, activeTabOf, copyToClipboard, escapeHtml, makeCard, makeCase, uniqueCaseId, type AppState } from "../state.ts";
+import { clamp, fmtDisplayValUnit, fmtNum, fmtValUnit, LITERAL_SCRUB_RE } from "../viewport/mathFormat.ts";
 import { MAP2D_PAD, drawMap2DCanvas, map2DOverlay } from "../viewport/viewCards.ts";
 import type { HudController } from "./hud.ts";
 
@@ -71,7 +70,8 @@ const selectOpts = (items: Array<[string, string]>, selected: string): string =>
   items.map(([v, lbl]) => `<option value="${escapeHtml(v)}"${v === selected ? " selected" : ""}>${escapeHtml(lbl)}</option>`).join("");
 
 export function initParetoExplorer(state: AppState, hud: HudController): ParetoController {
-  const panel = document.getElementById("pareto-popover")!;
+  const panel = $("pareto-popover");
+  const on = <E extends Event = Event>(sel: string, ev: string, fn: (e: E) => void) => panel.querySelector(sel)?.addEventListener(ev, fn as EventListener);
   let activeTab: ExploreTab = "pareto";
   let savedSnap: EvaluatedSnapshot | null = null;
   let currentResult: ParetoResult | null = null, activeObjective: string | undefined, maximizeObjective = false;
@@ -88,10 +88,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     state.previewMutedCards = null;
     const hadResiduals = state.benchResiduals.size > 0;
     if (hadResiduals) state.benchResiduals.clear();
-    if (!savedSnap) {
-      if (hadResiduals) state.scheduleDraw();
-      return;
-    }
+    if (!savedSnap) { if (hadResiduals) state.scheduleDraw(); return; }
     state.snap = savedSnap; state.baselineSnap = null; state.deltaFadeUntil = 0; savedSnap = null;
     hud.renderHud(); state.scheduleDraw();
   }
@@ -112,28 +109,17 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     close(); state.showToast(`Adopted Case: ${name}`);
   }
 
-  async function copyBrief(text: string, label: string): Promise<void> {
-    try { await navigator.clipboard.writeText(text); state.showToast(`Copied ${label} to clipboard`); }
-    catch { state.showToast(`${label} ready (clipboard unavailable)`); }
-  }
-
   const footerHtml = (prefix: string, disabled: boolean, briefTitle: string) =>
     `<div class="pareto-actions"><button id="${prefix}-adopt" class="hud-btn primary-btn"${disabled ? " disabled" : ""}>Adopt as Case</button><button id="${prefix}-brief" class="hud-btn" title="${briefTitle}">Copy Agent Brief</button></div>`;
 
   function bindExploreFooter(prefix: string, onAdopt: () => void, onBrief: () => void): HTMLButtonElement {
     const adoptBtn = panel.querySelector<HTMLButtonElement>(`#${prefix}-adopt`)!;
     adoptBtn.addEventListener("click", onAdopt);
-    panel.querySelector(`#${prefix}-brief`)?.addEventListener("click", onBrief);
+    on(`#${prefix}-brief`, "click", onBrief);
     return adoptBtn;
   }
 
-  function bindCardList<T>(
-    selector: string,
-    attr: string,
-    items: T[],
-    adoptBtn: HTMLButtonElement | null,
-    onSelect: (item: T, rerender: boolean) => void,
-  ): void {
+  function bindCardList<T>(selector: string, attr: string, items: T[], adoptBtn: HTMLButtonElement | null, onSelect: (item: T, rerender: boolean) => void): void {
     panel.querySelectorAll<HTMLElement>(selector).forEach((el) => {
       const idx = Number(el.getAttribute(attr)), item = items[idx];
       if (!item) return;
@@ -147,23 +133,11 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   }
 
   function renderShell(title: string, subtitleHtml: string, bodyHtml: string): void {
-    const tabBtn = (id: ExploreTab, lbl: string) =>
-      `<button class="seg-btn${activeTab === id ? " active" : ""}" data-tab="${id}">${lbl}</button>`;
-    panel.innerHTML = `
-      <div class="pareto-head">
-        <div><div class="pareto-title">${title}</div><div class="pareto-sub">${subtitleHtml}</div></div>
-        <button id="pareto-close" class="hud-btn icon-btn" title="Close" aria-label="Close">
-          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        </button>
-      </div>
-      <div class="seg-group explore-tabs" role="tablist">${tabBtn("pareto", "Frontier")}${tabBtn("map2d", "2D Map")}${tabBtn("stress", "Stress")}${tabBtn("calibrate", "Calibrate")}</div>
-      ${bodyHtml}`;
-    panel.querySelector("#pareto-close")?.addEventListener("click", close);
+    const tabBtn = (id: ExploreTab, lbl: string) => `<button class="seg-btn${activeTab === id ? " active" : ""}" data-tab="${id}">${lbl}</button>`;
+    panel.innerHTML = `<div class="pareto-head"><div><div class="pareto-title">${title}</div><div class="pareto-sub">${subtitleHtml}</div></div><button id="pareto-close" class="hud-btn icon-btn" title="Close" aria-label="Close"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div><div class="seg-group explore-tabs" role="tablist">${tabBtn("pareto", "Frontier")}${tabBtn("map2d", "2D Map")}${tabBtn("stress", "Stress")}${tabBtn("calibrate", "Calibrate")}</div>${bodyHtml}`;
+    on("#pareto-close", "click", close);
     panel.querySelectorAll<HTMLButtonElement>(".explore-tabs [data-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const next = btn.dataset.tab as ExploreTab;
-        if (next && next !== activeTab) switchTab(next);
-      });
+      btn.addEventListener("click", () => { const next = btn.dataset.tab as ExploreTab; if (next && next !== activeTab) switchTab(next); });
     });
   }
 
@@ -248,7 +222,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
           const isSel = selectedCandidate?.id === c.id;
           return `<button class="pareto-card${isSel ? " active" : ""}" data-idx="${pts.indexOf(c)}">
             <div class="pareto-card-top"><span class="pareto-arch">${escapeHtml(c.archetype ?? "Frontier")}</span><span class="pareto-gates ${c.passingGates === c.totalGates ? "pass" : "fail"}">${c.passingGates}/${c.totalGates} · ${fmtPct(c.worstMarginPct)}</span></div>
-            <div class="pareto-card-bot"><span class="pareto-desc">${escapeHtml(c.summary)}</span><span class="pareto-mass">${escapeHtml(c.objectiveFormatted)}</span></div>
+            <div class="pareto-card-bot"><span class="pareto-desc">${escapeHtml(c.summary)}</span><span class="pareto-obj-val">${escapeHtml(c.objectiveFormatted)}</span></div>
           </button>`;
         }).join("")}
       </div>
@@ -256,14 +230,8 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       ${footerHtml("pareto", !selectedCandidate, "Copy structured mission brief for MCP agent")}`,
     );
 
-    panel.querySelector("#pareto-dir-toggle")?.addEventListener("click", () => {
-      maximizeObjective = !maximizeObjective;
-      clearPreview(); loadActiveTab();
-    });
-    panel.querySelector("#pareto-obj")?.addEventListener("change", (ev) => {
-      activeObjective = (ev.target as HTMLSelectElement).value;
-      clearPreview(); loadActiveTab();
-    });
+    on("#pareto-dir-toggle", "click", () => { maximizeObjective = !maximizeObjective; clearPreview(); loadActiveTab(); });
+    on("#pareto-obj", "change", (ev) => { activeObjective = (ev.target as HTMLSelectElement).value; clearPreview(); loadActiveTab(); });
     const adoptBtn = bindExploreFooter(
       "pareto",
       () => {
@@ -271,7 +239,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
         const name = selectedCandidate.archetype ? `${selectedCandidate.archetype.split(" ")[0]}: ${selectedCandidate.summary}` : selectedCandidate.summary;
         adoptOverlay(name, "pareto", selectedCandidate);
       },
-      () => copyBrief(buildParetoBrief(res), "Agent Trade Brief"),
+      () => void copyToClipboard(state, buildParetoBrief(res), "Agent Trade Brief"),
     );
     bindCardList(".pareto-dot, .pareto-card", "data-idx", pts, adoptBtn, (cand, rerender) => {
       selectedCandidate = cand; previewOverlay(cand);
@@ -358,11 +326,11 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
 
     const canvas = panel.querySelector<HTMLCanvasElement>("#map2d-canvas")!;
     const readout = panel.querySelector<HTMLElement>("#map2d-readout")!;
-    panel.querySelector("#map2d-pin")?.addEventListener("click", () => pinMap2DToCanvas(res));
+    on("#map2d-pin", "click", () => pinMap2DToCanvas(res));
     const adoptBtn = bindExploreFooter(
       "map2d",
       () => { if (!mapPoint) return; const ov = map2DOverlay(res, mapPoint.x, mapPoint.y); adoptOverlay(`Map: ${ov.summary}`, "map2d", ov); },
-      () => copyBrief(buildMap2DBrief(res), "2D Map Agent Brief"),
+      () => void copyToClipboard(state, buildMap2DBrief(res), "2D Map Agent Brief"),
     );
 
     const n = res.resolution, xLo = res.xValues[0] ?? 0, xHi = res.xValues[n - 1] ?? 1, yLo = res.yValues[0] ?? 0, yHi = res.yValues[n - 1] ?? 1;
@@ -400,8 +368,8 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       else { if (val === curXKey) mapXKey = curYKey; mapYKey = val; }
       mapPoint = null; clearPreview(); loadActiveTab();
     };
-    panel.querySelector("#map2d-x")?.addEventListener("change", (ev) => onAxisChange("x", (ev.target as HTMLSelectElement).value));
-    panel.querySelector("#map2d-y")?.addEventListener("change", (ev) => onAxisChange("y", (ev.target as HTMLSelectElement).value));
+    on("#map2d-x", "change", (ev) => onAxisChange("x", (ev.target as HTMLSelectElement).value));
+    on("#map2d-y", "change", (ev) => onAxisChange("y", (ev.target as HTMLSelectElement).value));
   }
 
   // ── TAB 3: ADVERSARIAL STRESS TEST ───────────────────────────────────────
@@ -457,7 +425,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     const adoptBtn = bindExploreFooter(
       "stress",
       () => { if (selectedScenario) adoptOverlay(`${STRESS_BADGE[selectedScenario.kind].text}: ${selectedScenario.label}`, "stress", scenarioOverlay(selectedScenario)); },
-      () => copyBrief(buildStressBrief(res), "Stress Agent Brief"),
+      () => void copyToClipboard(state, buildStressBrief(res), "Stress Agent Brief"),
     );
     bindCardList(".stress-card", "data-sidx", res.scenarios, adoptBtn, (scen, rerender) => {
       selectedScenario = scen; previewOverlay(scenarioOverlay(scen));
@@ -480,7 +448,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     for (const ce of Object.values(snap0.cards)) {
       const card = state.doc.cards[ce.cardId];
       if (!card || card.muted || !card.model) continue;
-      const tab = card.model.tabs.find((t) => t.id === (ce.activeTab ?? card.model?.activeTab)) ?? card.model.tabs[0];
+      const tab = activeTabOf(card, ce);
       const literalSyms = new Set((tab?.lines ?? []).map((l) => l.match(LITERAL_SCRUB_RE)?.[1]).filter(Boolean));
       const bound = new Set(ce.boundSymbols);
       for (const [sym, se] of Object.entries(ce.symbols)) {
@@ -595,26 +563,24 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       calTargets.push({ cardId, symbol, measured, operatingOverrides: {} });
       calResult = null; clearPreview(); renderCalibrate();
     };
-    panel.querySelector("#cal-add-btn")?.addEventListener("click", addTarget);
+    on("#cal-add-btn", "click", addTarget);
     valInp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); addTarget(); } });
-    panel.querySelector<HTMLInputElement>("#cal-csv-input")?.addEventListener("change", async (ev) => {
+    on<Event>("#cal-csv-input", "change", async (ev) => {
       const file = (ev.target as HTMLInputElement).files?.[0];
       if (!file) return;
       const parsed = parseBenchCsv(await file.text(), state.doc);
       if (!parsed) { state.showToast("No bench targets found (expected card,symbol,measured or target,measured)"); return; }
-      calTargets = parsed;
-      calResult = null;
-      runCalibrateFit();
+      calTargets = parsed; calResult = null; runCalibrateFit();
       state.showToast(`Loaded ${parsed.length} bench target${parsed.length === 1 ? "" : "s"} from ${file.name}`);
     });
     panel.querySelectorAll<HTMLButtonElement>(".cal-rm").forEach((btn) => {
       btn.addEventListener("click", () => { calTargets.splice(Number(btn.dataset.rm), 1); calResult = null; clearPreview(); renderCalibrate(); });
     });
-    panel.querySelector("#cal-fit")?.addEventListener("click", runCalibrateFit);
+    on("#cal-fit", "click", runCalibrateFit);
     bindExploreFooter(
       "cal",
       () => { if (calResult && Object.keys(calResult.overrides).length > 0) adoptOverlay("Calibrated (Bench)", "cal", { summary: "Bench Calibration", overrides: calResult.overrides }); },
-      () => copyBrief(buildCalibrateBrief(calTargets, calResult), "Calibration Agent Brief"),
+      () => void copyToClipboard(state, buildCalibrateBrief(calTargets, calResult), "Calibration Agent Brief"),
     );
   }
 
@@ -625,20 +591,16 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     if (activeTab === "pareto") {
       currentResult = state.engine.paretoExplore(cases, activeObjective, maximizeObjective);
       state.shadowPrices = new Map(currentResult.shadowPrices.map((d) => [d.cardId, d.impactPct]));
-      selectedCandidate = currentResult.frontier[0] ?? null;
-      renderPareto(currentResult);
+      selectedCandidate = currentResult.frontier[0] ?? null; renderPareto(currentResult);
     } else if (activeTab === "map2d") {
       const [xCardId, xSymbol] = mapXKey ? mapXKey.split("::") : [undefined, undefined];
       const [yCardId, ySymbol] = mapYKey ? mapYKey.split("::") : [undefined, undefined];
       const res = state.engine.feasibleMap2D({ xCardId, xSymbol, yCardId, ySymbol, resolution: 21, caseIds: cases });
       state.shadowPrices = new Map(res.availableKnobs.map((d) => [d.cardId, d.impactPct]));
-      mapPoint = null;
-      renderMap2D(res);
+      mapPoint = null; renderMap2D(res);
     } else if (activeTab === "stress") {
       const res = state.engine.adversarialStress(cases);
-      state.shadowPrices = null;
-      selectedScenario = res.scenarios[0] ?? null;
-      renderStress(res);
+      state.shadowPrices = null; selectedScenario = res.scenarios[0] ?? null; renderStress(res);
     } else {
       state.shadowPrices = null;
       if (calResult) {
@@ -656,22 +618,14 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   function open(tab?: ExploreTab): void {
     state.cancelBackSolvePreview(); clearPreview(); state.closeAllPopovers();
     if (tab) activeTab = tab;
-    loadActiveTab();
-    panel.classList.remove("hidden");
-    state.fitCameraToCards();
-    state.scheduleDraw();
+    loadActiveTab(); panel.classList.remove("hidden"); state.fitCameraToCards(); state.scheduleDraw();
   }
 
   function close(): void {
-    const wasOpen = !panel.classList.contains("hidden");
-    panel.classList.add("hidden");
-    const hadShadow = state.shadowPrices !== null;
-    state.shadowPrices = null;
-    clearPreview();
+    const wasOpen = !panel.classList.contains("hidden"), hadShadow = state.shadowPrices !== null;
+    panel.classList.add("hidden"); state.shadowPrices = null; clearPreview();
     if (wasOpen || hadShadow) state.scheduleDraw();
   }
-
-  function toggle(): void { if (panel.classList.contains("hidden")) open(); else close(); }
 
   function previewIndex(idx: number): void {
     if (!currentResult || activeTab !== "pareto") open("pareto");
@@ -679,21 +633,18 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     if (cand && currentResult) { selectedCandidate = cand; previewOverlay(cand); renderPareto(currentResult); }
   }
 
-  function loadBenchTargetsImpl(targets: CalibrateTarget[], autoFit = true): void {
-    calTargets = targets.map((t) => ({ ...t, operatingOverrides: { ...(t.operatingOverrides ?? {}) } }));
-    calResult = null;
-    open("calibrate");
-    if (autoFit && calTargets.length > 0) runCalibrateFit();
-  }
-
   state.onCloseExplore = close;
   state.onResetWorkspace = () => {
-    calTargets = []; calResult = null; calSelectedKey = "";
-    mapXKey = ""; mapYKey = ""; activeObjective = undefined; maximizeObjective = false;
-    selectedCandidate = null; selectedScenario = null;
-    clearPreview();
+    calTargets = []; calResult = null; calSelectedKey = ""; mapXKey = ""; mapYKey = "";
+    activeObjective = undefined; maximizeObjective = false; selectedCandidate = null; selectedScenario = null; clearPreview();
   };
-  const controller: ParetoController = { open, close, toggle, previewIndex, loadBenchTargets: loadBenchTargetsImpl };
+  const controller: ParetoController = {
+    open, close, toggle: () => { if (panel.classList.contains("hidden")) open(); else close(); }, previewIndex,
+    loadBenchTargets: (targets, autoFit = true) => {
+      calTargets = targets.map((t) => ({ ...t, operatingOverrides: { ...(t.operatingOverrides ?? {}) } }));
+      calResult = null; open("calibrate"); if (autoFit && calTargets.length > 0) runCalibrateFit();
+    },
+  };
   activeExplorer = controller;
   return controller;
 }

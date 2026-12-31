@@ -1,5 +1,6 @@
 import type { CaseOverlayPreview } from "../engine/client.ts";
 import type { Card, Document, EvaluatedSnapshot, FeasibleMap2DResult } from "../engine/generated/index.ts";
+import { effectiveActiveCount } from "../state.ts";
 import { clamp, fmtCompact, fmtDisplayValUnit, fmtValUnit, formatScaledUnit, parseAnyQuantity } from "./mathFormat.ts";
 import type { HitRegion } from "./renderer.ts";
 import { FONT_MONO_BOLD, FONT_SMALL, MONO_FAMILY, drawPill, drawRightBadge, drawTextPill, getTheme, roundRect, subsystemAccent, truncateToWidth, type ThemeId, type ThemePalette } from "./theme.ts";
@@ -31,21 +32,8 @@ export function ensembleAxisBand(doc: Document, snap: EvaluatedSnapshot, cardId:
   const val = snap.cards[cardId]?.symbols[sym]?.value;
   if (!val || val.kind !== "ensemble" || !Number.isFinite(val.min) || !Number.isFinite(val.max) || val.max <= val.min) return null;
   const card = doc.cards[cardId], scaleBy = card?.model?.symbols[sym]?.scaleBy ?? "none";
-  let div = 1;
-  if (scaleBy === "installedCount") div = Math.max(1, card?.count ?? 1);
-  else if (scaleBy === "activeCount") {
-    let ac = card?.activeCount ?? card?.count ?? 1;
-    for (const cid of snap.activeCases) {
-      const k = doc.cases.find((c) => c.id === cid);
-      if (k?.activeCounts[cardId] !== undefined) ac = k.activeCounts[cardId];
-      if (k?.kind.kind === "sequence" && k.kind.steps.length) {
-        const lastStepId = k.kind.steps[k.kind.steps.length - 1].caseId;
-        const lastOv = doc.cases.find((c) => c.id === lastStepId)?.activeCounts[cardId];
-        if (lastOv !== undefined) ac = lastOv;
-      }
-    }
-    div = Math.max(1, ac);
-  }
+  const div = scaleBy === "installedCount" ? Math.max(1, card?.count ?? 1)
+    : scaleBy === "activeCount" && card ? Math.max(1, effectiveActiveCount(doc, card, snap.activeCases)) : 1;
   const offset = val.absolute ? 273.15 : 0;
   return [(val.min - offset) / div, (val.max - offset) / div];
 }

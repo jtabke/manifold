@@ -1,5 +1,6 @@
 import type { Card, CardEval, Document, EvaluatedSnapshot, LinkEval, Point2D, Rect, SymbolEval } from "../engine/generated/index.ts";
-import { compactValueText, drawFormattedMath, formatScaledUnit, parseAnyQuantity, parseScrubLiteral, shortModuleName, splitInlineComment } from "./mathFormat.ts";
+import { activeTabOf, ERR_LINK_STATUS } from "../state.ts";
+import { compactValueText, drawFormattedMath, formatScaledUnit, parseAnyQuantity, parseAssignSym, parseScrubLiteral, shortModuleName, splitInlineComment } from "./mathFormat.ts";
 import type { CardPlotData } from "./overlays.ts";
 import type { HitRegion } from "./renderer.ts";
 import { MONO_FAMILY, SANS_FAMILY, drawPill, drawTextPill, roundRect, truncateToWidth, type ThemePalette } from "./theme.ts";
@@ -69,10 +70,10 @@ export function pickPrimarySymbol(card: Card, ce: CardEval | undefined): [string
       const se = poolMap.get(m[1]); if (se) return [m[1], se];
     }
   }
-  const tab = card.model?.tabs.find((tb) => tb.id === (ce.activeTab ?? card.model?.activeTab)) ?? card.model?.tabs[0];
+  const tab = activeTabOf(card, ce);
   let derived: [string, SymbolEval] | undefined;
   for (const line of tab?.lines ?? []) {
-    const sym = line.match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|=)/)?.[1];
+    const sym = parseAssignSym(line);
     if (sym && poolMap.has(sym) && !parseScrubLiteral(line)) derived = [sym, poolMap.get(sym)!];
   }
   return derived ?? pool[0];
@@ -233,7 +234,7 @@ export function drawSubsystemFlowBundles(
     if (link.muted || fc?.muted || tc?.muted || opts?.previewMutedCards?.has(link.from.cardId) || opts?.previewMutedCards?.has(link.to.cardId)) continue;
     entry.allMuted = false;
     const le = linkEvalMap.get(link.id);
-    if (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle") entry.hasError = true;
+    if (le && ERR_LINK_STATUS.has(le.status)) entry.hasError = true;
     if (le?.formatted && le.formatted !== "—") {
       const parsed = parseAnyQuantity(le.formatted);
       if (parsed?.baseUnit) { const cur = entry.unitSums.get(parsed.baseUnit) ?? { sum: 0, count: 0 }; cur.sum += parsed.value; cur.count++; entry.unitSums.set(parsed.baseUnit, cur); }

@@ -1,12 +1,11 @@
 import type { Card, CardEval, Document, EvaluatedSnapshot, ImpactGraph, LinkEval, Point2D, Rect, SymbolEval, Tab } from "../engine/generated/index.ts";
-import { activeTabOf, hiddenByCollapsedParent, parseAssignSym, type BlueprintTemplate, type CachedViewMap } from "../state.ts";
-import { LITERAL_SCRUB_RE, compactValueText, drawEquationText, drawFormattedMath, drawTelemetryValue, extractFreeRhsVars, fmtNum, formatScaledUnit, measureTelemetryValue, parseAnyQuantity, parseScrubLiteral } from "./mathFormat.ts";
+import { activeTabOf, effectiveActiveCount, ERR_LINK_STATUS, hiddenByCollapsedParent, parseAssignSym, type BlueprintTemplate, type CachedViewMap } from "../state.ts";
+import { compactValueText, drawEquationText, drawFormattedMath, drawTelemetryValue, extractFreeRhsVars, fmtNum, formatScaledUnit, measureTelemetryValue, parseAnyQuantity, parseScrubLiteral } from "./mathFormat.ts";
 import { drawCardSweepPlot, drawDraftingGrid, drawErrorTooltip, drawMinimap, drawProbeHud, drawRadialPieMenu, drawXrayPopover, type Camera, type CardPlotData, type HoveredErrorState, type PieMenuState, type ProbeHudState, type XrayTargetState } from "./overlays.ts";
 import { computeSubsystemHulls, drawArrowhead, drawCardSemanticPlate, drawRoundedPolyline, drawSubsystemFlowBundles, drawSubsystemHull, segmentIntersectsRect } from "./semanticZoom.ts";
 import { FONT_KEYCAP, FONT_LINK_PILL, FONT_MONO_BOLD, FONT_MONO_SEMIBOLD, FONT_SANS, FONT_SMALL, FONT_SMALL_BOLD, drawPill, drawRightBadge, drawTextPill, getTheme, roundRect, subsystemCode, truncateToWidth, type ShadingLens, type ThemeId, type ThemeMode, type ThemePalette } from "./theme.ts";
 import { drawMap2DCrosshair, drawSankeyViewCard } from "./viewCards.ts";
 
-export { LITERAL_SCRUB_RE, parseScrubLiteral };
 export type { Camera, CardPlotData, HoveredErrorState, PieMenuState, ProbeHudState, ShadingLens, ThemeId, ThemeMode, XrayTargetState };
 
 export interface HitRegion {
@@ -282,7 +281,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     const isProvenance = link.kind.type === "provenance", isStale = isProvenance && staleLinkIds.has(link.id);
     const baseAlpha = lod === 1 && !isHighlighted ? (isCrossSubsystem ? 0.34 : 0.2) : isStale ? 0.92 : isProvenance ? 0.6 : 0.92;
     ctx.globalAlpha = dimByFocus || dimByTag ? 0.1 : link.muted ? 0.25 : isHover1Hop ? 0.98 : (hoverId !== null && !isHighlighted) ? 0.28 : baseAlpha;
-    const isErr = le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle" || le?.status === "missing-source";
+    const isErr = Boolean(le && ERR_LINK_STATUS.has(le.status));
     const stroke = isLinkSelected ? theme.ink : isErr ? theme.failFg : isStale ? theme.amberFg : isUpLink ? theme.amberFg
       : isDownLink ? theme.accent : isHover1Hop ? (toCard.id === hoverId ? theme.amberFg : theme.accent) : isProvenance ? theme.inkSubtle : theme.linkDefault;
 
@@ -382,23 +381,10 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       : card.muted || ce?.status.state === "muted" ? 0.42
       : state.lens === "margin" && (!ce || ce.gates.length === 0) && !isSelected && !isHovered ? 0.46 : 1.0;
 
-    let effectiveActiveCount = card.activeCount ?? card.count;
-    for (const cid of activeIds) {
-      const cObj = doc.cases.find((k) => k.id === cid);
-      if (cObj?.activeCounts[card.id] !== undefined) effectiveActiveCount = cObj.activeCounts[card.id];
-      if (cObj?.kind.kind === "sequence" && cObj.kind.steps.length > 0) {
-        const stepIdx = state.activeSeqStepIndex != null
-          ? Math.max(0, Math.min(cObj.kind.steps.length - 1, state.activeSeqStepIndex))
-          : cObj.kind.steps.length - 1;
-        const stepCaseId = cObj.kind.steps[stepIdx].caseId;
-        const stepOv = doc.cases.find((k) => k.id === stepCaseId)?.activeCounts[card.id];
-        if (stepOv !== undefined) effectiveActiveCount = stepOv;
-      }
-    }
-
+    const effCount = effectiveActiveCount(doc, card, activeIds, state.activeSeqStepIndex);
     const ch = getCardHeight(card), isRichVisual = card.visual?.type === "view" || card.visual?.type === "media" || card.visual?.type === "crop";
     if (chipKids?.length && lod === 0) drawSubsystemChip(ctx, card, ce, chipKids, snap, ch, theme, isSelected, isUpstream, isDownstream, hitRegions);
-    else if (lod === 0 || isRichVisual) drawCard(ctx, state, theme, card, ce, baseCe, { height: ch, isSelected, isHovered, isUpstream, isDownstream, effectiveActiveCount, blinkChanged, hitRegions });
+    else if (lod === 0 || isRichVisual) drawCard(ctx, state, theme, card, ce, baseCe, { height: ch, isSelected, isHovered, isUpstream, isDownstream, effectiveActiveCount: effCount, blinkChanged, hitRegions });
     else drawCardSemanticPlate(ctx, card, ce, ch, { theme, zoom: camera.zoom, isSelected, isUpstream, isDownstream, hitRegions });
     ctx.restore();
   }

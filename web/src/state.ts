@@ -4,13 +4,21 @@ import type {
   DispatchResponse, Document, EvaluatedSnapshot, FeasibleMap2DResult, ImpactGraph, PlaneState, Proposal, Rect, SweepResult,
 } from "./engine/generated/index.ts";
 import {
-  LITERAL_SCRUB_RE, computeCardHeight,
+  ASSIGN_SYM_RE, parseAssignSym, parseQtyText, parseScrubLiteral, patchAssignmentLine, splitInlineComment,
+} from "./viewport/mathFormat.ts";
+import {
+  computeCardHeight,
   type AlignGuides, type Camera, type CardPlotData, type DraftLinkState,
   type GrabAxisState, type HitRegion, type PieMenuState, type ProbeHudState,
   type ShadingLens, type ThemeId,
 } from "./viewport/renderer.ts";
 import { applyTheme, loadSavedThemeId } from "./viewport/theme.ts";
 import { drawMap2DCanvas } from "./viewport/viewCards.ts";
+
+export { ASSIGN_SYM_RE, parseAssignSym };
+export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
+export const ERR_LINK_STATUS = new Set(["error", "cycle", "unit-mismatch", "missing-source"]);
+const AFFINE_TEMP_RE = /^(?:°|deg)[CF]$/;
 
 export interface CachedViewMap { key: string; res: FeasibleMap2DResult; offscreen: HTMLCanvasElement; }
 export const DEFAULT_PLANES: [PlaneState, PlaneState, PlaneState] = [{ visible: true, opacity: 1 }, { visible: true, opacity: 1 }, { visible: true, opacity: 1 }];
@@ -26,7 +34,6 @@ export interface BlueprintTemplate {
 const BLUEPRINT_STORAGE_KEY = "manifold.blueprints.v1";
 const AUTOSAVE_STORAGE_KEY = "manifold.autosave.v2";
 const AUTOSAVE_MAX_CHARS = 2_000_000;
-const SUPER_DIGITS: Record<string, string> = { "⁻": "-", "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9" };
 const bpCard = (alias: string, name: string, dx: number, tag: string, lines: string[]) =>
   ({ alias, name, dx, dy: 0, width: 250, height: 118, tags: [tag], lines });
 
@@ -76,136 +83,105 @@ export interface DaemonBridge {
 }
 
 export interface AppState {
-  engine: EngineClient;
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
-  camera: Camera;
-  cameraAnim: { from: Camera; to: Camera; startMs: number; durationMs: number } | null;
-  selectionChangedAt: number;
-  doc: Document;
-  snap: EvaluatedSnapshot;
-  baselineSnap: EvaluatedSnapshot | null;
-  deltaFadeUntil: number;
-  backSolvePreview: BackSolvePreview | null;
-  dragGhosts: Rect[] | null;
-  hitRegions: HitRegion[];
-  selectedCardIds: Set<string>;
-  selectedLinkId: string | null;
-  hoveredCardId: string | null;
-  hoveredSubsystemTag: string | null;
-  hoveredBundleKey: string | null;
-  selectedBundleLinkIds: string[] | null;
-  gateFlipRipples: Map<string, { startMs: number; pass: boolean }>;
-  shadowPrices: Map<string, number> | null;
-  previewMutedCards: Set<string> | null;
-  impact: ImpactGraph | null;
-  activeTag: string | null;
-  globalPlanes: [boolean, boolean, boolean];
-  theme: ThemeId;
-  activeTool: ToolMode;
-  showMinimap: boolean;
-  outlinerTab: "tree" | "cases";
-  proposalIndex: number;
-  cachedCaseStatusRev: number;
-  cachedCaseStatus: Map<string, { passing: number; total: number }>;
-  lensIdx: number;
-  inkMode: boolean;
-  blinkActive: boolean;
-  hoverPreviewCase: string | null;
-  plotEnabledCards: Set<string>;
-  cardPlots: Map<string, CardPlotData>;
-  plotCursorX: Map<string, number>;
-  imageCache: Map<string, HTMLImageElement>;
-  viewMapCache: Map<string, CachedViewMap>;
-  map2dCursors: Map<string, { x: number; y: number }>;
-  benchResiduals: Map<string, Array<{ symbol: string; errorPct: number }>>;
-  proposalQueue: Map<string, Proposal>;
-  proposalPreviewActive: boolean;
-  registeredPlugins: RegisteredPluginInfo[];
-  activeSeqStepIndex: number | null;
-  activeSeqStepCaseId: string | null;
-  hoveredError: { text: string; screenX: number; screenY: number } | null;
+  engine: EngineClient; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D;
+  camera: Camera; cameraAnim: { from: Camera; to: Camera; startMs: number; durationMs: number } | null;
+  selectionChangedAt: number; doc: Document; snap: EvaluatedSnapshot; baselineSnap: EvaluatedSnapshot | null;
+  deltaFadeUntil: number; backSolvePreview: BackSolvePreview | null; dragGhosts: Rect[] | null; hitRegions: HitRegion[];
+  selectedCardIds: Set<string>; selectedLinkId: string | null; hoveredCardId: string | null;
+  hoveredSubsystemTag: string | null; hoveredBundleKey: string | null; selectedBundleLinkIds: string[] | null;
+  gateFlipRipples: Map<string, { startMs: number; pass: boolean }>; shadowPrices: Map<string, number> | null;
+  previewMutedCards: Set<string> | null; impact: ImpactGraph | null; activeTag: string | null;
+  globalPlanes: [boolean, boolean, boolean]; theme: ThemeId; activeTool: ToolMode; showMinimap: boolean;
+  outlinerTab: "tree" | "cases"; proposalIndex: number; cachedCaseStatusRev: number;
+  cachedCaseStatus: Map<string, { passing: number; total: number }>; lensIdx: number; inkMode: boolean;
+  blinkActive: boolean; hoverPreviewCase: string | null; plotEnabledCards: Set<string>;
+  cardPlots: Map<string, CardPlotData>; plotCursorX: Map<string, number>; imageCache: Map<string, HTMLImageElement>;
+  viewMapCache: Map<string, CachedViewMap>; map2dCursors: Map<string, { x: number; y: number }>;
+  benchResiduals: Map<string, Array<{ symbol: string; errorPct: number }>>; proposalQueue: Map<string, Proposal>;
+  proposalPreviewActive: boolean; registeredPlugins: RegisteredPluginInfo[]; activeSeqStepIndex: number | null;
+  activeSeqStepCaseId: string | null; hoveredError: { text: string; screenX: number; screenY: number } | null;
   xrayTarget: { cardId: string; symbol: string; screenX: number; screenY: number } | null;
-  isDirty: boolean;
-  daemonConnected: boolean;
-  collapsedParents: Set<string>;
-  activeBlueprint: BlueprintTemplate | null;
-  blueprintCursor: { x: number; y: number } | null;
-  cropCardId: string | null;
-  cropDragRect: Rect | null;
-  marquee: Rect | null;
-  draftLink: DraftLinkState | null;
-  grabAxis: GrabAxisState | null;
-  alignGuides: AlignGuides | null;
-  pieMenu: PieMenuState | null;
-  probe: ProbeHudState | null;
-  scrubLabel: string | null;
-  lastMouseScreen: { x: number; y: number };
-  isDragging: boolean;
-  daemonBridge: DaemonBridge | null;
-  onCloseExplore: (() => void) | null;
-  onResetWorkspace: (() => void) | null;
-  refresh: (caseOverride?: string[]) => void;
-  scheduleDraw: () => void;
+  isDirty: boolean; daemonConnected: boolean; collapsedParents: Set<string>;
+  activeBlueprint: BlueprintTemplate | null; blueprintCursor: { x: number; y: number } | null;
+  cropCardId: string | null; cropDragRect: Rect | null; marquee: Rect | null; draftLink: DraftLinkState | null;
+  grabAxis: GrabAxisState | null; alignGuides: AlignGuides | null; pieMenu: PieMenuState | null;
+  probe: ProbeHudState | null; scrubLabel: string | null; lastMouseScreen: { x: number; y: number };
+  isDragging: boolean; daemonBridge: DaemonBridge | null;
+  onCloseExplore: (() => void) | null; onResetWorkspace: (() => void) | null;
+  refresh: (caseOverride?: string[]) => void; scheduleDraw: () => void;
   showToast: (msg: string, durationMs?: number) => void;
   previewBackSolve: (opts?: { gateCardId?: string; gateLineIndex?: number }) => boolean;
-  applyBackSolvePreview: () => void;
-  cancelBackSolvePreview: () => void;
-  setTheme: (id: ThemeId, silent?: boolean) => void;
-  organizeLayout: (cardIds?: string[]) => void;
-  closeAllPopovers: () => void;
-  togglePopover: (el: HTMLElement) => void;
-  dispatch: (batch: CommandBatch) => DispatchResponse;
-  commit: (commands: Command[], summary?: string) => DispatchResponse;
-  undo: () => boolean;
-  redo: () => boolean;
-  selectCard: (id: string, fit?: boolean) => void;
-  toggleCardPlot: (id: string) => void;
-  getNonNominalCase: () => Case | null;
-  glideCameraTo: (to: Camera, durationMs?: number) => void;
-  cancelCameraAnim: () => void;
+  applyBackSolvePreview: () => void; cancelBackSolvePreview: () => void;
+  setTheme: (id: ThemeId, silent?: boolean) => void; organizeLayout: (cardIds?: string[]) => void;
+  closeAllPopovers: () => void; togglePopover: (el: HTMLElement) => void;
+  dispatch: (batch: CommandBatch) => DispatchResponse; commit: (commands: Command[], summary?: string) => DispatchResponse;
+  undo: () => boolean; redo: () => boolean; selectCard: (id: string, fit?: boolean) => void;
+  toggleCardPlot: (id: string) => void; getOverlayCase: () => Case | null;
+  glideCameraTo: (to: Camera, durationMs?: number) => void; cancelCameraAnim: () => void;
   fitCameraToCards: (ids?: string[], instant?: boolean) => void;
   screenToWorld: (sx: number, sy: number) => { x: number; y: number };
   worldToScreen: (wx: number, wy: number) => { x: number; y: number };
-  recomputeCardPlots: () => void;
-  syncMediaImages: () => void;
-  syncViewCards: () => void;
-  toggleCollapseParent: (cardId: string) => void;
-  groupSelectionIntoChip: (name?: string) => void;
-  listBlueprints: () => BlueprintTemplate[];
-  saveSelectionAsBlueprint: (name: string) => BlueprintTemplate | null;
+  recomputeCardPlots: () => void; syncMediaImages: () => void; syncViewCards: () => void;
+  toggleCollapseParent: (cardId: string) => void; groupSelectionIntoChip: (name?: string) => void;
+  listBlueprints: () => BlueprintTemplate[]; saveSelectionAsBlueprint: (name: string) => BlueprintTemplate | null;
   stampBlueprintAt: (bp: BlueprintTemplate, worldX: number, worldY: number) => void;
-}
-
-export const ASSIGN_SYM_RE = /^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|=)/;
-export const parseAssignSym = (line: string): string | undefined => line.match(ASSIGN_SYM_RE)?.[1];
-
-export function splitLineComment(line: string): { code: string; comment: string } {
-  let q: string | null = null;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (q) { if (ch === "\\") i++; else if (ch === q) q = null; continue; }
-    if (ch === "\"" || ch === "'") { q = ch; continue; }
-    if (ch === "#" || (ch === "/" && line[i + 1] === "/")) { const code = line.slice(0, i).trimEnd(); return { code, comment: line.slice(code.length) }; }
-  }
-  return { code: line, comment: "" };
-}
-
-function parseQtyText(raw: string): { num: number; unit: string } | null {
-  const norm = raw.split("±")[0].trim().replace(/\s*[×x]\s*10([⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+)/, (_, p: string) => `e${[...p].map((c) => SUPER_DIGITS[c] ?? c).join("")}`);
-  const m = norm.match(/^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(.*)$/);
-  const num = m ? Number(m[1]) : Number.NaN;
-  return m && Number.isFinite(num) ? { num, unit: m[2].trim() } : null;
 }
 
 export const activeCaseStack = (state: AppState): string[] | undefined =>
   state.activeSeqStepCaseId ? [state.activeSeqStepCaseId] : state.doc.activeCases.length ? state.doc.activeCases : undefined;
 
-export function getNonNominalCase(state: AppState): Case | null {
+export function getOverlayCase(state: AppState): Case | null {
   const cid = state.snap.activeCases[0];
   if (!cid || cid === state.doc.cases[0]?.id) return null;
   const k = state.doc.cases.find((c) => c.id === cid);
   return k?.kind.kind === "overlay" ? k : null;
+}
+
+export function effectiveActiveCount(doc: Document, card: Card, activeIds: string[], seqStepIndex?: number | null): number {
+  let ac = card.activeCount ?? card.count;
+  for (const cid of activeIds) {
+    const k = doc.cases.find((c) => c.id === cid);
+    if (k?.activeCounts[card.id] !== undefined) ac = k.activeCounts[card.id];
+    if (k?.kind.kind === "sequence" && k.kind.steps.length > 0) {
+      const idx = seqStepIndex != null ? Math.max(0, Math.min(k.kind.steps.length - 1, seqStepIndex)) : k.kind.steps.length - 1;
+      const stepId = k.kind.steps[idx].caseId;
+      const stepOv = doc.cases.find((c) => c.id === stepId)?.activeCounts[card.id];
+      if (stepOv !== undefined) ac = stepOv;
+    }
+  }
+  return ac;
+}
+
+export function convertValueToUnit(state: AppState, val: number, fromUnit: string, toUnit: string, cardId: string, sym: string, sig = 5): number {
+  const f = fromUnit.trim() || "1", t = toUnit.trim() || "1";
+  if (f === t) return val;
+  const ev = state.snap.cards[cardId]?.symbols[sym]?.value;
+  const abs = Boolean(ev && "absolute" in ev && ev.absolute) || AFFINE_TEMP_RE.test(f) || AFFINE_TEMP_RE.test(t);
+  try {
+    const conv = state.engine.convertQuantity(val, f, t, abs);
+    if (Number.isFinite(conv.value)) return Number(conv.value.toPrecision(sig));
+  } catch { /* fall back to original unit */ }
+  return val;
+}
+
+export function topHitRegion(hitRegions: HitRegion[], wx: number, wy: number, pred?: (r: HitRegion) => boolean): HitRegion | undefined {
+  for (let i = hitRegions.length - 1; i >= 0; i--) {
+    const r = hitRegions[i];
+    if (pointInRect(wx, wy, r.rect) && (!pred || pred(r))) return r;
+  }
+  return undefined;
+}
+
+export function downloadBlob(content: BlobPart, mime: string, filename: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function copyToClipboard(state: AppState, text: string, label: string): Promise<void> {
+  try { await navigator.clipboard.writeText(text); state.showToast(`Copied ${label} to clipboard`); }
+  catch { state.showToast(`${label} ready (clipboard unavailable)`); }
 }
 
 export interface CaseDeltaPatch {
@@ -214,7 +190,7 @@ export interface CaseDeltaPatch {
 }
 
 export function upsertCaseDelta(state: AppState, patch: CaseDeltaPatch, summary?: string): boolean {
-  const k = getNonNominalCase(state);
+  const k = getOverlayCase(state);
   if (!k) return false;
   const merge = <T,>(base: Record<string, T>, d?: Record<string, T | null>) => {
     const o = { ...base };
@@ -290,13 +266,12 @@ export function addCardTab(state: AppState, cardId: string, name?: string): void
 
 export function muteCards(state: AppState, ids: string[], summary?: string): boolean {
   if (!ids.length) return false;
-  const k = getNonNominalCase(state);
+  const k = getOverlayCase(state);
   const nextMuted = !ids.every((id) => Boolean(state.doc.cards[id]?.muted) || Boolean(k?.mutedCards.includes(id)));
   if (k) upsertCaseDelta(state, { mutedCards: Object.fromEntries(ids.map((id) => [id, nextMuted])) }, summary ?? `${nextMuted ? "Mute" : "Unmute"} in ${k.name}`);
   else state.commit(ids.map((cardId) => ({ op: "setMuted" as const, cardId, muted: nextMuted })), summary);
   return nextMuted;
 }
-export const toggleMute = muteCards;
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -336,22 +311,19 @@ export const makeCase = (id: string, name: string, overrides: Record<string, str
   id, name, status: "draft", kind: { kind: "overlay" }, overrides, tabSelections: {}, mutedCards: [], activeCounts: {}, addedCards: [], addedLinks: [],
 });
 
+export const selectedCardsOf = (state: AppState): Card[] =>
+  Array.from(state.selectedCardIds).map((id) => state.doc.cards[id]).filter(Boolean);
+
 export function createAppState(
-  engine: EngineClient,
-  canvas: HTMLCanvasElement,
-  popovers: HTMLElement[],
-  toastEl: HTMLElement,
-  btnZoom: HTMLButtonElement,
-  onRefresh: (caseOverride?: string[]) => void,
-  onScheduleDraw: () => void,
+  engine: EngineClient, canvas: HTMLCanvasElement, popovers: HTMLElement[],
+  toastEl: HTMLElement, btnZoom: HTMLButtonElement,
+  onRefresh: (caseOverride?: string[]) => void, onScheduleDraw: () => void,
 ): AppState {
   let toastTimer: number | null = null;
-  const selectedCards = () => Array.from(state.selectedCardIds).map((id) => state.doc.cards[id]).filter(Boolean);
   const cardsBounds = (cards: Card[]) => {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const c of cards) {
-      minX = Math.min(minX, c.bounds.x);
-      minY = Math.min(minY, c.bounds.y);
+      minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y);
       maxX = Math.max(maxX, c.bounds.x + c.bounds.width);
       maxY = Math.max(maxY, c.bounds.y + computeCardHeight(c, state.snap.cards[c.id], state.cardPlots.has(c.id)));
     }
@@ -360,26 +332,21 @@ export function createAppState(
 
   const state: AppState = {
     engine, canvas, ctx: canvas.getContext("2d")!,
-    camera: { x: 40, y: 30, zoom: 1 },
-    cameraAnim: null,
-    selectionChangedAt: 0,
+    camera: { x: 40, y: 30, zoom: 1 }, cameraAnim: null, selectionChangedAt: 0,
     doc: engine.document(), snap: engine.evaluateActive(),
     baselineSnap: null, deltaFadeUntil: 0, backSolvePreview: null, dragGhosts: null, hitRegions: [],
-    selectedCardIds: new Set<string>(), selectedLinkId: null, selectedBundleLinkIds: null,
+    selectedCardIds: new Set(), selectedLinkId: null, selectedBundleLinkIds: null,
     hoveredCardId: null, hoveredSubsystemTag: null, hoveredBundleKey: null,
     gateFlipRipples: new Map(), shadowPrices: null, previewMutedCards: null, impact: null, activeTag: null,
     globalPlanes: [true, true, true], theme: loadSavedThemeId(), activeTool: "select",
     showMinimap: false, outlinerTab: "tree", proposalIndex: 0,
     cachedCaseStatusRev: -1, cachedCaseStatus: new Map(),
     lensIdx: 0, inkMode: false, blinkActive: false, hoverPreviewCase: null,
-    plotEnabledCards: new Set<string>(), cardPlots: new Map<string, CardPlotData>(), plotCursorX: new Map<string, number>(),
-    imageCache: new Map<string, HTMLImageElement>(),
-    viewMapCache: new Map<string, CachedViewMap>(),
-    map2dCursors: new Map<string, { x: number; y: number }>(),
-    benchResiduals: new Map<string, Array<{ symbol: string; errorPct: number }>>(),
-    proposalQueue: new Map<string, Proposal>(), proposalPreviewActive: false, registeredPlugins: [],
+    plotEnabledCards: new Set(), cardPlots: new Map(), plotCursorX: new Map(),
+    imageCache: new Map(), viewMapCache: new Map(), map2dCursors: new Map(), benchResiduals: new Map(),
+    proposalQueue: new Map(), proposalPreviewActive: false, registeredPlugins: [],
     activeSeqStepIndex: null, activeSeqStepCaseId: null, hoveredError: null, xrayTarget: null, isDirty: false, daemonConnected: false,
-    collapsedParents: new Set<string>(), activeBlueprint: null, blueprintCursor: null,
+    collapsedParents: new Set(), activeBlueprint: null, blueprintCursor: null,
     cropCardId: null, cropDragRect: null, marquee: null, draftLink: null,
     grabAxis: null, alignGuides: null, pieMenu: null, probe: null, scrubLabel: null,
     lastMouseScreen: { x: 400, y: 300 }, isDragging: false, daemonBridge: null, onCloseExplore: null, onResetWorkspace: null,
@@ -421,12 +388,9 @@ export function createAppState(
       if (!prev) return;
       const prevBaseline = state.baselineSnap;
       state.backSolvePreview = null;
-      const activeCase = state.getNonNominalCase();
+      const activeCase = state.getOverlayCase();
       if (activeCase) {
-        state.commit(
-          [{ op: "upsertCase", case: { ...activeCase, overrides: { ...activeCase.overrides, ...prev.overrides } } }],
-          `Back-Solve (${activeCase.name})`,
-        );
+        state.commit([{ op: "upsertCase", case: { ...activeCase, overrides: { ...activeCase.overrides, ...prev.overrides } } }], `Back-Solve (${activeCase.name})`);
       } else {
         const byCard = new Map<string, Array<{ sym: string; rhs: string }>>();
         for (const [k, rhs] of Object.entries(prev.overrides)) {
@@ -440,21 +404,13 @@ export function createAppState(
           const nextLines = [...tab.lines];
           let changed = false;
           for (const { sym, rhs } of items) {
-            const idx = nextLines.findIndex((l) => splitLineComment(l).code.match(LITERAL_SCRUB_RE)?.[1] === sym);
+            const idx = nextLines.findIndex((l) => parseScrubLiteral(l)?.sym === sym);
             if (idx < 0) continue;
-            const { code, comment } = splitLineComment(nextLines[idx]), m = code.match(LITERAL_SCRUB_RE)!;
-            const oldUnit = (m[6] ?? "").trim(), parsed = parseQtyText(rhs), sv = state.snap.cards[cardId]?.symbols[sym]?.value;
-            let nextNum: string | null = null;
-            if (parsed) {
-              let v = parsed.num;
-              if (oldUnit && parsed.unit && parsed.unit !== oldUnit) {
-                try { v = state.engine.convertQuantity(parsed.num, parsed.unit, oldUnit, Boolean(sv && "absolute" in sv && sv.absolute)).value; } catch { v = Number.NaN; }
-              }
-              if (Number.isFinite(v)) nextNum = Number(v.toPrecision(6)).toString();
-            }
-            const u = oldUnit ? ` ${oldUnit}` : parsed?.unit ? ` ${parsed.unit}` : "";
-            nextLines[idx] = `${nextNum !== null ? (m[4] ? `${m[1]} ${m[2]} ${nextNum} ${m[4]} ${m[5]}${u}` : `${m[1]} ${m[2]} ${nextNum}${u}`) : `${m[1]} ${m[2]} ${rhs}`}${comment}`;
-            changed = true;
+            const lit = parseScrubLiteral(nextLines[idx])!, parsed = parseQtyText(rhs);
+            const patched = parsed
+              ? patchAssignmentLine(nextLines[idx], convertValueToUnit(state, parsed.num, parsed.unit || lit.unit || "1", lit.unit || parsed.unit || "1", cardId, sym, 6), lit.unit ? undefined : { unit: parsed.unit })
+              : `${lit.sym} ${lit.op} ${rhs}${lit.comment ? ` ${lit.comment}` : ""}`;
+            if (patched) { nextLines[idx] = patched; changed = true; }
           }
           if (changed) cmds.push({ op: "patchTabLines", cardId, tabId: tab.id, lines: nextLines });
         }
@@ -532,32 +488,21 @@ export function createAppState(
       state.recomputeCardPlots();
       state.scheduleDraw();
     },
-    getNonNominalCase() { return getNonNominalCase(state); },
+    getOverlayCase() { return getOverlayCase(state); },
     screenToWorld(sx, sy) { return { x: (sx - state.camera.x) / state.camera.zoom, y: (sy - state.camera.y) / state.camera.zoom }; },
     worldToScreen(wx, wy) { return { x: wx * state.camera.zoom + state.camera.x, y: wy * state.camera.zoom + state.camera.y }; },
     glideCameraTo(to, durationMs = 220) {
       if (durationMs <= 0 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-        state.cameraAnim = null;
-        state.camera = { ...to };
-        btnZoom.textContent = `${Math.round(to.zoom * 100)}%`;
-        state.scheduleDraw();
-        return;
+        state.cameraAnim = null; state.camera = { ...to }; btnZoom.textContent = `${Math.round(to.zoom * 100)}%`; state.scheduleDraw(); return;
       }
       state.cameraAnim = { from: { ...state.camera }, to: { ...to }, startMs: performance.now(), durationMs };
       state.scheduleDraw();
     },
-    cancelCameraAnim() {
-      if (state.cameraAnim) {
-        state.cameraAnim = null;
-        btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`;
-      }
-    },
+    cancelCameraAnim() { if (state.cameraAnim) { state.cameraAnim = null; btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`; } },
     fitCameraToCards(ids, instant = false) {
       const cards = ids?.length ? ids.map((id) => state.doc.cards[id]).filter(Boolean) : Object.values(state.doc.cards);
-      let target: Camera;
-      if (cards.length === 0) {
-        target = { x: 40, y: 30, zoom: 1 };
-      } else {
+      let target: Camera = { x: 40, y: 30, zoom: 1 };
+      if (cards.length > 0) {
         const { minX, minY, maxX, maxY } = cardsBounds(cards);
         let rightInset = 0;
         for (const id of ["pareto-popover", "proposal-bar"]) {
@@ -565,23 +510,10 @@ export function createAppState(
           if (node && !node.classList.contains("hidden")) rightInset = Math.max(rightInset, (node.offsetWidth || 320) + 24);
         }
         const availW = Math.max(320, state.canvas.clientWidth - rightInset);
-        const vw = Math.max(240, availW - 152);
-        const vh = Math.max(240, state.canvas.clientHeight - 184);
-        const zoom = Math.min(1.0, Math.max(0.12, Math.min(vw / Math.max(1, maxX - minX), vh / Math.max(1, maxY - minY))));
-        target = {
-          zoom,
-          x: availW / 2 - ((minX + maxX) / 2) * zoom,
-          y: state.canvas.clientHeight / 2 - ((minY + maxY) / 2) * zoom,
-        };
+        const zoom = Math.min(1.0, Math.max(0.12, Math.min(Math.max(240, availW - 152) / Math.max(1, maxX - minX), Math.max(240, state.canvas.clientHeight - 184) / Math.max(1, maxY - minY))));
+        target = { zoom, x: availW / 2 - ((minX + maxX) / 2) * zoom, y: state.canvas.clientHeight / 2 - ((minY + maxY) / 2) * zoom };
       }
-      if (!instant && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-        state.glideCameraTo(target, 220);
-      } else {
-        state.cameraAnim = null;
-        state.camera = target;
-        btnZoom.textContent = `${Math.round(target.zoom * 100)}%`;
-        state.scheduleDraw();
-      }
+      state.glideCameraTo(target, instant ? 0 : 220);
     },
     recomputeCardPlots() {
       state.cardPlots.clear();
@@ -590,14 +522,14 @@ export function createAppState(
         if (!card?.model || !ce || !tab) continue;
         let outSym: string | null = null, limitOp: "<=" | ">=" | undefined, gateMatch: (typeof ce.gates)[number] | undefined;
         for (const g of ce.gates) {
-          const gm = splitLineComment(g.raw).code.match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(<=|>=)/);
+          const gm = splitInlineComment(g.raw)[0].match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(<=|>=)/);
           if (gm) { outSym = gm[1]; limitOp = gm[2] as "<=" | ">="; gateMatch = g; break; }
         }
         const candidates: { sym: string; baseNum: number; unit: string }[] = [];
         for (const line of tab.lines) {
-          const { code } = splitLineComment(line), m = code.match(LITERAL_SCRUB_RE);
-          if (m && card.model.symbols[m[1]]?.lock !== "sacred" && Number.isFinite(Number(m[3]))) candidates.push({ sym: m[1], baseNum: Number(m[3]), unit: (m[6] ?? "").trim() });
-          else if (!outSym) { const sym = parseAssignSym(code); if (sym && !m) outSym = sym; }
+          const lit = parseScrubLiteral(line);
+          if (lit && card.model.symbols[lit.sym]?.lock !== "sacred") candidates.push({ sym: lit.sym, baseNum: lit.num, unit: lit.unit });
+          else if (!outSym) { const sym = parseAssignSym(line); if (sym && !lit) outSym = sym; }
         }
         if (candidates.length === 0) continue;
         let chosen = candidates[0];
@@ -657,7 +589,7 @@ export function createAppState(
     },
     toggleCollapseParent(cardId) { if (state.collapsedParents.has(cardId)) state.collapsedParents.delete(cardId); else state.collapsedParents.add(cardId); state.refresh(); },
     groupSelectionIntoChip(name) {
-      const cards = selectedCards();
+      const cards = selectedCardsOf(state);
       if (cards.length < 2) return;
       const { minX, minY, maxX, maxY } = cardsBounds(cards);
       const tag = cards[0].tags[0] && cards.every((c) => c.tags[0] === cards[0].tags[0]) ? cards[0].tags[0] : "subsystem";
@@ -671,7 +603,7 @@ export function createAppState(
     },
     listBlueprints() { return listBlueprints(); },
     saveSelectionAsBlueprint(name) {
-      const cards = selectedCards();
+      const cards = selectedCardsOf(state);
       if (!cards.length) return null;
       const minX = Math.min(...cards.map((c) => c.bounds.x)), minY = Math.min(...cards.map((c) => c.bounds.y)), idToAlias = new Map<string, string>();
       const bpCards = cards.map((c, i) => {

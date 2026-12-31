@@ -1,5 +1,6 @@
 import type { Document, EvaluatedSnapshot, Rect } from "../engine/generated/index.ts";
-import { clamp, compactValueText, fmtDisplayValUnit, fmtValUnit, splitInlineComment } from "./mathFormat.ts";
+import { activeTabOf } from "../state.ts";
+import { clamp, compactValueText, fmtDisplayValUnit, fmtValUnit, parseAssignSym, splitInlineComment } from "./mathFormat.ts";
 import { FONT_KEYCAP, FONT_MONO, FONT_MONO_BOLD, FONT_SANS, FONT_SMALL, MONO_FAMILY, drawPill, getTheme, roundRect, truncateToWidth, type ShadingLens, type ThemePalette } from "./theme.ts";
 
 export interface Camera { x: number; y: number; zoom: number }
@@ -179,8 +180,8 @@ export function drawXrayPopover(
 ): void {
   const card = doc.cards[target.cardId], ce = snap.cards[target.cardId], se = ce?.symbols[target.symbol];
   if (!card || !ce || !se) return;
-  const tab = card.model?.tabs.find((tb) => tb.id === (ce.activeTab ?? card.model?.activeTab)) ?? card.model?.tabs[0];
-  const rawEq = tab?.lines.find((l) => l.match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|=)/)?.[1] === target.symbol)
+  const tab = activeTabOf(card, ce);
+  const rawEq = tab?.lines.find((l) => parseAssignSym(l) === target.symbol)
     ?? (tab?.fidelity.kind === "linked" ? `Linked ← ${doc.cards[tab.fidelity.cardId]?.name ?? tab.fidelity.cardId}`
       : tab?.fidelity.kind === "plugin" ? `Plugin: ${tab.fidelity.pluginId}` : target.symbol);
   const pw = Math.min(312, viewW - 24), innerW = pw - 20;

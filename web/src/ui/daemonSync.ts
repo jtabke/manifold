@@ -1,8 +1,7 @@
 import type { RegisteredPluginInfo } from "../engine/client.ts";
 import type { CommandBatch, PluginEvalResponse, Proposal } from "../engine/generated/index.ts";
-import { el, escapeHtml, type AppState } from "../state.ts";
+import { $, el, escapeHtml, type AppState } from "../state.ts";
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const MAX_WS_RETRIES = 6;
 let activeSyncCtx: { post: (path: string, body?: unknown) => Promise<Response>; clearPreview: () => void; renderRail: () => void } | null = null;
 
@@ -104,33 +103,22 @@ export function initDaemonSync(state: AppState): void {
   };
 
   let proposalPreviewPinned = false, proposalHoverPreview = false;
-  const setPreviewBtn = (active: boolean) => {
-    if (!btnPreviewProposal) return;
-    btnPreviewProposal.classList.toggle("active", active);
-    btnPreviewProposal.textContent = active ? "Exit Preview" : "Preview";
-  };
+  const setPreviewBtn = (active: boolean) => { if (btnPreviewProposal) { btnPreviewProposal.classList.toggle("active", active); btnPreviewProposal.textContent = active ? "Exit Preview" : "Preview"; } };
 
   const enterProposalPreview = (pinned: boolean): boolean => {
     const p = activeProposalOf(state);
     if (!p) return false;
     if (pinned && proposalHoverPreview && state.proposalPreviewActive) {
       proposalHoverPreview = false; proposalPreviewPinned = true; setPreviewBtn(true);
-      state.showToast("Previewing proposal live on canvas");
-      return true;
+      state.showToast("Previewing proposal live on canvas"); return true;
     }
     if (!pinned && (proposalPreviewPinned || state.proposalPreviewActive || state.blinkActive)) return false;
     try {
-      const afterSnap = state.engine.previewBatch(p.batch);
-      state.baselineSnap = state.snap; state.snap = afterSnap; state.proposalPreviewActive = true;
+      state.baselineSnap = state.snap; state.snap = state.engine.previewBatch(p.batch); state.proposalPreviewActive = true;
       proposalPreviewPinned = pinned; proposalHoverPreview = !pinned;
-      if (pinned) setPreviewBtn(true);
-      setBlink("PREVIEW: PROPOSAL"); state.scheduleDraw();
-      if (pinned) state.showToast("Previewing proposal live on canvas");
-      return true;
-    } catch {
-      if (pinned) state.showToast("Cannot preview stale proposal — rebase or dismiss");
-      return false;
-    }
+      if (pinned) { setPreviewBtn(true); state.showToast("Previewing proposal live on canvas"); }
+      setBlink("PREVIEW: PROPOSAL"); state.scheduleDraw(); return true;
+    } catch { if (pinned) state.showToast("Cannot preview stale proposal — rebase or dismiss"); return false; }
   };
 
   const exitHoverPreview = () => {
