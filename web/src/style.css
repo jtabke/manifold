@@ -231,6 +231,7 @@ body.presentation-mode .sequence-bar, body.presentation-mode .pareto-popover { b
 .map2d-readout-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-family: var(--font-mono); color: var(--ink); }
 .map2d-readout-row > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .map2d-binding { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map2d-pin-btn { width: 100%; justify-content: center; border-color: var(--border); background: var(--bg); }
 .stress-list { display: flex; flex-direction: column; gap: 5px; max-height: 256px; overflow-y: auto; padding-right: 1px; }
 .stress-title-wrap { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
 .stress-title-wrap .pareto-arch { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -243,9 +244,12 @@ body.presentation-mode .sequence-bar, body.presentation-mode .pareto-popover { b
 .stress-culprit { font-family: var(--font-mono); font-size: 9.5px; color: var(--muted); background: var(--surface-elev); border-radius: 4px; padding: 1px 5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-add { display: flex; align-items: center; gap: 5px; }
 .cal-add select { flex: 1.25; min-width: 0; height: 26px; }
+.cal-add-actions { display: flex; align-items: center; gap: 5px; }
+.cal-csv-btn { border-color: var(--border); background: var(--bg); }
 .cal-input { flex: 1; min-width: 0; height: 26px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--ink); font-family: var(--font-mono); font-size: 10.5px; }
 .cal-input:focus { outline: none; border-color: var(--accent); }
-.cal-fit-btn { width: 100%; justify-content: center; }
+.cal-fit-btn { flex: 1; justify-content: center; }
+.cal-warn { font-size: 10px; color: var(--amber); background: rgba(217, 119, 6, 0.12); border: 1px solid rgba(217, 119, 6, 0.28); border-radius: 6px; padding: 4px 7px; }
 .cal-targets, .cal-section { display: flex; flex-direction: column; gap: 3px; max-height: 120px; overflow-y: auto; }
 .cal-section { border-top: 1px solid var(--border-subtle); padding-top: 6px; }
 .cal-metrics { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: var(--bg); border: 1px solid var(--border-subtle); border-radius: 7px; padding: 5px 8px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 10px; color: var(--muted); }
@@ -259,7 +263,9 @@ body.presentation-mode .sequence-bar, body.presentation-mode .pareto-popover { b
 .cal-rm:hover { color: var(--fail); background: var(--surface-elev); }
 .toast { position: fixed; top: 56px; left: 50%; transform: translateX(-50%); background: var(--surface-solid); border: 1px solid var(--border); color: var(--ink); font-family: var(--font-mono); font-size: 11px; padding: 6px 12px; border-radius: 8px; box-shadow: var(--shadow-lg); pointer-events: none; z-index: 50; }
 /* SEQUENCE PLAYHEAD BAR */
-.sequence-bar { position: fixed; bottom: 58px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 3px 6px; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: var(--shadow-lg); z-index: 26; max-width: calc(100vw - 24px); overflow-x: auto; }
+.sequence-bar { position: fixed; bottom: 58px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: stretch; gap: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 5px 6px 4px; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: var(--shadow-lg); z-index: 26; max-width: calc(100vw - 24px); }
+.seq-waveform { display: block; width: 100%; min-width: 340px; height: 58px; cursor: ew-resize; border-radius: 5px; background: var(--bg); border: 1px solid var(--border-subtle); touch-action: none; }
+.seq-controls { display: flex; align-items: center; gap: 4px; overflow-x: auto; }
 .seq-step-btn { gap: 5px; font-size: 11px; }
 .seq-idx { font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; color: var(--muted); }
 .seq-step-btn.active .seq-idx { color: var(--accent); }

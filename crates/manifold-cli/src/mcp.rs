@@ -261,7 +261,9 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "busOp": "sum|max|min",
                 "scaleBy": "none|installedCount|activeCount"
             },
-            "uncertaintySyntax": "x = 10 ± 0.5 kW or x = 25 mOhm ± 10%"
+            "uncertaintySyntax": "x = 10 ± 0.5 kW or x = 25 mOhm ± 10%",
+            "visualViewKinds": ["plot", "feasibleMap2D", "blueprint2D", "compareMatrix"],
+            "implicitSolverSyntax": "x = solve(residual_expr, x, guess_with_unit)"
         }),
         "link" => json!({
             "topic": "link",
@@ -295,7 +297,9 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
             "kindVariants": [
                 { "kind": "overlay" },
                 { "kind": "sequence", "steps": [{ "caseId": "phase1", "durationS": 3600.0, "label": "Optional label" }] }
-            ]
+            ],
+            "sequenceStateFunctions": ["state(init_expr, rate_expr)", "prev(sym, init_expr)"],
+            "sequenceIntegration": "RK4 sub-stepped integration emitting <sym>_series AxisSeries with substep gate checking"
         }),
         "explore" => json!({
             "topic": "explore",
@@ -342,6 +346,7 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "setCardData": { "cardId": "id", "data": { "asset": "", "columns": [{ "name": "mass", "unit": "kg" }], "inlineCsv": "part,mass [kg]\nA,1.2\nB,2.0", "keyColumn": "part" } }
             },
             "seriesAndTableFunctions": ["min(series)", "max(series)", "mean(series)", "at(series, x)", "lookup(table, keyOrIdx, col)", "interp(table, xCol, xVal, yCol)"],
+            "mathBuiltins": ["solve(residual, var, guess)", "state(init, rate)", "prev(sym, init)"],
             "registeredPlugins": ctx.plugin_registry.ids()
         }),
     }

@@ -125,6 +125,20 @@ fn collect_refs(expr: &Expr, out: &mut BTreeSet<String>) {
             }
         }
         Expr::Call { name, args } => {
+            if name == "solve" && args.len() == 3 {
+                let mut inner = BTreeSet::new();
+                collect_refs(&args[0], &mut inner);
+                if let Expr::Name { name: var_name, .. } = &args[1] {
+                    inner.remove(var_name);
+                }
+                out.extend(inner);
+                collect_refs(&args[2], out);
+                return;
+            }
+            if name == "prev" && args.len() == 2 {
+                collect_refs(&args[1], out);
+                return;
+            }
             if !is_builtin_function(name) {
                 out.insert(name.clone());
             }

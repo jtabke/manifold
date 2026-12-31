@@ -71,6 +71,7 @@ async function boot(): Promise<void> {
         state.impact = null;
       }
       state.syncMediaImages();
+      state.syncViewCards();
       state.recomputeCardPlots();
       hud.renderHud();
       if (!compareDrawer.classList.contains("hidden")) hud.renderCompareTable();
@@ -157,6 +158,9 @@ async function boot(): Promise<void> {
           probe: state.probe,
           scrubLabel: state.scrubLabel,
           imageCache: state.imageCache,
+          viewMapCache: state.viewMapCache,
+          map2dCursors: state.map2dCursors,
+          benchResiduals: state.benchResiduals,
           showMinimap: state.showMinimap,
           collapsedParents: state.collapsedParents,
           activeBlueprint: state.activeBlueprint,

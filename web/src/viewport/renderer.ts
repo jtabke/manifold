@@ -1,16 +1,17 @@
 import type { Card, CardEval, Document, EvaluatedSnapshot, ImpactGraph, LinkEval, Point2D, Rect, SymbolEval } from "../engine/generated/index.ts";
-import { activeTabOf, hiddenByCollapsedParent, parseAssignSym, type BlueprintTemplate } from "../state.ts";
+import { activeTabOf, hiddenByCollapsedParent, parseAssignSym, type BlueprintTemplate, type CachedViewMap } from "../state.ts";
 import { compactValueText, drawEquationText, drawTelemetryValue, measureTelemetryValue } from "./mathFormat.ts";
 import { drawCardSweepPlot, drawDraftingGrid, drawMinimap, drawProbeHud, drawRadialPieMenu, type Camera, type CardPlotData, type PieMenuState, type ProbeHudState } from "./overlays.ts";
 import { computeSubsystemHulls, drawArrowhead, drawCardSemanticPlate, drawRoundedPolyline, drawSubsystemFlowBundles, drawSubsystemHull, segmentIntersectsRect } from "./semanticZoom.ts";
 import { FONT_KEYCAP, FONT_LINK_PILL, FONT_MONO_BOLD, FONT_SANS, FONT_SMALL, FONT_SMALL_BOLD, drawRightBadge, getTheme, roundRect, subsystemCode, truncateToWidth, type ShadingLens, type ThemeId, type ThemeMode, type ThemePalette } from "./theme.ts";
+import { drawMap2DCrosshair, drawSankeyViewCard } from "./viewCards.ts";
 
 export type { Camera, CardPlotData, PieMenuState, ProbeHudState, ShadingLens, ThemeId, ThemeMode };
 
 export interface HitRegion {
   kind:
     | "title" | "count" | "tab" | "addTab" | "line" | "addLine" | "scrub" | "gate"
-    | "outHandle" | "inHandle" | "resize" | "link" | "plot" | "subsystem" | "subsystemHeader" | "bundle" | "csvBadge";
+    | "outHandle" | "inHandle" | "resize" | "link" | "plot" | "map2d" | "subsystem" | "subsystemHeader" | "bundle" | "csvBadge";
   cardId: string;
   subsystemTag?: string;
   bundleKey?: string;
@@ -67,6 +68,9 @@ export interface RenderState {
   probe: ProbeHudState | null;
   scrubLabel: string | null;
   imageCache: Map<string, HTMLImageElement>;
+  viewMapCache?: Map<string, CachedViewMap>;
+  map2dCursors?: Map<string, { x: number; y: number }>;
+  benchResiduals?: Map<string, Array<{ symbol: string; errorPct: number }>>;
   showMinimap?: boolean;
   collapsedParents?: Set<string>;
   activeBlueprint?: BlueprintTemplate | null;
@@ -958,6 +962,15 @@ function drawCard(
             }
           }
 
+          const residual = state.benchResiduals?.get(card.id)?.find((r) => r.symbol === symName);
+          if (residual && Number.isFinite(residual.errorPct)) {
+            const absErr = Math.abs(residual.errorPct);
+            const rBg = absErr <= 2 ? t.passBg : absErr <= 8 ? t.amberBg : t.failBg;
+            const rFg = absErr <= 2 ? t.passFg : absErr <= 8 ? t.amberFg : t.failFg;
+            const rLbl = `Δ ${residual.errorPct >= 0 ? "+" : ""}${residual.errorPct.toFixed(1)}%`;
+            badgeLeftX = drawRightBadge(ctx, badgeLeftX - 3, curY + 9, rLbl, rBg, rFg) - 3;
+          }
+
           if (!isSacred && isLiteral) {
             c.hitRegions.push({ kind: "scrub", cardId: card.id, tabId: activeTabObj.id, lineIndex: i, symbol: symName, rect: { x: badgeLeftX, y: curY, width: x + w - 11 - badgeLeftX, height: 19 } });
           }
@@ -1007,6 +1020,30 @@ function drawCard(
       }
     }
     ctx.restore();
+  }
+
+  if (card.visual?.type === "view" && state.globalPlanes[2] && card.planes[2]?.visible) {
+    const vk = card.visual.viewKind;
+    if (vk.kind === "feasibleMap2D") {
+      const vx = x + 6, vy = y + 36, vw = Math.max(20, w - 12), vh = Math.max(20, h - 42);
+      const cached = state.viewMapCache?.get(card.id);
+      if (cached) {
+        ctx.save();
+        roundRect(ctx, vx, vy, vw, vh, 5);
+        ctx.clip();
+        ctx.drawImage(cached.offscreen, vx, vy, vw, vh);
+        const cur = state.map2dCursors?.get(card.id);
+        if (cur) drawMap2DCrosshair(ctx, vx, vy, vw, vh, cached.res, cur.x, cur.y);
+        ctx.restore();
+      } else {
+        ctx.font = FONT_SMALL; ctx.fillStyle = t.inkSubtle; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText("Feasible map unavailable", vx + vw / 2, vy + vh / 2);
+        ctx.textAlign = "left";
+      }
+      c.hitRegions.push({ kind: "map2d", cardId: card.id, rect: { x: vx, y: vy, width: vw, height: vh } });
+    } else if (vk.kind === "blueprint2D") {
+      drawSankeyViewCard(ctx, x, y, w, h, state.doc, state.snap, t, card);
+    }
   }
 
   if (state.globalPlanes[1] && card.planes[1]?.visible && card.markup.length > 0) {

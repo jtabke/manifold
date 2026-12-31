@@ -1,6 +1,6 @@
 import { EngineClient } from "../engine/client.ts";
 import { seedActuatorDrive, seedFullOutpost, seedLunarBase } from "../engine/lunarStarter.ts";
-import type { Rect } from "../engine/generated/index.ts";
+import type { EvaluatedSnapshot, Rect } from "../engine/generated/index.ts";
 import {
   activeTabOf,
   addCardLine,
@@ -16,7 +16,7 @@ import {
   type ToolMode,
 } from "../state.ts";
 import type { ShadingLens } from "../viewport/renderer.ts";
-import { THEME_LIST } from "../viewport/theme.ts";
+import { FONT_MONO_BOLD, getTheme, THEME_LIST, truncateToWidth } from "../viewport/theme.ts";
 import { matchActions } from "./actions.ts";
 
 export interface HudController {
@@ -34,7 +34,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getEl
 const ICON_PLAY = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 3.2L13 8L5 12.8V3.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
 const ICON_PAUSE = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 3.5V12.5M10.5 3.5V12.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
 const ICON_SEQ = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5L9.5 6L3.5 9.5V2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
-const AC_FUNCS = ["lookup(", "interp(", "min(", "max(", "clamp(", "sqrt(", "exp(", "ln(", "sin(", "cos("];
+const AC_FUNCS = ["solve(", "state(", "prev(", "lookup(", "interp(", "min(", "max(", "clamp(", "sqrt(", "exp(", "ln(", "sin(", "cos("];
 const AC_UNITS = ["kW", "W", "kg", "m^2", "K", "degC", "V", "A", "Ohm", "Nm", "Hz", "Pa", "MPa", "Mbps", "L"];
 type AcItem = { text: string; kind: "sym" | "fn" | "unit" };
 
@@ -50,12 +50,15 @@ export function initHud(state: AppState): HudController {
   const outlinerRail = $("outliner-rail"), outlinerSearch = $<HTMLInputElement>("outliner-search"), outlinerBody = $("outliner-body");
   const toolDock = $("tool-dock"), selectionBar = $("selection-bar"), sequenceBar = $("sequence-bar");
   const btnSeqPlay = $<HTMLButtonElement>("btn-seq-play"), seqStepsEl = $("seq-steps");
+  const seqWaveform = $<HTMLCanvasElement>("seq-waveform");
 
   let seqCaseId: string | null = null;
+  let seqCacheRev = -1;
   let seqStepIdx = 0;
   let seqPlaying = false;
   let seqTimer: number | null = null;
-  let seqFullSnap: typeof state.snap | null = null;
+  let seqFullSnap: EvaluatedSnapshot | null = null;
+  let seqStepSnaps: EvaluatedSnapshot[] = [];
 
   const syncGateStatus = (snap: typeof state.snap) => {
     const hasFail = snap.passingGates < snap.totalGates;
@@ -73,6 +76,113 @@ export function initHud(state: AppState): HudController {
     btnSeqPlay.title = "Play Sequence";
   }
 
+  function drawSeqWaveform(): void {
+    const kase = state.doc.cases.find((c) => c.id === seqCaseId);
+    if (!kase || kase.kind.kind !== "sequence" || kase.kind.steps.length === 0) return;
+    const steps = kase.kind.steps, dpr = window.devicePixelRatio || 1;
+    const w = Math.max(240, Math.round(seqWaveform.clientWidth || 420)), h = Math.round(seqWaveform.clientHeight || 58);
+    if (seqWaveform.width !== Math.round(w * dpr) || seqWaveform.height !== Math.round(h * dpr)) {
+      seqWaveform.width = Math.round(w * dpr); seqWaveform.height = Math.round(h * dpr);
+    }
+    const ctx = seqWaveform.getContext("2d");
+    if (!ctx) return;
+    const p = getTheme(state.theme).palette;
+    ctx.save(); ctx.scale(dpr, dpr);
+    ctx.fillStyle = p.plotBg; ctx.fillRect(0, 0, w, h);
+
+    const totalDur = steps.reduce((s, st) => s + Math.max(1e-6, st.durationS), 0);
+    const bands: Array<{ x0: number; x1: number; cx: number }> = [];
+    for (let i = 0, cur = 0; i < steps.length; i++) {
+      const x0 = cur, x1 = i === steps.length - 1 ? w : cur + (Math.max(1e-6, steps[i].durationS) / totalDur) * w;
+      bands.push({ x0, x1, cx: (x0 + x1) / 2 });
+      if (i === seqStepIdx) { ctx.fillStyle = p.overrideBg; ctx.fillRect(x0, 0, x1 - x0, h); }
+      if (i > 0) {
+        ctx.strokeStyle = p.divider; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(Math.round(x0) + 0.5, 0); ctx.lineTo(Math.round(x0) + 0.5, h); ctx.stroke();
+      }
+      cur = x1;
+    }
+
+    type Trace = { label: string; kind: "margin" | "series"; xs: number[]; ys: number[]; fails?: boolean };
+    const traces: Trace[] = [], used = new Set<string>();
+    if (seqStepSnaps.length === steps.length) {
+      const cands: Array<{ id: string; label: string; xs: number[]; ys: number[]; min: number; spread: number }> = [];
+      for (const card of Object.values(state.doc.cards)) {
+        const xs: number[] = [], ys: number[] = [];
+        for (let i = 0; i < steps.length; i++) {
+          const ms = (seqStepSnaps[i].cards[card.id]?.gates ?? []).map((g) => g.marginPct).filter((m): m is number => m != null && Number.isFinite(m));
+          if (ms.length > 0) { xs.push(bands[i].cx / w); ys.push(Math.min(...ms)); }
+        }
+        if (ys.length >= 2) {
+          const min = Math.min(...ys), spread = Math.max(...ys) - min;
+          if (min < 0 || spread > 1e-3) cands.push({ id: card.id, label: card.name, xs, ys, min, spread });
+        }
+      }
+      cands.sort((a, b) => Number(b.min < 0) - Number(a.min < 0) || b.spread - a.spread || a.label.localeCompare(b.label));
+      for (const c of cands.slice(0, 3)) { used.add(c.id); traces.push({ label: `${c.label} %`, kind: "margin", xs: c.xs, ys: c.ys, fails: c.min < 0 }); }
+    }
+    if (traces.length < 3 && seqFullSnap) {
+      for (const card of Object.values(state.doc.cards)) {
+        if (traces.length >= 3 || used.has(card.id)) continue;
+        const ce = seqFullSnap.cards[card.id];
+        if (!ce) continue;
+        const axisEntry = Object.entries(ce.symbols).find(([, se]) => se.value.kind === "axisSeries" && se.value.values.length >= 2);
+        if (axisEntry && axisEntry[1].value.kind === "axisSeries") {
+          const [sym, { value: v }] = axisEntry, xMin = v.xValues.length === v.values.length ? v.xValues[0] : 0;
+          const xSpan = v.xValues.length === v.values.length ? v.xValues[v.xValues.length - 1] - xMin : 0;
+          traces.push({ label: `${card.name}.${sym}`, kind: "series", xs: v.values.map((_, j) => xSpan > 0 ? (v.xValues[j] - xMin) / xSpan : j / (v.values.length - 1)), ys: v.values });
+          used.add(card.id);
+        } else if ((ce.telemetry.sparkline?.length ?? 0) >= 2) {
+          const sp = ce.telemetry.sparkline!;
+          traces.push({ label: card.name, kind: "series", xs: sp.map((_, j) => j / (sp.length - 1)), ys: sp });
+          used.add(card.id);
+        }
+      }
+    }
+
+    const padT = 14, padB = 5, plotH = h - padT - padB;
+    const mTraces = traces.filter((t) => t.kind === "margin");
+    let mMin = 0, mMax = 100;
+    if (mTraces.length > 0) {
+      const allM = mTraces.flatMap((t) => t.ys), lo = Math.min(0, ...allM), hi = Math.max(0, ...allM), sp = Math.max(10, hi - lo);
+      mMin = lo - sp * 0.14; mMax = hi + sp * 0.14;
+      const zeroY = padT + (1 - (0 - mMin) / (mMax - mMin)) * plotH;
+      ctx.fillStyle = p.failRowWash; ctx.fillRect(0, zeroY, w, h - zeroY);
+      ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = p.failFg; ctx.globalAlpha = 0.65; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, zeroY); ctx.lineTo(w, zeroY); ctx.stroke(); ctx.restore();
+      ctx.font = FONT_MONO_BOLD; ctx.fillStyle = p.failFg; ctx.textAlign = "right"; ctx.textBaseline = "bottom";
+      ctx.fillText("0%", w - 4, Math.max(padT + 9, zeroY - 1)); ctx.textAlign = "left";
+    }
+
+    const palette = [p.accent, p.passFg, p.amberFg], activeCx = bands[seqStepIdx]?.cx ?? 0;
+    let legX = 6;
+    traces.forEach((tr, ti) => {
+      const color = tr.fails ? p.failFg : palette[ti % palette.length];
+      let yLo = mMin, yHi = mMax;
+      if (tr.kind === "series") { const lo = Math.min(...tr.ys), hi = Math.max(...tr.ys), sp = Math.max(1e-6, hi - lo); yLo = lo - sp * 0.12; yHi = hi + sp * 0.12; }
+      const pts = tr.xs.map((nx, j) => ({ x: Math.max(2, Math.min(w - 2, nx * w)), y: padT + (1 - (tr.ys[j] - yLo) / (yHi - yLo)) * plotH }));
+      ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.lineJoin = "round"; ctx.beginPath();
+      pts.forEach((pt, j) => j === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+      ctx.stroke();
+      if (tr.kind === "margin") {
+        ctx.fillStyle = color;
+        for (const pt of pts) { ctx.beginPath(); ctx.arc(pt.x, pt.y, Math.abs(pt.x - activeCx) < 1.5 ? 3 : 2, 0, Math.PI * 2); ctx.fill(); }
+      }
+      ctx.font = FONT_MONO_BOLD; ctx.textBaseline = "middle";
+      const lbl = truncateToWidth(ctx, tr.label, Math.max(36, (w - 32) / traces.length - 14));
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(legX + 3, 7, 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = p.inkSecondary; ctx.fillText(lbl, legX + 8, 7.5);
+      legX += 14 + ctx.measureText(lbl).width;
+    });
+
+    const playX = Math.round(activeCx) + 0.5;
+    ctx.strokeStyle = p.accent; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(playX, 0); ctx.lineTo(playX, h); ctx.stroke();
+    ctx.fillStyle = p.accent;
+    ctx.beginPath(); ctx.moveTo(playX - 3.5, 0); ctx.lineTo(playX + 3.5, 0); ctx.lineTo(playX, 4.5); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
   function applySeqStep(idx: number): void {
     const kase = state.doc.cases.find((c) => c.id === seqCaseId);
     if (!kase || kase.kind.kind !== "sequence" || kase.kind.steps.length === 0) return;
@@ -85,15 +195,11 @@ export function initHud(state: AppState): HudController {
       return;
     }
     const prevSnap = state.snap;
-    const nextSnap = state.engine.previewCaseOverlay({
-      overrides: ref.overrides, tabSelections: ref.tabSelections, mutedCards: ref.mutedCards, activeCounts: ref.activeCounts,
-    });
-    if (seqFullSnap) {
-      for (const [cid, ce] of Object.entries(nextSnap.cards)) {
-        const seqSpark = seqFullSnap.cards[cid]?.telemetry.sparkline;
-        if (!ce.telemetry.sparkline?.length && seqSpark?.length) ce.telemetry.sparkline = seqSpark;
-      }
-    }
+    const nextSnap = seqStepSnaps.length === steps.length
+      ? seqStepSnaps[seqStepIdx]
+      : state.engine.previewCaseOverlay({
+          overrides: ref.overrides, tabSelections: ref.tabSelections, mutedCards: ref.mutedCards, activeCounts: ref.activeCounts,
+        });
     const now = performance.now();
     state.baselineSnap = prevSnap;
     state.deltaFadeUntil = now + 700;
@@ -108,17 +214,35 @@ export function initHud(state: AppState): HudController {
     seqStepsEl.querySelectorAll<HTMLButtonElement>("button[data-seq-idx]").forEach((b) => {
       b.classList.toggle("active", Number(b.dataset.seqIdx) === seqStepIdx);
     });
+    drawSeqWaveform();
     state.scheduleDraw();
   }
 
   function renderSequenceBar(activeCase: (typeof state.doc.cases)[number] | undefined): void {
     if (!activeCase || activeCase.kind.kind !== "sequence" || activeCase.kind.steps.length === 0) {
-      stopSeqPlayback(); seqCaseId = null; seqFullSnap = null;
+      stopSeqPlayback(); seqCaseId = null; seqCacheRev = -1; seqFullSnap = null; seqStepSnaps = [];
       sequenceBar.classList.add("hidden");
       return;
     }
     const switched = seqCaseId !== activeCase.id;
-    if (switched) { stopSeqPlayback(); seqCaseId = activeCase.id; seqStepIdx = 0; seqFullSnap = state.snap; }
+    const revChanged = seqCacheRev !== state.doc.revision;
+    if (switched) { stopSeqPlayback(); seqCaseId = activeCase.id; seqStepIdx = 0; }
+    if (switched || revChanged) {
+      seqCacheRev = state.doc.revision;
+      seqFullSnap = state.snap;
+      seqStepSnaps = activeCase.kind.steps.map((step) => {
+        const ref = state.doc.cases.find((c) => c.id === step.caseId);
+        if (!ref) return seqFullSnap!;
+        const snap = state.engine.previewCaseOverlay({
+          overrides: ref.overrides, tabSelections: ref.tabSelections, mutedCards: ref.mutedCards, activeCounts: ref.activeCounts,
+        });
+        for (const [cid, ce] of Object.entries(snap.cards)) {
+          const seqSpark = seqFullSnap!.cards[cid]?.telemetry.sparkline;
+          if (!ce.telemetry.sparkline?.length && seqSpark?.length) ce.telemetry.sparkline = seqSpark;
+        }
+        return snap;
+      });
+    }
     sequenceBar.classList.remove("hidden");
     btnSeqPlay.innerHTML = seqPlaying ? ICON_PAUSE : ICON_PLAY;
     btnSeqPlay.classList.toggle("active", seqPlaying);
@@ -132,6 +256,8 @@ export function initHud(state: AppState): HudController {
       seqStepsEl.appendChild(btn);
     });
     if (switched) applySeqStep(0);
+    else if (revChanged) applySeqStep(seqStepIdx);
+    else drawSeqWaveform();
   }
 
   function openTransientInput(
@@ -474,7 +600,15 @@ export function initHud(state: AppState): HudController {
     const isMulti = cards.length > 1;
     $("sel-single-group").classList.toggle("hidden", isMulti);
     $("sel-multi-group").classList.toggle("hidden", !isMulti);
-    if (isMulti) $("sel-multi-count").textContent = `${cards.length} selected`;
+    if (isMulti) {
+      $("sel-multi-count").textContent = `${cards.length} selected`;
+    } else {
+      const card = cards[0], hasModel = Boolean(card.model);
+      $("sel-crop").classList.toggle("hidden", card.visual?.type !== "media");
+      $("sel-add-line").classList.toggle("hidden", !hasModel);
+      $("sel-add-tab").classList.toggle("hidden", !hasModel);
+      $("sel-plot").classList.toggle("hidden", !hasModel);
+    }
 
     let minX = Infinity, maxX = -Infinity, minY = Infinity;
     for (const c of cards) { minX = Math.min(minX, c.bounds.x); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); minY = Math.min(minY, c.bounds.y); }
@@ -548,12 +682,18 @@ export function initHud(state: AppState): HudController {
     }
   };
 
+  function clearWorkspaceCaches(): void {
+    stopSeqPlayback(); seqCaseId = null; seqCacheRev = -1; seqFullSnap = null; seqStepSnaps = [];
+    state.selectedCardIds.clear(); state.selectedLinkId = null; state.impact = null; state.activeTag = null;
+    state.cachedCaseStatusRev = -1; state.viewMapCache.clear(); state.map2dCursors.clear();
+    state.benchResiduals.clear(); state.plotEnabledCards.clear(); state.cardPlots.clear(); state.collapsedParents.clear();
+    state.onResetWorkspace?.();
+  }
   async function resetWorkspace(docId: string, seed?: (e: EngineClient) => void, toast?: string): Promise<void> {
-    stopSeqPlayback(); seqCaseId = null; seqFullSnap = null;
+    clearWorkspaceCaches();
     state.closeAllPopovers();
     state.engine = await EngineClient.create(docId);
     seed?.(state.engine);
-    state.selectedCardIds.clear(); state.selectedLinkId = null; state.impact = null; state.activeTag = null; state.cachedCaseStatusRev = -1;
     state.refresh();
     if (seed) state.fitCameraToCards();
     if (toast) state.showToast(toast);
@@ -566,6 +706,31 @@ export function initHud(state: AppState): HudController {
     applySeqStep(seqStepIdx + 1);
     seqTimer = window.setInterval(() => applySeqStep(seqStepIdx + 1), 1400);
   };
+
+  let scrubbingWave = false;
+  const scrubWaveformAt = (clientX: number) => {
+    const kase = state.doc.cases.find((c) => c.id === seqCaseId);
+    if (!kase || kase.kind.kind !== "sequence" || kase.kind.steps.length === 0) return;
+    const rect = seqWaveform.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const steps = kase.kind.steps;
+    const total = steps.reduce((s, st) => s + Math.max(1e-6, st.durationS), 0);
+    let acc = 0, idx = steps.length - 1;
+    for (let i = 0; i < steps.length; i++) {
+      acc += Math.max(1e-6, steps[i].durationS) / total;
+      if (frac <= acc) { idx = i; break; }
+    }
+    stopSeqPlayback();
+    if (idx !== seqStepIdx) applySeqStep(idx);
+  };
+  seqWaveform.onpointerdown = (e) => { scrubbingWave = true; seqWaveform.setPointerCapture(e.pointerId); scrubWaveformAt(e.clientX); };
+  seqWaveform.onpointermove = (e) => { if (scrubbingWave) scrubWaveformAt(e.clientX); };
+  seqWaveform.onpointerup = (e) => {
+    if (!scrubbingWave) return;
+    scrubbingWave = false;
+    if (seqWaveform.hasPointerCapture(e.pointerId)) seqWaveform.releasePointerCapture(e.pointerId);
+  };
+  seqWaveform.onpointercancel = () => { scrubbingWave = false; };
 
   // Button bindings
   $("btn-menu").onclick = () => state.togglePopover($("file-menu"));
@@ -618,11 +783,11 @@ export function initHud(state: AppState): HudController {
   };
   const inputOpen = $<HTMLInputElement>("input-open");
   inputOpen.onchange = async () => {
+    clearWorkspaceCaches();
     state.closeAllPopovers();
     const file = inputOpen.files?.[0];
     if (!file) return;
     state.engine.loadArchive(new Uint8Array(await file.arrayBuffer()));
-    state.selectedCardIds.clear(); state.cachedCaseStatusRev = -1;
     state.refresh();
   };
   btnZoom.onclick = () => { state.camera.zoom = 1; btnZoom.textContent = "100%"; state.scheduleDraw(); };
@@ -665,6 +830,14 @@ export function initHud(state: AppState): HudController {
   $("outliner-tab-cases").onclick = () => { state.outlinerTab = "cases"; renderOutliner(); };
   outlinerSearch.oninput = renderOutliner;
 
+  $("sel-crop").onclick = () => {
+    const id = Array.from(state.selectedCardIds)[0], card = id ? state.doc.cards[id] : undefined;
+    if (!card || card.visual?.type !== "media") return;
+    state.cropCardId = card.id;
+    state.closeAllPopovers();
+    state.showToast("Drag a crop box on the image · Esc to cancel", 3200);
+    state.scheduleDraw();
+  };
   $("sel-add-line").onclick = () => {
     const id = Array.from(state.selectedCardIds)[0], card = id ? state.doc.cards[id] : undefined, tab = activeTabOf(card);
     if (!card || !tab) return;

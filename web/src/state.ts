@@ -1,7 +1,7 @@
 import { EngineClient } from "./engine/client.ts";
 import type {
   BackSolveResult, Card, CardEval, Case, Command, CommandBatch,
-  DispatchResponse, Document, EvaluatedSnapshot, ImpactGraph, PlaneState, Proposal, Rect,
+  DispatchResponse, Document, EvaluatedSnapshot, FeasibleMap2DResult, ImpactGraph, PlaneState, Proposal, Rect,
 } from "./engine/generated/index.ts";
 import {
   LITERAL_SCRUB_RE, computeCardHeight,
@@ -10,6 +10,13 @@ import {
   type ShadingLens, type ThemeId,
 } from "./viewport/renderer.ts";
 import { applyTheme, loadSavedThemeId } from "./viewport/theme.ts";
+import { drawMap2DCanvas } from "./viewport/viewCards.ts";
+
+export interface CachedViewMap {
+  key: string;
+  res: FeasibleMap2DResult;
+  offscreen: HTMLCanvasElement;
+}
 
 export const DEFAULT_PLANES: [PlaneState, PlaneState, PlaneState] = [
   { visible: true, opacity: 1 }, { visible: true, opacity: 1 }, { visible: true, opacity: 1 },
@@ -124,6 +131,9 @@ export interface AppState {
   cardPlots: Map<string, CardPlotData>;
   plotCursorX: Map<string, number>;
   imageCache: Map<string, HTMLImageElement>;
+  viewMapCache: Map<string, CachedViewMap>;
+  map2dCursors: Map<string, { x: number; y: number }>;
+  benchResiduals: Map<string, Array<{ symbol: string; errorPct: number }>>;
   proposalQueue: Map<string, Proposal>;
   proposalPreviewActive: boolean;
   registeredPlugins: string[];
@@ -143,6 +153,7 @@ export interface AppState {
   isDragging: boolean;
   daemonBridge: DaemonBridge | null;
   onCloseExplore: (() => void) | null;
+  onResetWorkspace: (() => void) | null;
   refresh: (caseOverride?: string[]) => void;
   scheduleDraw: () => void;
   showToast: (msg: string, durationMs?: number) => void;
@@ -165,6 +176,7 @@ export interface AppState {
   worldToScreen: (wx: number, wy: number) => { x: number; y: number };
   recomputeCardPlots: () => void;
   syncMediaImages: () => void;
+  syncViewCards: () => void;
   toggleCollapseParent: (cardId: string) => void;
   groupSelectionIntoChip: (name?: string) => void;
   listBlueprints: () => BlueprintTemplate[];
@@ -283,11 +295,14 @@ export function createAppState(
     lensIdx: 0, inkMode: false, blinkActive: false, hoverPreviewCase: null,
     plotEnabledCards: new Set<string>(), cardPlots: new Map<string, CardPlotData>(), plotCursorX: new Map<string, number>(),
     imageCache: new Map<string, HTMLImageElement>(),
+    viewMapCache: new Map<string, CachedViewMap>(),
+    map2dCursors: new Map<string, { x: number; y: number }>(),
+    benchResiduals: new Map<string, Array<{ symbol: string; errorPct: number }>>(),
     proposalQueue: new Map<string, Proposal>(), proposalPreviewActive: false, registeredPlugins: [],
     collapsedParents: new Set<string>(), activeBlueprint: null, blueprintCursor: null,
     cropCardId: null, cropDragRect: null, marquee: null, draftLink: null,
     grabAxis: null, alignGuides: null, pieMenu: null, probe: null, scrubLabel: null,
-    lastMouseScreen: { x: 400, y: 300 }, isDragging: false, daemonBridge: null, onCloseExplore: null,
+    lastMouseScreen: { x: 400, y: 300 }, isDragging: false, daemonBridge: null, onCloseExplore: null, onResetWorkspace: null,
 
     refresh(caseOverride) { onRefresh(caseOverride); },
     scheduleDraw() { onScheduleDraw(); },
@@ -376,6 +391,7 @@ export function createAppState(
     setTheme(id, silent = false) {
       const def = applyTheme(id);
       state.theme = def.id;
+      state.syncViewCards();
       if (!silent) state.showToast(`Theme: ${def.name}`);
       state.scheduleDraw();
     },
@@ -517,6 +533,42 @@ export function createAppState(
           img.onload = () => state.scheduleDraw();
           img.src = URL.createObjectURL(new Blob([bytes.slice()], { type: card.visual.mime }));
           state.imageCache.set(card.visual.asset, img);
+        }
+      }
+    },
+    syncViewCards() {
+      const activeIds = new Set<string>();
+      const rev = state.engine.revision();
+      const caseKey = state.snap.activeCases.join(",");
+      const dpr = window.devicePixelRatio || 1;
+      for (const card of Object.values(state.doc.cards)) {
+        if (card.visual?.type !== "view" || card.visual.viewKind.kind !== "feasibleMap2D") continue;
+        activeIds.add(card.id);
+        const vk = card.visual.viewKind;
+        const w = Math.max(80, Math.round(card.bounds.width - 12));
+        const h = Math.max(60, Math.round(computeCardHeight(card, state.snap.cards[card.id], state.cardPlots.has(card.id)) - 42));
+        const key = `${rev}:${caseKey}:${state.theme}:${vk.xCard}:${vk.xSymbol}:${vk.yCard}:${vk.ySymbol}:${w}x${h}`;
+        if (state.viewMapCache.get(card.id)?.key === key) continue;
+        const res = state.engine.feasibleMap2D({
+          xCardId: vk.xCard || undefined, xSymbol: vk.xSymbol || undefined,
+          yCardId: vk.yCard || undefined, ySymbol: vk.ySymbol || undefined,
+          resolution: 21,
+          caseIds: state.snap.activeCases.length ? state.snap.activeCases : undefined,
+        });
+        const offscreen = state.viewMapCache.get(card.id)?.offscreen ?? document.createElement("canvas");
+        offscreen.width = Math.round(w * dpr);
+        offscreen.height = Math.round(h * dpr);
+        const offCtx = offscreen.getContext("2d");
+        if (offCtx) {
+          offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawMap2DCanvas(offCtx, w, h, res, { doc: state.doc, snap: state.snap, theme: state.theme, showCrosshair: false });
+        }
+        state.viewMapCache.set(card.id, { key, res, offscreen });
+      }
+      for (const id of state.viewMapCache.keys()) {
+        if (!activeIds.has(id)) {
+          state.viewMapCache.delete(id);
+          state.map2dCursors.delete(id);
         }
       }
     },

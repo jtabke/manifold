@@ -19,8 +19,8 @@ pub fn builtin_arity(name: &str) -> Option<(usize, usize)> {
         "sqrt" | "abs" | "sin" | "cos" | "tan" | "exp" | "ln" | "log10" | "asin" | "acos"
         | "atan" | "sinh" | "cosh" | "tanh" | "floor" | "ceil" | "round" | "cbrt" | "step"
         | "db20" | "db10" => (1, 1),
-        "atan2" | "z_mag" | "z_phase" | "norm2" => (2, 2),
-        "clamp" | "select" | "smoothstep" | "norm3" => (3, 3),
+        "atan2" | "z_mag" | "z_phase" | "norm2" | "state" | "prev" => (2, 2),
+        "clamp" | "select" | "smoothstep" | "norm3" | "solve" => (3, 3),
         "if_lt" | "if_le" | "if_gt" | "if_ge" | "z_rlc_mag" | "z_rlc_phase" | "z_par_mag"
         | "dot2" | "cross_z" => (4, 4),
         "dot3" => (6, 6),

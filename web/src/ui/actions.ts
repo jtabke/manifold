@@ -1,4 +1,4 @@
-import { LENSES, type AppState } from "../state.ts";
+import { LENSES, makeCard, type AppState } from "../state.ts";
 import { THEME_LIST, cycleTheme } from "../viewport/theme.ts";
 import type { HudController } from "./hud.ts";
 import { openExploreDrawer } from "./paretoExplorer.ts";
@@ -33,6 +33,30 @@ const togglePanel = (id: string, onOpen: () => void) => {
   if (!panel.classList.contains("hidden")) onOpen();
 };
 
+export function addSankeyCard(state: AppState, hud: HudController, pos?: { x: number; y: number }): void {
+  let x: number, y: number;
+  if (pos) { x = pos.x - 170; y = pos.y - 105; }
+  else {
+    const cards = Object.values(state.doc.cards);
+    if (cards.length > 0) {
+      x = Math.max(...cards.map((c) => c.bounds.x + c.bounds.width)) + 48;
+      y = Math.min(...cards.map((c) => c.bounds.y));
+    } else {
+      const c = state.screenToWorld(state.canvas.clientWidth * 0.5, state.canvas.clientHeight * 0.5);
+      x = c.x - 170; y = c.y - 105;
+    }
+  }
+  const res = state.commit([{
+    op: "addCard", alias: "sankey_card",
+    card: makeCard("", "Flow & Budget Sankey", { x, y, width: 340, height: 210 }, null, {
+      tags: ["view"], visual: { type: "view", viewKind: { kind: "blueprint2D" } },
+    }),
+  }], "Add Flow / Budget Sankey Card");
+  const newId = res.aliases["sankey_card"];
+  if (newId) { state.selectCard(newId); hud.renderHud(); }
+  state.showToast("Added Flow & Budget Sankey Card");
+}
+
 export const ACTIONS: ActionDef[] = [
   act("fit-all", "Fit All Cards to View", (s) => s.fitCameraToCards(), { shortcut: "F", keywords: "zoom frame camera center" }),
   act("reset-zoom", "Reset Zoom to 100%", (s, h) => { s.camera.zoom = 1; h.renderHud(); s.scheduleDraw(); }, { keywords: "camera zoom" }),
@@ -47,6 +71,7 @@ export const ACTIONS: ActionDef[] = [
   act("explore-map2d", "Explore: 2D Feasible Map", () => openExploreDrawer("map2d"), { keywords: "2d map feasible region contour envelope explore" }),
   act("explore-stress", "Explore: Adversarial Stress Test", () => openExploreDrawer("stress"), { keywords: "stress adversarial wcca n-1 spof break fault explore" }),
   act("explore-calibrate", "Explore: Calibrate to Bench", () => openExploreDrawer("calibrate"), { keywords: "calibrate bench telemetry fit residual levenberg marquardt explore" }),
+  act("add-sankey-card", "Add Flow / Budget Sankey Card", (s, h) => addSankeyCard(s, h), { keywords: "sankey flow budget view diagram chart rollup" }),
   act("auto-organize", "Auto-Organize Layout by Signal Flow", (s) => s.organizeLayout(), { shortcut: "Shift+L", keywords: "layout tidy clean arrange sort align desktop subsystem" }),
   act("toggle-minimap", "Toggle Canvas Minimap", (s, h) => { s.showMinimap = !s.showMinimap; h.renderHud(); s.scheduleDraw(); }, { keywords: "overview map radar navigation" }),
   act("cycle-theme", "Cycle Studio Theme", (s, h) => { s.setTheme(cycleTheme(s.theme)); h.renderHud(); }, { shortcut: "T", keywords: "appearance mode dark light slate palette color" }),

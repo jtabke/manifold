@@ -12,8 +12,9 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use manifold_eval::{evaluate_document, prepare_edit, PluginResultStore};
 use manifold_graph::GraphEngine;
-use manifold_protocol::CommandBatch;
+use manifold_protocol::{CardStatus, CommandBatch, Document, StaleLink};
 use manifold_units::Quantity;
+use serde::Serialize;
 
 use crate::export::{export_workspace_with_assets, ExportFormat};
 use crate::mcp::McpContext;
@@ -94,8 +95,23 @@ enum Commands {
         #[arg(long)]
         force: bool,
     },
-    /// Evaluate and print a structured JSON summary of a `.manifold` or `.json` workspace.
-    Inspect { file: PathBuf },
+    /// Evaluate and print a structured JSON summary of a `.manifold` or `.json` workspace,
+    /// or run CI gate & provenance verification with `--check-gates`.
+    Inspect {
+        file: PathBuf,
+        /// Run gate & provenance verification and exit 0 (pass), 1 (gate/math/case fail), or 2 (stale provenance).
+        #[arg(long)]
+        check_gates: bool,
+        /// Case ID(s) to evaluate (comma-separated or repeatable; use `all` with `--check-gates` to verify every Case).
+        #[arg(long, value_delimiter = ',')]
+        case: Vec<String>,
+        /// Allow stale provenance links during `--check-gates` (still fails on failing gates or errors).
+        #[arg(long)]
+        allow_stale: bool,
+        /// Emit structured machine-readable JSON when `--check-gates` is set.
+        #[arg(long)]
+        json: bool,
+    },
     /// Export an evaluated workspace as Markdown, CSV, canonical JSON, or interactive HTML.
     Export {
         file: PathBuf,
@@ -182,6 +198,357 @@ fn parse_batch_arg(raw: &str) -> Result<CommandBatch, String> {
     serde_json::from_str(&text).map_err(|e| format!("Invalid CommandBatch JSON: {e}"))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FailingGateInfo {
+    card_id: String,
+    card_name: String,
+    line_index: u32,
+    raw: String,
+    actual: String,
+    bound: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    margin_pct: Option<f64>,
+    fail_prob: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boundary_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CardErrorInfo {
+    card_id: String,
+    card_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line_index: Option<u32>,
+    message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CaseGateReport {
+    case_id: String,
+    case_name: String,
+    passed: bool,
+    passing_gates: u32,
+    total_gates: u32,
+    failing_gates: Vec<FailingGateInfo>,
+    errors: Vec<CardErrorInfo>,
+    case_errors: BTreeMap<String, String>,
+    stale_links: Vec<StaleLink>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GateCheckReport {
+    doc_id: String,
+    revision: u64,
+    exit_code: i32,
+    status: String,
+    allow_stale: bool,
+    total_cases: usize,
+    passing_cases: usize,
+    total_gates: u32,
+    passing_gates: u32,
+    total_errors: usize,
+    total_stale_links: usize,
+    cases: Vec<CaseGateReport>,
+}
+
+fn normalize_case_args(raw: &[String]) -> Vec<String> {
+    raw.iter()
+        .flat_map(|entry| entry.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn evaluate_case_gate_report(
+    doc: &Document,
+    case_id: String,
+    case_name: String,
+    override_cases: Option<&[String]>,
+    extra_case_error: Option<(String, String)>,
+) -> CaseGateReport {
+    let snap = manifold_eval::evaluate_active(
+        doc,
+        override_cases,
+        &manifold_eval::PluginResultStore::default(),
+    );
+    let mut failing_gates = Vec::new();
+    let mut errors = Vec::new();
+
+    for (cid, card_eval) in &snap.cards {
+        let card_name = doc
+            .cards
+            .get(cid)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| cid.clone());
+
+        for gate in &card_eval.gates {
+            if !gate.pass {
+                failing_gates.push(FailingGateInfo {
+                    card_id: cid.clone(),
+                    card_name: card_name.clone(),
+                    line_index: gate.line_index,
+                    raw: gate.raw.clone(),
+                    actual: gate.actual_formatted.clone(),
+                    bound: gate.bound_formatted.clone(),
+                    margin_pct: gate.margin_pct,
+                    fail_prob: gate.fail_prob,
+                    boundary_note: gate.boundary_note.clone(),
+                });
+            }
+        }
+
+        for (&line_index, message) in &card_eval.errors {
+            errors.push(CardErrorInfo {
+                card_id: cid.clone(),
+                card_name: card_name.clone(),
+                line_index: Some(line_index),
+                message: message.clone(),
+            });
+        }
+
+        if let CardStatus::Error { message } = &card_eval.status {
+            let already_recorded = errors
+                .iter()
+                .any(|e| e.card_id == *cid && e.message == *message);
+            if !already_recorded {
+                errors.push(CardErrorInfo {
+                    card_id: cid.clone(),
+                    card_name: card_name.clone(),
+                    line_index: None,
+                    message: message.clone(),
+                });
+            }
+        }
+
+        for (sym_name, sym_eval) in &card_eval.symbols {
+            if let Some(err) = &sym_eval.error {
+                let already_recorded = errors
+                    .iter()
+                    .any(|e| e.card_id == *cid && e.message == *err);
+                if !already_recorded {
+                    errors.push(CardErrorInfo {
+                        card_id: cid.clone(),
+                        card_name: card_name.clone(),
+                        line_index: None,
+                        message: format!("{sym_name}: {err}"),
+                    });
+                }
+            }
+        }
+    }
+
+    let mut case_errors = snap.case_errors;
+    if let Some((k, v)) = extra_case_error {
+        case_errors.entry(k).or_insert(v);
+    }
+
+    let passed = failing_gates.is_empty()
+        && snap.passing_gates == snap.total_gates
+        && errors.is_empty()
+        && case_errors.is_empty();
+
+    CaseGateReport {
+        case_id,
+        case_name,
+        passed,
+        passing_gates: snap.passing_gates,
+        total_gates: snap.total_gates,
+        failing_gates,
+        errors,
+        case_errors,
+        stale_links: snap.stale_links,
+    }
+}
+
+/// Evaluate gates, math/case errors, and provenance staleness across selected cases.
+/// Exit codes:
+/// - `0`: all checked cases pass all gates, zero math/case errors, and zero stale provenance links (or `allow_stale`)
+/// - `1`: any failing gate, math error, or case error
+/// - `2`: all gates pass and zero errors, but one or more stale provenance links exist (and `!allow_stale`)
+fn run_check_gates(
+    doc: &Document,
+    cases_arg: &[String],
+    allow_stale: bool,
+) -> (i32, GateCheckReport) {
+    let normalized = normalize_case_args(cases_arg);
+    let mut case_reports = Vec::new();
+
+    if normalized.is_empty() {
+        let active_label = if doc.active_cases.is_empty() {
+            "default".to_string()
+        } else {
+            doc.active_cases.join("+")
+        };
+        let active_name = if doc.active_cases.is_empty() {
+            "Default".to_string()
+        } else {
+            doc.active_cases
+                .iter()
+                .map(|id| {
+                    doc.cases
+                        .iter()
+                        .find(|c| c.id == *id)
+                        .map(|c| c.name.as_str())
+                        .unwrap_or(id.as_str())
+                })
+                .collect::<Vec<_>>()
+                .join(" + ")
+        };
+        case_reports.push(evaluate_case_gate_report(
+            doc,
+            active_label,
+            active_name,
+            None,
+            None,
+        ));
+    } else if normalized.iter().any(|s| s.eq_ignore_ascii_case("all")) {
+        if doc.cases.is_empty() {
+            case_reports.push(evaluate_case_gate_report(
+                doc,
+                "default".to_string(),
+                "Default".to_string(),
+                None,
+                None,
+            ));
+        } else {
+            for case in &doc.cases {
+                let single = [case.id.clone()];
+                case_reports.push(evaluate_case_gate_report(
+                    doc,
+                    case.id.clone(),
+                    case.name.clone(),
+                    Some(&single),
+                    None,
+                ));
+            }
+        }
+    } else {
+        for case_id in normalized {
+            if let Some(case) = doc.cases.iter().find(|c| c.id == case_id) {
+                let single = [case.id.clone()];
+                case_reports.push(evaluate_case_gate_report(
+                    doc,
+                    case.id.clone(),
+                    case.name.clone(),
+                    Some(&single),
+                    None,
+                ));
+            } else {
+                let single = [case_id.clone()];
+                case_reports.push(evaluate_case_gate_report(
+                    doc,
+                    case_id.clone(),
+                    case_id.clone(),
+                    Some(&single),
+                    Some((case_id.clone(), format!("Unknown case '{case_id}'"))),
+                ));
+            }
+        }
+    }
+
+    let total_cases = case_reports.len();
+    let passing_cases = case_reports.iter().filter(|c| c.passed).count();
+    let total_gates: u32 = case_reports.iter().map(|c| c.total_gates).sum();
+    let passing_gates: u32 = case_reports.iter().map(|c| c.passing_gates).sum();
+    let total_errors: usize = case_reports
+        .iter()
+        .map(|c| c.errors.len() + c.case_errors.len())
+        .sum();
+    let total_stale_links: usize = case_reports.iter().map(|c| c.stale_links.len()).sum();
+
+    let has_hard_failure = case_reports.iter().any(|c| !c.passed);
+    let has_stale = total_stale_links > 0;
+
+    let (exit_code, status) = if has_hard_failure {
+        (1, "fail".to_string())
+    } else if has_stale && !allow_stale {
+        (2, "stale".to_string())
+    } else {
+        (0, "pass".to_string())
+    };
+
+    let report = GateCheckReport {
+        doc_id: doc.id.clone(),
+        revision: doc.revision,
+        exit_code,
+        status,
+        allow_stale,
+        total_cases,
+        passing_cases,
+        total_gates,
+        passing_gates,
+        total_errors,
+        total_stale_links,
+        cases: case_reports,
+    };
+
+    (exit_code, report)
+}
+
+fn format_gate_check_report(report: &GateCheckReport) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "manifold check-gates: {} (rev {}) — {} (exit {})\n",
+        report.doc_id,
+        report.revision,
+        report.status.to_uppercase(),
+        report.exit_code
+    ));
+    for c in &report.cases {
+        let state = if !c.passed {
+            "FAIL"
+        } else if !c.stale_links.is_empty() && !report.allow_stale {
+            "STALE"
+        } else {
+            "PASS"
+        };
+        out.push_str(&format!(
+            "  [{state}] case {} ({}): {}/{} gates passing, {} errors, {} stale links\n",
+            c.case_id,
+            c.case_name,
+            c.passing_gates,
+            c.total_gates,
+            c.errors.len() + c.case_errors.len(),
+            c.stale_links.len()
+        ));
+        for g in &c.failing_gates {
+            let margin = g
+                .margin_pct
+                .map(|m| format!(", margin {m:+.1}%"))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "    FAIL {} ({} L{}): {} [actual {}, bound {}{}]\n",
+                g.card_name, g.card_id, g.line_index, g.raw, g.actual, g.bound, margin
+            ));
+        }
+        for e in &c.errors {
+            let loc = e
+                .line_index
+                .map(|l| format!(" L{l}"))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "    ERROR {} ({}{}): {}\n",
+                e.card_name, e.card_id, loc, e.message
+            ));
+        }
+        for (k, v) in &c.case_errors {
+            out.push_str(&format!("    CASE ERROR {k}: {v}\n"));
+        }
+        for s in &c.stale_links {
+            out.push_str(&format!(
+                "    STALE link {}: source {} pinned rev {} != current rev {}\n",
+                s.link_id, s.source_card_id, s.pinned_revision, s.current_revision
+            ));
+        }
+    }
+    out
+}
+
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -197,17 +564,45 @@ async fn main() {
                 save_workspace(&eng, &file)
             }
         }
-        Commands::Inspect { file } => load_workspace(&file).and_then(|eng| {
-            let snap = evaluate_document(eng.document(), None);
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&serde_json::json!({
-                    "document": eng.document(),
-                    "snapshot": snap
-                }))
-                .map_err(|e| e.to_string())?
-            );
-            Ok(())
+        Commands::Inspect {
+            file,
+            check_gates,
+            case,
+            allow_stale,
+            json,
+        } => load_workspace(&file).and_then(|eng| {
+            if check_gates {
+                let (exit_code, report) = run_check_gates(eng.document(), &case, allow_stale);
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                    );
+                } else {
+                    print!("{}", format_gate_check_report(&report));
+                }
+                if exit_code != 0 {
+                    std::process::exit(exit_code);
+                }
+                Ok(())
+            } else {
+                let normalized = normalize_case_args(&case);
+                let case_slice = if normalized.is_empty() {
+                    None
+                } else {
+                    Some(normalized.as_slice())
+                };
+                let snap = evaluate_document(eng.document(), case_slice);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "document": eng.document(),
+                        "snapshot": snap
+                    }))
+                    .map_err(|e| e.to_string())?
+                );
+                Ok(())
+            }
         }),
         Commands::Export {
             file,
@@ -803,12 +1198,32 @@ mod tests {
             }
             if topic == "commands" {
                 assert!(text.contains("$alias"), "commands topic must document $alias");
+                let builtins = parsed["mathBuiltins"].as_array().expect("mathBuiltins array");
+                assert!(builtins.iter().any(|v| v == "solve(residual, var, guess)"));
+                assert!(builtins.iter().any(|v| v == "state(init, rate)"));
+                assert!(builtins.iter().any(|v| v == "prev(sym, init)"));
             }
             if topic == "card" {
                 let sm = &parsed["symbolMeta"];
                 assert_eq!(sm["lock"], "tunable|sacred");
                 assert_eq!(sm["rollup"], "sum|max|min");
                 assert_eq!(sm["scaleBy"], "none|installedCount|activeCount");
+                let views = parsed["visualViewKinds"]
+                    .as_array()
+                    .expect("visualViewKinds array");
+                assert_eq!(
+                    views,
+                    &vec![
+                        json!("plot"),
+                        json!("feasibleMap2D"),
+                        json!("blueprint2D"),
+                        json!("compareMatrix")
+                    ]
+                );
+                assert_eq!(
+                    parsed["implicitSolverSyntax"],
+                    "x = solve(residual_expr, x, guess_with_unit)"
+                );
             }
             if topic == "link" {
                 assert!(text.contains("$reactor"));
@@ -817,6 +1232,16 @@ mod tests {
             if topic == "case" {
                 assert_eq!(parsed["example"]["case"]["kind"]["kind"], "overlay");
                 assert!(parsed["example"]["case"]["overrides"].is_object());
+                let seq_fns = parsed["sequenceStateFunctions"]
+                    .as_array()
+                    .expect("sequenceStateFunctions array");
+                assert_eq!(
+                    seq_fns,
+                    &vec![
+                        json!("state(init_expr, rate_expr)"),
+                        json!("prev(sym, init_expr)")
+                    ]
+                );
             }
         }
     }
@@ -1364,5 +1789,230 @@ mod tests {
             !resp.warnings.is_empty(),
             "expected transient steady-state warning"
         );
+    }
+
+    fn make_simple_card(id: &str, name: &str, lines: Vec<&str>) -> Card {
+        Card {
+            id: id.into(),
+            name: name.into(),
+            parent_id: None,
+            revision: 0,
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 240.0,
+                height: 120.0,
+            },
+            planes: [
+                PlaneState { visible: true, opacity: 1.0 },
+                PlaneState { visible: true, opacity: 1.0 },
+                PlaneState { visible: true, opacity: 1.0 },
+            ],
+            tags: vec![],
+            muted: false,
+            count: 1.0,
+            active_count: None,
+            visual: None,
+            model: Some(ModelLayer {
+                tabs: vec![Tab {
+                    id: "default".into(),
+                    name: "Default".into(),
+                    fidelity: TabFidelity::Equations,
+                    lines: lines.into_iter().map(str::to_string).collect(),
+                    note: None,
+                }],
+                active_tab: "default".into(),
+                symbols: BTreeMap::new(),
+                iterative: false,
+            }),
+            data: None,
+            markup: vec![],
+            metadata: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn check_gates_passing_returns_exit_0() {
+        let mut eng = GraphEngine::new("ci-pass");
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add passing card".into()),
+            commands: vec![Command::AddCard {
+                alias: None,
+                card: make_simple_card("c1", "Stage A", vec!["x = 40 W", "x <= 50 W"]),
+            }],
+        })
+        .unwrap();
+
+        let (code, report) = run_check_gates(eng.document(), &[], false);
+        assert_eq!(code, 0);
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.status, "pass");
+        assert_eq!(report.total_gates, 1);
+        assert_eq!(report.passing_gates, 1);
+        assert_eq!(report.total_errors, 0);
+        assert_eq!(report.total_stale_links, 0);
+        assert!(format_gate_check_report(&report).contains("PASS (exit 0)"));
+    }
+
+    #[test]
+    fn check_gates_failing_gate_returns_exit_1() {
+        let mut eng = GraphEngine::new("ci-fail");
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add failing card".into()),
+            commands: vec![Command::AddCard {
+                alias: None,
+                card: make_simple_card("c1", "Stage B", vec!["x = 65 W", "x <= 50 W"]),
+            }],
+        })
+        .unwrap();
+
+        let (code, report) = run_check_gates(eng.document(), &[], false);
+        assert_eq!(code, 1);
+        assert_eq!(report.exit_code, 1);
+        assert_eq!(report.status, "fail");
+        assert_eq!(report.total_gates, 1);
+        assert_eq!(report.passing_gates, 0);
+        assert_eq!(report.cases.len(), 1);
+        assert!(!report.cases[0].passed);
+        assert_eq!(report.cases[0].failing_gates.len(), 1);
+        assert_eq!(report.cases[0].failing_gates[0].card_id, "c1");
+        assert_eq!(report.cases[0].failing_gates[0].raw, "x <= 50 W");
+    }
+
+    #[test]
+    fn check_gates_stale_provenance_returns_exit_2_and_exit_0_with_allow_stale() {
+        use manifold_protocol::{Link, LinkAnchor, LinkKind};
+
+        let mut eng = GraphEngine::new("ci-stale");
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add source, consumer, and provenance link".into()),
+            commands: vec![
+                Command::AddCard {
+                    alias: None,
+                    card: make_simple_card("src", "Spec Sheet", vec!["limit = 100 W"]),
+                },
+                Command::AddCard {
+                    alias: None,
+                    card: make_simple_card("dst", "Unit", vec!["val = 80 W", "val <= 100 W"]),
+                },
+                Command::AddLink {
+                    alias: None,
+                    link: Link {
+                        id: "prov1".into(),
+                        from: LinkAnchor::Card {
+                            card_id: "src".into(),
+                        },
+                        to: LinkAnchor::Card {
+                            card_id: "dst".into(),
+                        },
+                        kind: LinkKind::Provenance {
+                            pinned_revision: 1,
+                            intent: "verified spec".into(),
+                        },
+                        muted: false,
+                        waypoints: vec![],
+                    },
+                },
+            ],
+        })
+        .unwrap();
+
+        // Mutate the source card so its revision advances past pinned_revision=1.
+        eng.apply_batch(&CommandBatch {
+            expected_revision: eng.revision(),
+            summary: Some("Update source card".into()),
+            commands: vec![Command::PatchTabLines {
+                card_id: "src".into(),
+                tab_id: "default".into(),
+                lines: vec!["limit = 95 W".into()],
+            }],
+        })
+        .unwrap();
+
+        let (code_strict, report_strict) = run_check_gates(eng.document(), &[], false);
+        assert_eq!(code_strict, 2, "stale provenance link must exit 2: {report_strict:?}");
+        assert_eq!(report_strict.status, "stale");
+        assert_eq!(report_strict.total_stale_links, 1);
+        assert_eq!(report_strict.cases[0].stale_links[0].link_id, "prov1");
+
+        let (code_allowed, report_allowed) = run_check_gates(eng.document(), &[], true);
+        assert_eq!(code_allowed, 0, "--allow-stale must allow exit 0 when gates pass");
+        assert_eq!(report_allowed.status, "pass");
+        assert_eq!(report_allowed.total_stale_links, 1);
+    }
+
+    #[test]
+    fn check_gates_case_all_checks_every_case_and_reports_per_case_failures() {
+        use manifold_protocol::{Case, CaseKind, CaseStatus};
+
+        let mut eng = GraphEngine::new("ci-all-cases");
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add multi-case workspace".into()),
+            commands: vec![
+                Command::AddCard {
+                    alias: None,
+                    card: make_simple_card("c1", "Node", vec!["val = 50 W", "val <= 100 W"]),
+                },
+                Command::UpsertCase {
+                    case: Case {
+                        id: "nominal".into(),
+                        name: "Nominal".into(),
+                        status: CaseStatus::Adopted,
+                        author: None,
+                        kind: CaseKind::Overlay,
+                        overrides: BTreeMap::from([("c1.val".into(), "60 W".into())]),
+                        tab_selections: BTreeMap::new(),
+                        muted_cards: vec![],
+                        active_counts: BTreeMap::new(),
+                        added_cards: vec![],
+                        added_links: vec![],
+                    },
+                },
+                Command::UpsertCase {
+                    case: Case {
+                        id: "peak".into(),
+                        name: "Peak Corner".into(),
+                        status: CaseStatus::Draft,
+                        author: None,
+                        kind: CaseKind::Overlay,
+                        overrides: BTreeMap::from([("c1.val".into(), "125 W".into())]),
+                        tab_selections: BTreeMap::new(),
+                        muted_cards: vec![],
+                        active_counts: BTreeMap::new(),
+                        added_cards: vec![],
+                        added_links: vec![],
+                    },
+                },
+            ],
+        })
+        .unwrap();
+
+        let (code, report) = run_check_gates(eng.document(), &["all".into()], false);
+        assert_eq!(code, 1);
+        assert_eq!(report.total_cases, 2);
+        assert_eq!(report.passing_cases, 1);
+        assert_eq!(report.total_gates, 2);
+        assert_eq!(report.passing_gates, 1);
+
+        let nom = report.cases.iter().find(|c| c.case_id == "nominal").unwrap();
+        assert!(nom.passed);
+        assert_eq!(nom.passing_gates, 1);
+        assert!(nom.failing_gates.is_empty());
+
+        let peak = report.cases.iter().find(|c| c.case_id == "peak").unwrap();
+        assert!(!peak.passed);
+        assert_eq!(peak.passing_gates, 0);
+        assert_eq!(peak.failing_gates.len(), 1);
+        assert_eq!(peak.failing_gates[0].card_id, "c1");
+
+        // Checking only the passing case succeeds with exit 0
+        let (code_nom, report_nom) = run_check_gates(eng.document(), &["nominal".into()], false);
+        assert_eq!(code_nom, 0);
+        assert_eq!(report_nom.total_cases, 1);
+        assert_eq!(report_nom.passing_cases, 1);
     }
 }

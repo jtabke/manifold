@@ -15,7 +15,7 @@ import {
 } from "../state.ts";
 import { shortModuleName } from "../viewport/mathFormat.ts";
 import { THEME_LIST, subsystemAccent } from "../viewport/theme.ts";
-import { ACTIONS } from "./actions.ts";
+import { ACTIONS, addSankeyCard } from "./actions.ts";
 import type { HudController } from "./hud.ts";
 
 export interface ContextMenuItem {
@@ -234,15 +234,26 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
       state.selectedLinkId = link.id;
       state.selectedCardIds.clear();
       state.scheduleDraw();
-      showContextMenu(state, e.clientX, e.clientY, [
-        hdr("LINK"),
+      const linkEntries: ContextMenuEntry[] = [hdr("LINK")];
+      if (link.kind.type === "provenance" && state.snap.staleLinks.some((s) => s.linkId === link.id)) {
+        const intent = link.kind.intent;
+        linkEntries.push(item("Verify & Re-pin Provenance", () => {
+          state.commit([
+            { op: "deleteLinks", linkIds: [link.id] },
+            { op: "addLink", link: { ...link, kind: { type: "provenance", pinnedRevision: state.doc.revision, intent } } },
+          ], "Verify & re-pin provenance link");
+          state.showToast("Provenance verified & re-pinned");
+        }));
+      }
+      linkEntries.push(
         item(link.muted ? "Unmute Link" : "Mute Link", () => state.commit([{ op: "setLinkMuted", linkId: link.id, muted: !link.muted }]), { shortcut: "M" }),
         "sep",
         item("Delete Link", () => {
           state.selectedLinkId = null;
           state.commit([{ op: "deleteLinks", linkIds: [link.id] }], "Delete link");
         }, { shortcut: "Del", danger: true }),
-      ]);
+      );
+      showContextMenu(state, e.clientX, e.clientY, linkEntries);
       return;
     }
   }
@@ -466,6 +477,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
       const newId = Object.keys(state.doc.cards).find((id) => !beforeIds.has(id));
       if (newId) state.selectCard(newId);
     }, { shortcut: "2× Click" }),
+    item("Add Flow / Budget Sankey Card", () => addSankeyCard(state, hud, world)),
     item("Stamp Blueprint", undefined, {
       submenu: state.listBlueprints().map((bp) =>
         item(`${bp.name} (${bp.cards.length})`, () => {

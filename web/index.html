@@ -157,6 +157,10 @@
       <!-- CONTEXTUAL FLOATING SELECTION BAR (Single + Multi-Select Align/Distribute) -->
       <div id="selection-bar" class="selection-bar hidden" aria-label="Selected Card Actions">
         <div id="sel-single-group" class="pill-row">
+          <button id="sel-crop" class="micro-btn hidden" title="Crop Datasheet Region">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 2V11.5H14M2 4.5H11.5V14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Crop
+          </button>
           <button id="sel-add-line" class="micro-btn" title="Add equation line">+ Eq</button>
           <button id="sel-add-tab" class="micro-btn" title="Add model tab">+ Tab</button>
           <button id="sel-plot" class="micro-btn" title="Toggle Live Sweep Plot (P)">Plot <kbd>P</kbd></button>
@@ -188,9 +192,12 @@
 
       <!-- PROGRESSIVE-DISCLOSURE SEQUENCE PLAYHEAD BAR (visible only for Sequence Cases) -->
       <div id="sequence-bar" class="sequence-bar hidden" role="region" aria-label="Mission Sequence Playhead">
-        <button id="btn-seq-play" class="hud-btn icon-btn" title="Play Sequence" aria-label="Play Sequence"></button>
-        <span class="hud-sep"></span>
-        <div id="seq-steps" class="pill-row"></div>
+        <canvas id="seq-waveform" class="seq-waveform" width="420" height="58"></canvas>
+        <div class="seq-controls">
+          <button id="btn-seq-play" class="hud-btn icon-btn" title="Play Sequence" aria-label="Play Sequence"></button>
+          <span class="hud-sep"></span>
+          <div id="seq-steps" class="pill-row"></div>
+        </div>
       </div>
 
       <!-- BOTTOM BAR: 3 fixed-width islands (Truth+History+Zoom | 5-Tool Dock | Cmd+Filter+Outliner) -->

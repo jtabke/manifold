@@ -329,4 +329,115 @@ mod tests {
         assert!((high.values["P"].value - 53.24).abs() < 1e-12);
         assert!(high.constraints["5"].pass);
     }
+
+    #[test]
+    fn solve_radiative_t4_equilibrium() {
+        let lines = rows(&[
+            "eps = 0.85",
+            "T_s = 3 K",
+            "q_in = 400 W/m^2",
+            "T_eq = solve(eps * 5.670374e-8 W/(m^2*K^4) * (T^4 - T_s^4) - q_in, T, 300 K)",
+        ]);
+        let solved = solve_lines(&lines, &BTreeMap::new());
+        assert!(solved.errors.is_empty(), "{:?}", solved.errors);
+        let t_eq = solved.values["T_eq"];
+        assert_eq!(t_eq.dimension, Dimension::TEMPERATURE);
+        assert!(!t_eq.absolute);
+        let expected = (400.0_f64 / (0.85 * 5.670374e-8) + 3.0_f64.powi(4)).powf(0.25);
+        assert!(
+            (t_eq.value - expected).abs() < 1e-7,
+            "expected {expected} K, got {} K",
+            t_eq.value
+        );
+
+        // References must exclude bound solve variable `T`
+        let stmt = parse_statement(
+            "T_eq = solve(eps * 5.670374e-8 W/(m^2*K^4) * (T^4 - T_s^4) - q_in, T, 300 K)",
+        )
+        .unwrap();
+        let refs = references(&stmt.expression);
+        assert!(!refs.contains(&"T".to_string()), "bound var T leaked: {refs:?}");
+        assert!(refs.contains(&"q_in".to_string()));
+
+        // Affine °C guess rejected cleanly
+        let bad_affine = solve_lines(
+            &rows(&["x = solve(T - 300 K, T, 25 °C)"]),
+            &BTreeMap::new(),
+        );
+        assert!(!bad_affine.errors.is_empty());
+
+        // Invalid second arg rejected at parse time
+        assert!(parse_statement("x = solve(T - 1, 5, 1)").is_err());
+        assert!(parse_statement("x = solve(T - 1, pi, 1)").is_err());
+        assert!(parse_statement("x = prev(5, 1)").is_err());
+    }
+
+    #[test]
+    fn solve_implicit_nonlinear_under_uncertainty_draws() {
+        let lines = rows(&[
+            "eps = 0.85",
+            "T_s = 3 K",
+            "q_in = 400 ± 40 W/m^2",
+            "T_eq = solve(eps * 5.670374e-8 W/(m^2*K^4) * (T^4 - T_s^4) - q_in, T, 300 K)",
+            "check = eps * 5.670374e-8 W/(m^2*K^4) * (T_eq^4 - T_s^4) - q_in",
+        ]);
+        let nom = solve_lines_draw(&lines, &BTreeMap::new(), 0, 16, 77);
+        let lo = solve_lines_draw(&lines, &BTreeMap::new(), 1, 16, 77);
+        let hi = solve_lines_draw(&lines, &BTreeMap::new(), 2, 16, 77);
+        assert!(nom.errors.is_empty(), "{:?}", nom.errors);
+        assert!(lo.errors.is_empty(), "{:?}", lo.errors);
+        assert!(hi.errors.is_empty(), "{:?}", hi.errors);
+
+        let exp_lo = (360.0_f64 / (0.85 * 5.670374e-8) + 81.0).powf(0.25);
+        let exp_hi = (440.0_f64 / (0.85 * 5.670374e-8) + 81.0).powf(0.25);
+        assert!((lo.values["T_eq"].value - exp_lo).abs() < 1e-6);
+        assert!((hi.values["T_eq"].value - exp_hi).abs() < 1e-6);
+        assert!(lo.values["T_eq"].value < nom.values["T_eq"].value);
+        assert!(nom.values["T_eq"].value < hi.values["T_eq"].value);
+
+        // Correlated residual check vanishes on every draw
+        for d in 0..16 {
+            let s = solve_lines_draw(&lines, &BTreeMap::new(), d, 16, 77);
+            assert!(s.errors.is_empty(), "draw {d}: {:?}", s.errors);
+            assert!(
+                s.values["check"].value.abs() < 1e-5,
+                "draw {d} residual = {}",
+                s.values["check"].value
+            );
+        }
+    }
+
+    #[test]
+    fn state_and_prev_dimensional_validation() {
+        let ok = solve_lines(
+            &rows(&["E = state(10 J, 2 W)", "x_prev = prev(x, 5 m)"]),
+            &BTreeMap::new(),
+        );
+        assert!(ok.errors.is_empty(), "{:?}", ok.errors);
+        assert_eq!(display(ok.values["E"], None), "10 J");
+        assert_eq!(display(ok.values["x_prev"], None), "5 m");
+
+        // Self-referential state() rate validates cleanly at t=0 without false cycle
+        let self_ref = solve_lines(
+            &rows(&[
+                "Q_in = 50 W",
+                "T_amb = 300 K",
+                "R_th = 2 K/W",
+                "C_th = 100 J/K",
+                "T = state(300 K, (Q_in - (T - T_amb)/R_th) / C_th)",
+            ]),
+            &BTreeMap::new(),
+        );
+        assert!(self_ref.errors.is_empty(), "{:?}", self_ref.errors);
+        assert!((self_ref.values["T"].value - 300.0).abs() < 1e-12);
+
+        // Dimensional mismatch fails loudly
+        let bad = solve_lines(&rows(&["m = state(10 kg, 2 W)"]), &BTreeMap::new());
+        assert!(!bad.errors.is_empty(), "expected dimensional mismatch error");
+
+        // prev(sym, init) must not report `sym` as a same-step dependency
+        let stmt = parse_statement("x = prev(x, 10 J)").unwrap();
+        let refs = references(&stmt.expression);
+        assert!(refs.is_empty(), "prev arg 0 should not be a same-step ref: {refs:?}");
+    }
 }

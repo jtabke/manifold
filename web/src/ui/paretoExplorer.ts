@@ -3,6 +3,7 @@ import type {
   AdversarialStressResult,
   CalibrateResult,
   CalibrateTarget,
+  Document,
   EvaluatedSnapshot,
   FeasibleMap2DResult,
   ParetoCandidate,
@@ -10,9 +11,10 @@ import type {
   StressScenario,
   StressScenarioKind,
 } from "../engine/generated/index.ts";
-import { escapeHtml, makeCase, uniqueCaseId, type AppState } from "../state.ts";
+import { escapeHtml, makeCard, makeCase, uniqueCaseId, type AppState } from "../state.ts";
 import { formatScaledUnit, parseAnyQuantity } from "../viewport/mathFormat.ts";
 import { LITERAL_SCRUB_RE } from "../viewport/renderer.ts";
+import { MAP2D_PAD, drawMap2DCanvas, map2DOverlay } from "../viewport/viewCards.ts";
 import type { HudController } from "./hud.ts";
 
 export type ExploreTab = "pareto" | "map2d" | "stress" | "calibrate";
@@ -22,10 +24,52 @@ export interface ParetoController {
   close: () => void;
   toggle: () => void;
   previewIndex: (idx: number) => void;
+  loadBenchTargets: (targets: CalibrateTarget[], autoFit?: boolean) => void;
 }
 
 let activeExplorer: ParetoController | null = null;
 export function openExploreDrawer(tab: ExploreTab = "pareto"): void { activeExplorer?.open(tab); }
+export function loadBenchTargets(targets: CalibrateTarget[], autoFit = true): void { activeExplorer?.loadBenchTargets(targets, autoFit); }
+
+function splitCsvRow(line: string): string[] {
+  const cols: string[] = [];
+  let cur = "", q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "\"") { if (q && line[i + 1] === "\"") { cur += "\""; i++; } else q = !q; }
+    else if (ch === "," && !q) { cols.push(cur.trim()); cur = ""; }
+    else cur += ch;
+  }
+  return [...cols, cur.trim()];
+}
+
+export function parseBenchCsv(text: string, doc: Document): CalibrateTarget[] | null {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  if (lines.length < 2) return null;
+  const hdr = splitCsvRow(lines[0]).map((h) => h.toLowerCase());
+  const measIdx = hdr.indexOf("measured"), cardIdx = hdr.indexOf("card"), symIdx = hdr.indexOf("symbol"), targetIdx = hdr.indexOf("target"), unitIdx = hdr.indexOf("unit");
+  const hasCardSym = cardIdx >= 0 && symIdx >= 0 && measIdx >= 0;
+  if (!hasCardSym && !(targetIdx >= 0 && measIdx >= 0)) return null;
+  const byName = new Map(Object.values(doc.cards).map((c) => [c.name.trim().toLowerCase(), c.id]));
+  const targets: CalibrateTarget[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cols = splitCsvRow(lines[i]);
+    let rawCard = "", symbol = "";
+    if (hasCardSym) { rawCard = cols[cardIdx] ?? ""; symbol = (cols[symIdx] ?? "").trim(); }
+    else {
+      const raw = (cols[targetIdx] ?? "").trim(), dot = raw.lastIndexOf(".");
+      if (dot <= 0 || dot >= raw.length - 1) continue;
+      rawCard = raw.slice(0, dot); symbol = raw.slice(dot + 1).trim();
+    }
+    const k = rawCard.trim(), cardId = k ? (doc.cards[k] ? k : byName.get(k.toLowerCase()) ?? null) : null;
+    const measRaw = (cols[measIdx] ?? "").trim();
+    if (!cardId || !symbol || !measRaw) continue;
+    const unitRaw = unitIdx >= 0 ? (cols[unitIdx] ?? "").trim() : "";
+    const measured = unitRaw && /^[+-]?[\d.]+(?:e[+-]?\d+)?$/i.test(measRaw) ? `${measRaw} ${unitRaw}` : measRaw;
+    targets.push({ cardId, symbol, measured, operatingOverrides: {} });
+  }
+  return targets.length > 0 ? targets : null;
+}
 
 const STRESS_BADGE: Record<StressScenarioKind, { text: string; cls: string }> = {
   toleranceCorner: { text: "WCCA", cls: "wcca" },
@@ -49,15 +93,6 @@ const fmtDisplayValUnit = (v: number, u: string): string => {
   const parsed = /^[A-Za-z]+$/.test(u) ? parseAnyQuantity(`${v} ${u}`) : null;
   return parsed ? formatScaledUnit(parsed.value, parsed.baseUnit) : `${fmtCompact(v)} ${u}`;
 };
-const lerp = (a: number, b: number, t: number): number => Math.round(a + (b - a) * clamp(t, 0, 1));
-const rgbLerp = (c1: [number, number, number], c2: [number, number, number], t: number): string =>
-  `rgb(${lerp(c1[0], c2[0], t)},${lerp(c1[1], c2[1], t)},${lerp(c1[2], c2[2], t)})`;
-const marginRgb = (m: number): string =>
-  m <= -10 ? "rgb(165,28,36)"
-  : m < 0 ? rgbLerp([165, 28, 36], [220, 72, 54], (m + 10) / 10)
-  : m <= 5 ? rgbLerp([217, 138, 20], [114, 184, 74], m / 5)
-  : m < 10 ? rgbLerp([114, 184, 74], [20, 160, 92], (m - 5) / 5)
-  : "rgb(16,148,86)";
 const selectOpts = (items: Array<[string, string]>, selected: string): string =>
   items.map(([v, lbl]) => `<option value="${escapeHtml(v)}"${v === selected ? " selected" : ""}>${escapeHtml(lbl)}</option>`).join("");
 
@@ -87,7 +122,12 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
 
   function clearPreview(): void {
     state.previewMutedCards = null;
-    if (!savedSnap) return;
+    const hadResiduals = state.benchResiduals.size > 0;
+    if (hadResiduals) state.benchResiduals.clear();
+    if (!savedSnap) {
+      if (hadResiduals) state.scheduleDraw();
+      return;
+    }
     state.snap = savedSnap; state.baselineSnap = null; state.deltaFadeUntil = 0; savedSnap = null;
     hud.renderHud(); state.scheduleDraw();
   }
@@ -268,14 +308,6 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
 
   // ── TAB 2: 2D FEASIBLE REGION MAP ────────────────────────────────────────
 
-  function map2DOverlay(res: FeasibleMap2DResult, xVal: number, yVal: number): CaseOverlayPreview {
-    const xv = fmtValUnit(xVal, res.xUnit, 5), yv = fmtValUnit(yVal, res.yUnit, 5);
-    return {
-      summary: `${res.xSymbol}=${xv}, ${res.ySymbol}=${yv}`,
-      overrides: { [`${res.xCardId}.${res.xSymbol}`]: xv, [`${res.yCardId}.${res.ySymbol}`]: yv },
-    };
-  }
-
   function buildMap2DBrief(res: FeasibleMap2DResult): string {
     const feasible = res.passingGates.filter((p) => p === res.totalGates).length, total = res.passingGates.length || 1;
     const cellIdx = mapPoint ? mapPoint.yi * res.resolution + mapPoint.xi : -1;
@@ -292,144 +324,33 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     );
   }
 
-  function ensembleAxisBand(cardId: string, sym: string): [number, number] | null {
-    const snap0 = savedSnap ?? state.snap;
-    const val = snap0.cards[cardId]?.symbols[sym]?.value;
-    if (!val || val.kind !== "ensemble" || !Number.isFinite(val.min) || !Number.isFinite(val.max) || val.max <= val.min) return null;
-    const card = state.doc.cards[cardId];
-    const scaleBy = card?.model?.symbols[sym]?.scaleBy ?? "none";
-    let div = 1;
-    if (scaleBy === "installedCount") div = Math.max(1, card?.count ?? 1);
-    else if (scaleBy === "activeCount") {
-      let ac = card?.activeCount ?? card?.count ?? 1;
-      for (const cid of snap0.activeCases) {
-        const ov = state.doc.cases.find((k) => k.id === cid)?.activeCounts[cardId];
-        if (ov !== undefined) ac = ov;
-      }
-      div = Math.max(1, ac);
-    }
-    return [val.min / div, val.max / div];
-  }
+  const MAP2D_W = 296, MAP2D_H = 170;
 
-  function drawMap2DCanvas(canvas: HTMLCanvasElement, res: FeasibleMap2DResult): void {
-    const W = 296, H = 170, padL = 34, padR = 8, padT = 8, padB = 22;
-    const pw = W - padL - padR, ph = H - padT - padB, n = res.resolution, cw = pw / n, ch = ph / n;
+  function renderMap2DCanvas(canvas: HTMLCanvasElement, res: FeasibleMap2DResult): void {
     const dpr = window.devicePixelRatio || 1;
-    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
-      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    if (canvas.width !== Math.round(MAP2D_W * dpr) || canvas.height !== Math.round(MAP2D_H * dpr)) {
+      canvas.width = Math.round(MAP2D_W * dpr); canvas.height = Math.round(MAP2D_H * dpr);
     }
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+    drawMap2DCanvas(ctx, MAP2D_W, MAP2D_H, res, { doc: state.doc, snap: savedSnap ?? state.snap, theme: state.theme, cursorX: mapPoint?.x, cursorY: mapPoint?.y, showCrosshair: true });
+  }
 
-    for (let yi = 0; yi < n; yi++) {
-      const yTop = padT + (n - 1 - yi) * ch;
-      for (let xi = 0; xi < n; xi++) {
-        ctx.fillStyle = marginRgb(res.worstMarginPct[yi * n + xi] ?? 0);
-        ctx.fillRect(padL + xi * cw, yTop, Math.ceil(cw + 0.5), Math.ceil(ch + 0.5));
-      }
-    }
-
-    const wallSums = new Map<number, { sx: number; sy: number; count: number }>();
-    const addWall = (failIdx: number, mx: number, my: number) => {
-      const gi = res.bindingGateIndex[failIdx] ?? -1;
-      if (gi < 0 || !res.gates[gi]) return;
-      const cur = wallSums.get(gi);
-      if (cur) { cur.sx += mx; cur.sy += my; cur.count++; } else wallSums.set(gi, { sx: mx, sy: my, count: 1 });
+  function pinMap2DToCanvas(res: FeasibleMap2DResult): void {
+    clearPreview();
+    const cards = Object.values(state.doc.cards);
+    const x = cards.length ? Math.max(...cards.map((c) => c.bounds.x + c.bounds.width)) + 48 : 80;
+    const y = cards.length ? Math.min(...cards.map((c) => c.bounds.y)) : 80;
+    const card = {
+      ...makeCard("", `2D Map: ${res.xSymbol} × ${res.ySymbol}`, { x, y, width: 324, height: 228 }, null, {
+        tags: ["view"],
+        visual: { type: "view" as const, viewKind: { kind: "feasibleMap2D" as const, xCard: res.xCardId, xSymbol: res.xSymbol, yCard: res.yCardId, ySymbol: res.ySymbol } },
+      }),
+      model: null,
     };
-
-    ctx.strokeStyle = "rgba(255,255,255,0.92)"; ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    for (let yi = 0; yi < n; yi++) {
-      const yTop = padT + (n - 1 - yi) * ch;
-      for (let xi = 0; xi < n; xi++) {
-        const idxA = yi * n + xi, pass = (res.worstMarginPct[idxA] ?? 0) >= 0;
-        if (xi + 1 < n && ((res.worstMarginPct[idxA + 1] ?? 0) >= 0) !== pass) {
-          const ex = padL + (xi + 1) * cw;
-          ctx.moveTo(ex, yTop); ctx.lineTo(ex, yTop + ch);
-          addWall(pass ? idxA + 1 : idxA, ex, yTop + ch * 0.5);
-        }
-        if (yi + 1 < n && ((res.worstMarginPct[(yi + 1) * n + xi] ?? 0) >= 0) !== pass) {
-          const ex = padL + xi * cw;
-          ctx.moveTo(ex, yTop); ctx.lineTo(ex + cw, yTop);
-          addWall(pass ? (yi + 1) * n + xi : idxA, ex + cw * 0.5, yTop);
-        }
-      }
-    }
-    ctx.stroke();
-
-    const style = getComputedStyle(document.documentElement);
-    const monoFont = style.getPropertyValue("--font-mono").trim() || '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
-    ctx.strokeStyle = style.getPropertyValue("--border").trim() || "rgba(148,163,184,0.35)"; ctx.lineWidth = 1;
-    ctx.strokeRect(padL + 0.5, padT + 0.5, pw - 1, ph - 1);
-
-    const xLo = res.xValues[0] ?? 0, xHi = res.xValues[n - 1] ?? 1, yLo = res.yValues[0] ?? 0, yHi = res.yValues[n - 1] ?? 1;
-    const toPxX = (v: number) => padL + ((v - xLo) / Math.max(1e-30, Math.abs(xHi - xLo))) * pw;
-    const toPxY = (v: number) => padT + (1 - (v - yLo) / Math.max(1e-30, Math.abs(yHi - yLo))) * ph;
-
-    ctx.fillStyle = style.getPropertyValue("--muted").trim() || "#94a3b8";
-    ctx.font = `9px ${monoFont}`;
-    ctx.textBaseline = "middle"; ctx.textAlign = "right";
-    ctx.fillText(fmtCompact(yHi), padL - 4, padT + 4);
-    ctx.fillText(fmtCompact(yLo), padL - 4, padT + ph - 3);
-    ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
-    ctx.fillText(fmtDisplayValUnit(xLo, res.xUnit), padL, H - 6);
-    ctx.textAlign = "right";
-    ctx.fillText(fmtDisplayValUnit(xHi, res.xUnit), padL + pw, H - 6);
-
-    // Labeled 0% constraint walls (top 3 longest distinct failing-side boundaries)
-    const topWalls = [...wallSums.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 3);
-    if (topWalls.length > 0) {
-      const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
-      ctx.save();
-      ctx.font = `600 10px ${monoFont}`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
-      for (const [gi, acc] of topWalls) {
-        const raw = res.gates[gi].raw.trim();
-        const lbl = raw.length > 16 ? `${raw.slice(0, 15)}…` : raw;
-        const bw = ctx.measureText(lbl).width + 8, bh = 14;
-        const bx = clamp(acc.sx / acc.count - bw * 0.5, padL + 3, padL + pw - bw - 3);
-        let by = clamp(acc.sy / acc.count - bh * 0.5, padT + 3, padT + ph - bh - 3);
-        const collides = (y0: number) => placed.some((p) => bx < p.x + p.w + 2 && bx + bw + 2 > p.x && y0 < p.y + p.h + 2 && y0 + bh + 2 > p.y);
-        if (collides(by)) {
-          const down = Math.min(padT + ph - bh - 3, by + bh + 3), up = Math.max(padT + 3, by - bh - 3);
-          by = !collides(down) ? down : !collides(up) ? up : by;
-        }
-        if (collides(by)) continue;
-        placed.push({ x: bx, y: by, w: bw, h: bh });
-        ctx.fillStyle = "rgba(15,23,42,0.86)"; ctx.strokeStyle = "rgba(255,255,255,0.28)"; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 3); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = "#f8fafc"; ctx.fillText(lbl, bx + 4, by + bh * 0.5 + 0.5);
-      }
-      ctx.restore();
-    }
-
-    const cx0 = toPxX(res.xCurrent), cy0 = toPxY(res.yCurrent);
-    ctx.save();
-    // ± Tolerance Box around operating point when X or Y carries Ensemble uncertainty
-    const xBand = ensembleAxisBand(res.xCardId, res.xSymbol), yBand = ensembleAxisBand(res.yCardId, res.ySymbol);
-    if (xBand || yBand) {
-      const rx0 = clamp(xBand ? toPxX(xBand[0]) : cx0 - 4, padL, padL + pw);
-      const rx1 = clamp(xBand ? toPxX(xBand[1]) : cx0 + 4, padL, padL + pw);
-      const ry0 = clamp(yBand ? toPxY(yBand[1]) : cy0 - 4, padT, padT + ph);
-      const ry1 = clamp(yBand ? toPxY(yBand[0]) : cy0 + 4, padT, padT + ph);
-      const rw = Math.max(2, rx1 - rx0), rh = Math.max(2, ry1 - ry0);
-      ctx.fillStyle = "rgba(245,158,11,0.14)"; ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.4; ctx.setLineDash([3, 2]);
-      ctx.fillRect(rx0, ry0, rw, rh); ctx.strokeRect(rx0, ry0, rw, rh);
-      ctx.setLineDash([]);
-    }
-
-    ctx.fillStyle = "rgba(15,23,42,0.75)"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(cx0, cy0 - 5); ctx.lineTo(cx0 + 5, cy0); ctx.lineTo(cx0, cy0 + 5); ctx.lineTo(cx0 - 5, cy0); ctx.closePath(); ctx.fill(); ctx.stroke();
-
-    const px = mapPoint ? toPxX(mapPoint.x) : cx0, py = mapPoint ? toPxY(mapPoint.y) : cy0;
-    ctx.strokeStyle = "rgba(255,255,255,0.65)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
-    ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(padL + pw, py); ctx.moveTo(px, padT); ctx.lineTo(px, padT + ph); ctx.stroke();
-    ctx.setLineDash([]);
-    if (mapPoint) {
-      ctx.fillStyle = "#fff"; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    }
-    ctx.restore();
+    const createdId = state.commit([{ op: "addCard", alias: "pinned_map2d", card }], `Pin 2D Map (${res.xSymbol} × ${res.ySymbol})`).aliases["pinned_map2d"];
+    if (createdId) state.selectCard(createdId, false);
+    state.showToast("Pinned live 2D Feasible Map to canvas");
   }
 
   function renderMap2D(res: FeasibleMap2DResult): void {
@@ -453,6 +374,10 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
           </div>
           <div class="pareto-chart-wrap"><canvas id="map2d-canvas" class="map2d-canvas" width="296" height="170"></canvas></div>
           <div id="map2d-readout" class="map2d-readout"></div>
+          <button id="map2d-pin" class="hud-btn map2d-pin-btn" title="Pin live 2D Feasible Map View card to canvas">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 2.5h5l-.8 4 2.3 2v1.5H4V8.5l2.3-2-.8-4ZM8 10v4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Pin to Canvas
+          </button>
           ${footerHtml("map2d", !mapPoint, "Copy 2D feasible map brief for MCP agent")}`
         : `<div class="explore-empty">${emptyMsg}</div>`,
     );
@@ -460,6 +385,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
 
     const canvas = panel.querySelector<HTMLCanvasElement>("#map2d-canvas")!;
     const readout = panel.querySelector<HTMLElement>("#map2d-readout")!;
+    panel.querySelector("#map2d-pin")?.addEventListener("click", () => pinMap2DToCanvas(res));
     const adoptBtn = bindExploreFooter(
       "map2d",
       () => { if (!mapPoint) return; const ov = map2DOverlay(res, mapPoint.x, mapPoint.y); adoptOverlay(`Map: ${ov.summary}`, "map2d", ov); },
@@ -475,19 +401,20 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       const gate = gIdx >= 0 ? res.gates[gIdx] : null;
       readout.innerHTML = `<div class="map2d-readout-row"><span>${escapeHtml(res.xSymbol)}=<b>${escapeHtml(fmtDisplayValUnit(xVal, res.xUnit))}</b> · ${escapeHtml(res.ySymbol)}=<b>${escapeHtml(fmtDisplayValUnit(yVal, res.yUnit))}</b></span><span class="pareto-gates ${m >= 0 ? "pass" : "fail"}">${fmtPct(m)}</span></div><div class="map2d-binding">${gate ? `Binding: ${escapeHtml(gate.cardName)} · ${escapeHtml(gate.raw)}` : "Drag map to morph design live"}</div>`;
     };
-    drawMap2DCanvas(canvas, res);
+    renderMap2DCanvas(canvas, res);
     updateReadout();
 
+    const pw = MAP2D_W - MAP2D_PAD.l - MAP2D_PAD.r, ph = MAP2D_H - MAP2D_PAD.t - MAP2D_PAD.b;
     const pickFromEvent = (ev: PointerEvent) => {
       const rect = canvas.getBoundingClientRect(), n = res.resolution;
-      const tx = clamp((((ev.clientX - rect.left) / Math.max(1, rect.width)) * 296 - 34) / 254, 0, 1);
-      const ty = clamp(1 - (((ev.clientY - rect.top) / Math.max(1, rect.height)) * 170 - 8) / 140, 0, 1);
+      const tx = clamp((((ev.clientX - rect.left) / Math.max(1, rect.width)) * MAP2D_W - MAP2D_PAD.l) / pw, 0, 1);
+      const ty = clamp(1 - (((ev.clientY - rect.top) / Math.max(1, rect.height)) * MAP2D_H - MAP2D_PAD.t) / ph, 0, 1);
       const x = (res.xValues[0] ?? 0) + tx * ((res.xValues[n - 1] ?? 1) - (res.xValues[0] ?? 0));
       const y = (res.yValues[0] ?? 0) + ty * ((res.yValues[n - 1] ?? 1) - (res.yValues[0] ?? 0));
       mapPoint = { x, y, xi: Math.round(tx * (n - 1)), yi: Math.round(ty * (n - 1)) };
       adoptBtn.disabled = false;
       previewOverlay(map2DOverlay(res, x, y));
-      drawMap2DCanvas(canvas, res);
+      renderMap2DCanvas(canvas, res);
       updateReadout();
     };
 
@@ -595,6 +522,28 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     );
   }
 
+  function syncBenchResiduals(res: CalibrateResult | null, useAfter: boolean): void {
+    state.benchResiduals.clear();
+    if (!res) return;
+    for (const r of res.residuals) {
+      const list = state.benchResiduals.get(r.cardId) ?? [];
+      list.push({ symbol: r.symbol, errorPct: useAfter ? r.errorAfterPct : r.errorBeforePct });
+      state.benchResiduals.set(r.cardId, list);
+    }
+  }
+
+  function runCalibrateFit(): void {
+    if (calTargets.length === 0) return;
+    const res = state.engine.calibrate({ targets: calTargets, caseIds: activeCases() });
+    calResult = res;
+    const hasOv = Object.keys(res.overrides).length > 0;
+    if (hasOv) previewOverlay({ summary: "Bench Calibration", overrides: res.overrides });
+    else if (res.residuals.length === 0) state.showToast("Could not parse measured bench value(s)");
+    syncBenchResiduals(res, hasOv);
+    state.scheduleDraw();
+    renderCalibrate();
+  }
+
   function renderCalibrate(): void {
     const opts = listCalibrateOutputs();
     if (opts.length === 0) {
@@ -607,7 +556,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
 
     const targetsHtml = calTargets.length > 0
       ? `<div class="cal-targets">${calTargets.map((t, i) => `<div class="cal-row cal-target"><span class="cal-label">${escapeHtml(shortName(state.doc.cards[t.cardId]?.name ?? t.cardId))} · <code>${escapeHtml(t.symbol)}</code></span><span class="cal-val">${escapeHtml(t.measured)}</span><button class="cal-rm" data-rm="${i}" title="Remove target" aria-label="Remove target">×</button></div>`).join("")}</div>`
-      : `<div class="explore-empty">Add 1+ measured bench outputs, then click Fit to Bench.</div>`;
+      : `<div class="explore-empty">Add 1+ measured bench outputs or load a CSV, then click Fit to Bench.</div>`;
 
     const calSection = (title: string, rows: string[]) =>
       rows.length > 0 ? `<div class="cal-section"><div class="theme-section-label">${title}</div>${rows.join("")}</div>` : "";
@@ -615,12 +564,16 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       `<div class="cal-row"><span class="cal-label">${escapeHtml(shortName(cardName))} · <code>${escapeHtml(sym)}</code></span><span class="cal-val">${valHtml}</span>${badgeHtml}</div>`;
 
     const hasOverrides = Boolean(calResult && Object.keys(calResult.overrides).length > 0);
+    const underdetHtml = calResult && calResult.adjustments.length > calTargets.length
+      ? `<div class="cal-warn">Note: underdetermined fit (more knobs than bench points)</div>`
+      : "";
     const resHtml = calResult
       ? `<div class="cal-metrics">
           <span>RMSE: <b>${calResult.rmseBeforePct.toFixed(1)}% → ${calResult.rmseAfterPct.toFixed(1)}%</b></span>
           <span>R² = <b>${Number.isFinite(calResult.rSquared) ? calResult.rSquared.toFixed(2) : "—"}</b></span>
           <span class="pareto-gates ${calResult.converged ? "pass" : "fail"}">${calResult.converged ? "FIT" : `${calResult.iterations}it`}</span>
         </div>
+        ${underdetHtml}
         ${calSection("Residuals", calResult.residuals.map((r) => calRow(r.cardName, r.symbol, `${escapeHtml(r.measuredFormatted)} vs ${escapeHtml(r.afterFormatted)}`, `<span class="pareto-gates ${Math.abs(r.errorAfterPct) <= 2 ? "pass" : "fail"}">${r.errorAfterPct.toFixed(1)}%</span>`)))}
         ${calSection("Adjusted Parameters", calResult.adjustments.map((a) => calRow(a.cardName, a.symbol, `${escapeHtml(a.beforeFormatted)} → ${escapeHtml(a.afterFormatted)}`, `<span class="pareto-driver-pct">${fmtPct(a.deltaPct)}</span>`)))}`
       : "";
@@ -631,10 +584,13 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       `<div class="cal-add">
         <select id="cal-sym" class="pareto-obj-select">${selectHtml}</select>
         <input id="cal-val" class="cal-input" type="text" placeholder="${escapeHtml(selOpt.formatted)}" aria-label="Measured bench value" />
+      </div>
+      <div class="cal-add-actions">
         <button id="cal-add-btn" class="hud-btn">+ Add</button>
+        <label class="hud-btn cal-csv-btn" title="Load bench telemetry CSV (card,symbol,measured or target,measured)">Load CSV…<input id="cal-csv-input" type="file" accept=".csv,text/csv" class="hidden" /></label>
+        <button id="cal-fit" class="hud-btn primary-btn cal-fit-btn"${calTargets.length === 0 ? " disabled" : ""}>Fit to Bench</button>
       </div>
       ${targetsHtml}
-      <button id="cal-fit" class="hud-btn primary-btn cal-fit-btn"${calTargets.length === 0 ? " disabled" : ""}>Fit to Bench</button>
       ${resHtml}
       ${footerHtml("cal", !hasOverrides, "Copy bench calibration brief for MCP agent")}`,
     );
@@ -656,17 +612,20 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     };
     panel.querySelector("#cal-add-btn")?.addEventListener("click", addTarget);
     valInp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); addTarget(); } });
+    panel.querySelector<HTMLInputElement>("#cal-csv-input")?.addEventListener("change", async (ev) => {
+      const file = (ev.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      const parsed = parseBenchCsv(await file.text(), state.doc);
+      if (!parsed) { state.showToast("No bench targets found (expected card,symbol,measured or target,measured)"); return; }
+      calTargets = parsed;
+      calResult = null;
+      runCalibrateFit();
+      state.showToast(`Loaded ${parsed.length} bench target${parsed.length === 1 ? "" : "s"} from ${file.name}`);
+    });
     panel.querySelectorAll<HTMLButtonElement>(".cal-rm").forEach((btn) => {
       btn.addEventListener("click", () => { calTargets.splice(Number(btn.dataset.rm), 1); calResult = null; clearPreview(); renderCalibrate(); });
     });
-    panel.querySelector("#cal-fit")?.addEventListener("click", () => {
-      if (calTargets.length === 0) return;
-      const res = state.engine.calibrate({ targets: calTargets, caseIds: activeCases() });
-      calResult = res;
-      if (Object.keys(res.overrides).length > 0) previewOverlay({ summary: "Bench Calibration", overrides: res.overrides });
-      else if (res.residuals.length === 0) state.showToast("Could not parse measured bench value(s)");
-      renderCalibrate();
-    });
+    panel.querySelector("#cal-fit")?.addEventListener("click", runCalibrateFit);
     bindExploreFooter(
       "cal",
       () => { if (calResult && Object.keys(calResult.overrides).length > 0) adoptOverlay("Calibrated (Bench)", "cal", { summary: "Bench Calibration", overrides: calResult.overrides }); },
@@ -697,7 +656,11 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       renderStress(stressResult);
     } else {
       state.shadowPrices = null;
-      if (calResult && Object.keys(calResult.overrides).length > 0) previewOverlay({ summary: "Bench Calibration", overrides: calResult.overrides });
+      if (calResult) {
+        const hasOv = Object.keys(calResult.overrides).length > 0;
+        if (hasOv) previewOverlay({ summary: "Bench Calibration", overrides: calResult.overrides });
+        syncBenchResiduals(calResult, hasOv);
+      }
       renderCalibrate();
     }
     state.scheduleDraw();
@@ -731,8 +694,21 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     if (cand && currentResult) { selectedCandidate = cand; previewOverlay(cand); renderPareto(currentResult); }
   }
 
+  function loadBenchTargetsImpl(targets: CalibrateTarget[], autoFit = true): void {
+    calTargets = targets.map((t) => ({ ...t, operatingOverrides: { ...(t.operatingOverrides ?? {}) } }));
+    calResult = null;
+    open("calibrate");
+    if (autoFit && calTargets.length > 0) runCalibrateFit();
+  }
+
   state.onCloseExplore = close;
-  const controller: ParetoController = { open, close, toggle, previewIndex };
+  state.onResetWorkspace = () => {
+    calTargets = []; calResult = null; calSelectedKey = "";
+    mapXKey = ""; mapYKey = ""; activeObjective = undefined;
+    selectedCandidate = null; selectedScenario = null;
+    clearPreview();
+  };
+  const controller: ParetoController = { open, close, toggle, previewIndex, loadBenchTargets: loadBenchTargetsImpl };
   activeExplorer = controller;
   return controller;
 }

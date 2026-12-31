@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use manifold_units::{
-    display, is_core_unit, lookup_unit, scale_unit_value, unit_label, Quantity,
+    display, is_core_unit, lookup_unit, scale_unit_value, unit_label, Dimension, Quantity,
 };
 
 use crate::ast::{BinaryOp, CheckedConstraint, Expr, MathError, Relation, Statement};
@@ -111,6 +111,8 @@ fn solve_parsed_fast_internal(
         visiting: HashSet::new(),
         call_stack: HashSet::new(),
         call_depth: 0,
+        solve_depth: 0,
+        current_target: None,
         draw,
     };
 
@@ -179,6 +181,18 @@ where
     R: FnMut(&str) -> Result<Quantity, MathError>,
     F: FnMut(&str, &[Quantity]) -> Result<Option<Quantity>, MathError>,
 {
+    evaluate_expr_inner(expr, resolve, invoke, 0)
+}
+
+type DynResolver<'a> = dyn FnMut(&str) -> Result<Quantity, MathError> + 'a;
+type DynInvoker<'a> = dyn FnMut(&str, &[Quantity]) -> Result<Option<Quantity>, MathError> + 'a;
+
+fn evaluate_expr_inner(
+    expr: &Expr,
+    resolve: &mut DynResolver<'_>,
+    invoke: &mut DynInvoker<'_>,
+    solve_depth: usize,
+) -> Result<Quantity, MathError> {
     match expr {
         Expr::Number(v) => {
             if !v.is_finite() {
@@ -224,7 +238,7 @@ where
             resolve(name)
         }
         Expr::UnaryNeg(inner) => {
-            let q = evaluate_expr(inner, resolve, invoke)?;
+            let q = evaluate_expr_inner(inner, resolve, invoke, solve_depth)?;
             Ok(q.checked_neg()?)
         }
         Expr::Uncertain {
@@ -234,12 +248,12 @@ where
         } => {
             // Nominal-mode evaluation: if nominal is bare scalar and spread has a unit
             // (e.g. `1.2 ± 0.15 K/W`), adopt spread's unit for nominal.
-            let nom = evaluate_expr(nominal, resolve, invoke)?;
-            let sp = evaluate_expr(spread, resolve, invoke)?;
+            let nom = evaluate_expr_inner(nominal, resolve, invoke, solve_depth)?;
+            let sp = evaluate_expr_inner(spread, resolve, invoke, solve_depth)?;
             if !*is_percent && nom.dimension.is_dimensionless() && !sp.dimension.is_dimensionless()
             {
                 // Extract the unit scale from `spread` if it's `number * unit`
-                if let Some(unit_q) = extract_trailing_unit_scale(spread, resolve, invoke)? {
+                if let Some(unit_q) = extract_trailing_unit_scale_dyn(spread, resolve, invoke)? {
                     return Ok(nom.checked_mul(unit_q)?);
                 }
                 return Ok(Quantity::new(nom.value, sp.dimension));
@@ -247,9 +261,75 @@ where
             Ok(nom)
         }
         Expr::Call { name, args } => {
+            if name == "solve" && args.len() == 3 {
+                if solve_depth >= MAX_SOLVE_DEPTH {
+                    return Err(MathError::Eval(
+                        "Nested solve() depth exceeds maximum of 4.".to_string(),
+                    ));
+                }
+                let Expr::Name { name: var_name, .. } = &args[1] else {
+                    return Err(MathError::Eval(
+                        "solve(residual, var, guess) requires a variable name as its second argument."
+                            .to_string(),
+                    ));
+                };
+                let guess = evaluate_expr_inner(&args[2], resolve, invoke, solve_depth)?;
+                if !guess.value.is_finite() {
+                    return Err(MathError::Eval(
+                        "solve() initial guess must be a finite real number.".to_string(),
+                    ));
+                }
+                if guess.absolute {
+                    return Err(MathError::Eval(
+                        "solve() initial guess must use Kelvin or a non-affine unit, not °C/°F."
+                            .to_string(),
+                    ));
+                }
+                let dim = guess.dimension;
+                let root_x = solve_root_1d(guess.value, |x| {
+                    let bound_q = Quantity {
+                        value: x,
+                        dimension: dim,
+                        absolute: false,
+                    };
+                    let mut scoped_resolve = |sym: &str| {
+                        if sym == var_name {
+                            Ok(bound_q)
+                        } else {
+                            resolve(sym)
+                        }
+                    };
+                    let r = evaluate_expr_inner(
+                        &args[0],
+                        &mut scoped_resolve,
+                        invoke,
+                        solve_depth + 1,
+                    )?;
+                    if !r.value.is_finite() {
+                        return Err(MathError::Eval(
+                            "solve() residual is not finite.".to_string(),
+                        ));
+                    }
+                    Ok(r.value)
+                })?;
+                return Ok(Quantity {
+                    value: root_x,
+                    dimension: dim,
+                    absolute: false,
+                });
+            }
+            if name == "state" && args.len() == 2 {
+                let init_q = evaluate_expr_inner(&args[0], resolve, invoke, solve_depth)?;
+                let rate_q = evaluate_expr_inner(&args[1], resolve, invoke, solve_depth)?;
+                validate_state_dimensions(init_q, rate_q)?;
+                return Ok(init_q);
+            }
+            if name == "prev" && args.len() == 2 {
+                return evaluate_expr_inner(&args[1], resolve, invoke, solve_depth);
+            }
             let mut eval_args = Vec::with_capacity(args.len());
             for a in args {
-                eval_args.push(evaluate_expr(a, resolve, invoke)?);
+                eval_args.push(evaluate_expr_inner(a, resolve, invoke, solve_depth)?);
             }
             if is_builtin_function(name) {
                 return call_builtin(name, &eval_args);
@@ -270,7 +350,7 @@ where
             if *op == BinaryOp::Mul {
                 if let Expr::Unit(u) | Expr::Name { name: u, .. } = right.as_ref() {
                     if u == "degC" {
-                        let n = evaluate_expr(left, resolve, invoke)?;
+                        let n = evaluate_expr_inner(left, resolve, invoke, solve_depth)?;
                         if !n.dimension.is_dimensionless() || n.absolute {
                             return Err(MathError::Eval(
                                 "°C needs a plain numeric value.".to_string(),
@@ -279,7 +359,7 @@ where
                         return Ok(Quantity::from_celsius(n.value));
                     }
                     if u == "degF" {
-                        let n = evaluate_expr(left, resolve, invoke)?;
+                        let n = evaluate_expr_inner(left, resolve, invoke, solve_depth)?;
                         if !n.dimension.is_dimensionless() || n.absolute {
                             return Err(MathError::Eval(
                                 "°F needs a plain numeric value.".to_string(),
@@ -288,7 +368,7 @@ where
                         return Ok(Quantity::from_fahrenheit(n.value));
                     }
                     if u == "lb" && is_signed_number(left) {
-                        let n = evaluate_expr(left, resolve, invoke)?;
+                        let n = evaluate_expr_inner(left, resolve, invoke, solve_depth)?;
                         let unit_q = lookup_unit("lb").unwrap();
                         return Ok(Quantity::new(
                             scale_unit_value(n.value, unit_q.value),
@@ -297,8 +377,8 @@ where
                     }
                 }
             }
-            let a = evaluate_expr(left, resolve, invoke)?;
-            let b = evaluate_expr(right, resolve, invoke)?;
+            let a = evaluate_expr_inner(left, resolve, invoke, solve_depth)?;
+            let b = evaluate_expr_inner(right, resolve, invoke, solve_depth)?;
             let res = match op {
                 BinaryOp::Add => a.checked_add(b)?,
                 BinaryOp::Sub => a.checked_sub(b)?,
@@ -366,6 +446,8 @@ fn solve_lines_internal(
         visiting: HashSet::new(),
         call_stack: HashSet::new(),
         call_depth: 0,
+        solve_depth: 0,
+        current_target: None,
         draw,
     };
 
@@ -480,6 +562,8 @@ struct SolverCtx<'a> {
     visiting: HashSet<String>,
     call_stack: HashSet<String>,
     call_depth: usize,
+    solve_depth: usize,
+    current_target: Option<String>,
     draw: Option<DrawConfig>,
 }
 
@@ -546,7 +630,9 @@ impl<'a> SolverCtx<'a> {
                 sym_seed = sym_seed.wrapping_mul(31).wrapping_add(*b as u64);
             }
         }
+        let prev_target = self.current_target.replace(name.to_string());
         let res = self.eval_in_scope(&stmt.expression, None, sym_seed);
+        self.current_target = prev_target;
         self.visiting.remove(name);
         let q = res?;
         self.values.insert(name.to_string(), q);
@@ -723,6 +809,95 @@ impl<'a> SolverCtx<'a> {
                 Ok(nom)
             }
             Expr::Call { name, args } => {
+                if name == "solve" && args.len() == 3 {
+                    if self.solve_depth >= MAX_SOLVE_DEPTH {
+                        return Err(MathError::Eval(
+                            "Nested solve() depth exceeds maximum of 4.".to_string(),
+                        ));
+                    }
+                    let Expr::Name { name: var_name, .. } = &args[1] else {
+                        return Err(MathError::Eval(
+                            "solve(residual, var, guess) requires a variable name as its second argument."
+                                .to_string(),
+                        ));
+                    };
+                    let guess =
+                        self.eval_in_scope(&args[2], locals, source_seed.wrapping_add(33))?;
+                    if !guess.value.is_finite() {
+                        return Err(MathError::Eval(
+                            "solve() initial guess must be a finite real number.".to_string(),
+                        ));
+                    }
+                    if guess.absolute {
+                        return Err(MathError::Eval(
+                            "solve() initial guess must use Kelvin or a non-affine unit, not °C/°F."
+                                .to_string(),
+                        ));
+                    }
+                    let dim = guess.dimension;
+                    let residual_seed = source_seed.wrapping_add(31);
+                    let mut inner_locals = locals.cloned().unwrap_or_default();
+                    self.solve_depth += 1;
+                    let root_res = solve_root_1d(guess.value, |x| {
+                        inner_locals.insert(
+                            var_name.clone(),
+                            Quantity {
+                                value: x,
+                                dimension: dim,
+                                absolute: false,
+                            },
+                        );
+                        let r = self.eval_in_scope(&args[0], Some(&inner_locals), residual_seed)?;
+                        if !r.value.is_finite() {
+                            return Err(MathError::Eval(
+                                "solve() residual is not finite.".to_string(),
+                            ));
+                        }
+                        Ok(r.value)
+                    });
+                    self.solve_depth -= 1;
+                    let root_x = root_res?;
+                    return Ok(Quantity {
+                        value: root_x,
+                        dimension: dim,
+                        absolute: false,
+                    });
+                }
+                if name == "state" && args.len() == 2 {
+                    let init_q =
+                        self.eval_in_scope(&args[0], locals, source_seed.wrapping_add(31))?;
+                    let inserted_target = if let Some(target) = self.current_target.clone() {
+                        if !self.values.contains_key(&target) {
+                            self.values.insert(target.clone(), init_q);
+                            Some(target)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    let rate_res =
+                        self.eval_in_scope(&args[1], locals, source_seed.wrapping_add(32));
+                    let rate_q = match rate_res {
+                        Ok(q) => q,
+                        Err(e) => {
+                            if let Some(target) = inserted_target {
+                                self.values.remove(&target);
+                            }
+                            return Err(e);
+                        }
+                    };
+                    if let Err(e) = validate_state_dimensions(init_q, rate_q) {
+                        if let Some(target) = inserted_target {
+                            self.values.remove(&target);
+                        }
+                        return Err(e);
+                    }
+                    return Ok(init_q);
+                }
+                if name == "prev" && args.len() == 2 {
+                    return self.eval_in_scope(&args[1], locals, source_seed.wrapping_add(32));
+                }
                 let mut eval_args = Vec::with_capacity(args.len());
                 for (idx, a) in args.iter().enumerate() {
                     eval_args.push(self.eval_in_scope(
@@ -843,6 +1018,25 @@ pub fn has_uncertainty(expr: &Expr) -> bool {
     }
 }
 
+fn extract_trailing_unit_scale_dyn(
+    spread: &Expr,
+    resolve: &mut DynResolver<'_>,
+    invoke: &mut DynInvoker<'_>,
+) -> Result<Option<Quantity>, MathError> {
+    if let Expr::Binary {
+        op: BinaryOp::Mul,
+        left,
+        right,
+    } = spread
+    {
+        if is_signed_number(left) {
+            let unit_q = evaluate_expr_inner(right, resolve, invoke, 0)?;
+            return Ok(Some(unit_q));
+        }
+    }
+    Ok(None)
+}
+
 /// Evaluate a single expression for a specific correlated draw `draw_idx` out of `draw_count`,
 /// using deterministic Van der Corput / Halton quasi-random mapping in `[-1, +1]` keyed by
 /// `(source_seed, draw_idx)` so `x[k] - x[k] == 0` identically across the entire graph!
@@ -858,16 +1052,44 @@ where
     R: FnMut(&str) -> Result<Quantity, MathError>,
     F: FnMut(&str, &[Quantity]) -> Result<Option<Quantity>, MathError>,
 {
+    evaluate_expr_draw_inner(expr, draw_idx, draw_count, source_seed, resolve, invoke, 0)
+}
+
+fn evaluate_expr_draw_inner(
+    expr: &Expr,
+    draw_idx: usize,
+    draw_count: usize,
+    source_seed: u64,
+    resolve: &mut DynResolver<'_>,
+    invoke: &mut DynInvoker<'_>,
+    solve_depth: usize,
+) -> Result<Quantity, MathError> {
     match expr {
         Expr::Uncertain {
             nominal,
             spread,
             is_percent,
         } => {
-            let mut nom = evaluate_expr_draw(nominal, draw_idx, draw_count, source_seed, resolve, invoke)?;
-            let sp = evaluate_expr_draw(spread, draw_idx, draw_count, source_seed.wrapping_add(1), resolve, invoke)?;
+            let mut nom = evaluate_expr_draw_inner(
+                nominal,
+                draw_idx,
+                draw_count,
+                source_seed,
+                resolve,
+                invoke,
+                solve_depth,
+            )?;
+            let sp = evaluate_expr_draw_inner(
+                spread,
+                draw_idx,
+                draw_count,
+                source_seed.wrapping_add(1),
+                resolve,
+                invoke,
+                solve_depth,
+            )?;
             if !*is_percent && nom.dimension.is_dimensionless() && !sp.dimension.is_dimensionless() {
-                if let Some(unit_q) = extract_trailing_unit_scale(spread, resolve, invoke)? {
+                if let Some(unit_q) = extract_trailing_unit_scale_dyn(spread, resolve, invoke)? {
                     nom = nom.checked_mul(unit_q)?;
                 } else {
                     nom = Quantity::new(nom.value, sp.dimension);
@@ -888,22 +1110,44 @@ where
             };
             Ok(nom.checked_add(delta)?)
         }
-        Expr::UnaryNeg(inner) => Ok(
-            evaluate_expr_draw(inner, draw_idx, draw_count, source_seed, resolve, invoke)?
-                .checked_neg()?,
-        ),
+        Expr::UnaryNeg(inner) => Ok(evaluate_expr_draw_inner(
+            inner,
+            draw_idx,
+            draw_count,
+            source_seed,
+            resolve,
+            invoke,
+            solve_depth,
+        )?
+        .checked_neg()?),
         Expr::Binary { op, left, right } => {
             if *op == BinaryOp::Mul {
                 if let Expr::Unit(u) | Expr::Name { name: u, .. } = right.as_ref() {
                     if u == "degC" {
-                        let n = evaluate_expr_draw(left, draw_idx, draw_count, source_seed, resolve, invoke)?;
+                        let n = evaluate_expr_draw_inner(
+                            left,
+                            draw_idx,
+                            draw_count,
+                            source_seed,
+                            resolve,
+                            invoke,
+                            solve_depth,
+                        )?;
                         if !n.dimension.is_dimensionless() || n.absolute {
                             return Err(MathError::Eval("°C needs a plain numeric value.".to_string()));
                         }
                         return Ok(Quantity::from_celsius(n.value));
                     }
                     if u == "degF" {
-                        let n = evaluate_expr_draw(left, draw_idx, draw_count, source_seed, resolve, invoke)?;
+                        let n = evaluate_expr_draw_inner(
+                            left,
+                            draw_idx,
+                            draw_count,
+                            source_seed,
+                            resolve,
+                            invoke,
+                            solve_depth,
+                        )?;
                         if !n.dimension.is_dimensionless() || n.absolute {
                             return Err(MathError::Eval("°F needs a plain numeric value.".to_string()));
                         }
@@ -911,8 +1155,24 @@ where
                     }
                 }
             }
-            let a = evaluate_expr_draw(left, draw_idx, draw_count, source_seed, resolve, invoke)?;
-            let b = evaluate_expr_draw(right, draw_idx, draw_count, source_seed.wrapping_add(17), resolve, invoke)?;
+            let a = evaluate_expr_draw_inner(
+                left,
+                draw_idx,
+                draw_count,
+                source_seed,
+                resolve,
+                invoke,
+                solve_depth,
+            )?;
+            let b = evaluate_expr_draw_inner(
+                right,
+                draw_idx,
+                draw_count,
+                source_seed.wrapping_add(17),
+                resolve,
+                invoke,
+                solve_depth,
+            )?;
             let res = match op {
                 BinaryOp::Add => a.checked_add(b)?,
                 BinaryOp::Sub => a.checked_sub(b)?,
@@ -923,15 +1183,118 @@ where
             Ok(res)
         }
         Expr::Call { name, args } => {
+            if name == "solve" && args.len() == 3 {
+                if solve_depth >= MAX_SOLVE_DEPTH {
+                    return Err(MathError::Eval(
+                        "Nested solve() depth exceeds maximum of 4.".to_string(),
+                    ));
+                }
+                let Expr::Name { name: var_name, .. } = &args[1] else {
+                    return Err(MathError::Eval(
+                        "solve(residual, var, guess) requires a variable name as its second argument."
+                            .to_string(),
+                    ));
+                };
+                let guess = evaluate_expr_draw_inner(
+                    &args[2],
+                    draw_idx,
+                    draw_count,
+                    source_seed.wrapping_add(33),
+                    resolve,
+                    invoke,
+                    solve_depth,
+                )?;
+                if !guess.value.is_finite() {
+                    return Err(MathError::Eval(
+                        "solve() initial guess must be a finite real number.".to_string(),
+                    ));
+                }
+                if guess.absolute {
+                    return Err(MathError::Eval(
+                        "solve() initial guess must use Kelvin or a non-affine unit, not °C/°F."
+                            .to_string(),
+                    ));
+                }
+                let dim = guess.dimension;
+                let residual_seed = source_seed.wrapping_add(31);
+                let root_x = solve_root_1d(guess.value, |x| {
+                    let bound_q = Quantity {
+                        value: x,
+                        dimension: dim,
+                        absolute: false,
+                    };
+                    let mut scoped_resolve = |sym: &str| {
+                        if sym == var_name {
+                            Ok(bound_q)
+                        } else {
+                            resolve(sym)
+                        }
+                    };
+                    let r = evaluate_expr_draw_inner(
+                        &args[0],
+                        draw_idx,
+                        draw_count,
+                        residual_seed,
+                        &mut scoped_resolve,
+                        invoke,
+                        solve_depth + 1,
+                    )?;
+                    if !r.value.is_finite() {
+                        return Err(MathError::Eval(
+                            "solve() residual is not finite.".to_string(),
+                        ));
+                    }
+                    Ok(r.value)
+                })?;
+                return Ok(Quantity {
+                    value: root_x,
+                    dimension: dim,
+                    absolute: false,
+                });
+            }
+            if name == "state" && args.len() == 2 {
+                let init_q = evaluate_expr_draw_inner(
+                    &args[0],
+                    draw_idx,
+                    draw_count,
+                    source_seed.wrapping_add(31),
+                    resolve,
+                    invoke,
+                    solve_depth,
+                )?;
+                let rate_q = evaluate_expr_draw_inner(
+                    &args[1],
+                    draw_idx,
+                    draw_count,
+                    source_seed.wrapping_add(32),
+                    resolve,
+                    invoke,
+                    solve_depth,
+                )?;
+                validate_state_dimensions(init_q, rate_q)?;
+                return Ok(init_q);
+            }
+            if name == "prev" && args.len() == 2 {
+                return evaluate_expr_draw_inner(
+                    &args[1],
+                    draw_idx,
+                    draw_count,
+                    source_seed.wrapping_add(32),
+                    resolve,
+                    invoke,
+                    solve_depth,
+                );
+            }
             let mut eval_args = Vec::with_capacity(args.len());
             for (idx, a) in args.iter().enumerate() {
-                eval_args.push(evaluate_expr_draw(
+                eval_args.push(evaluate_expr_draw_inner(
                     a,
                     draw_idx,
                     draw_count,
                     source_seed.wrapping_add(idx as u64 + 31),
                     resolve,
                     invoke,
+                    solve_depth,
                 )?);
             }
             if is_builtin_function(name) {
@@ -948,8 +1311,228 @@ where
                 "Unsupported scientific function {name}."
             )))
         }
-        other => evaluate_expr(other, resolve, invoke),
+        other => evaluate_expr_inner(other, resolve, invoke, solve_depth),
     }
+}
+
+const MAX_SOLVE_DEPTH: usize = 4;
+
+fn validate_state_dimensions(init_q: Quantity, rate_q: Quantity) -> Result<(), MathError> {
+    if rate_q.absolute {
+        return Err(MathError::Eval(
+            "state() rate must be a rate of change, not an absolute Celsius/Fahrenheit temperature."
+                .to_string(),
+        ));
+    }
+    let expected_dim = rate_q.dimension.mul_dim(Dimension::TIME);
+    if !init_q.dimension.same(expected_dim) {
+        let init_u = unit_label(init_q);
+        let rate_u = unit_label(rate_q);
+        return Err(MathError::Eval(format!(
+            "state() unit mismatch: initial value has units {}, but rate ({}) * s does not match.",
+            if init_u.is_empty() { "1" } else { &init_u },
+            if rate_u.is_empty() { "1" } else { &rate_u },
+        )));
+    }
+    Ok(())
+}
+
+/// 1D implicit root-finder: hybrid secant + automatic bracket expansion -> Brent's method.
+fn solve_root_1d<F>(x0: f64, mut eval_f: F) -> Result<f64, MathError>
+where
+    F: FnMut(f64) -> Result<f64, MathError>,
+{
+    const MAX_EVALS: usize = 40;
+    const TOL: f64 = 1e-9;
+
+    let mut evals = 0usize;
+    let mut call_f = |evals: &mut usize, x: f64| -> Result<f64, MathError> {
+        if *evals >= MAX_EVALS {
+            return Err(MathError::Eval(
+                "solve() did not converge within 40 evaluations.".to_string(),
+            ));
+        }
+        *evals += 1;
+        let y = eval_f(x)?;
+        if !y.is_finite() {
+            return Err(MathError::Eval(
+                "solve() residual is not finite.".to_string(),
+            ));
+        }
+        Ok(y)
+    };
+
+    let f0 = call_f(&mut evals, x0)?;
+    let f_scale = f0.abs().max(1.0);
+    if f0.abs() <= TOL * f_scale {
+        return Ok(x0);
+    }
+
+    let dx = if x0.abs() > 1e-6 { x0 * 1e-4 } else { 1e-4 };
+    let x1 = x0 + dx;
+    let f1 = call_f(&mut evals, x1)?;
+    if f1.abs() <= TOL * f_scale {
+        return Ok(x1);
+    }
+
+    let mut bracket: Option<(f64, f64, f64, f64)> = if f0 * f1 < 0.0 {
+        Some((x0, f0, x1, f1))
+    } else {
+        None
+    };
+
+    // Phase 1: Secant iterations (fast superlinear convergence; captures bracket if sign flips)
+    if bracket.is_none() {
+        let mut xp = x0;
+        let mut fp = f0;
+        let mut xc = x1;
+        let mut fc = f1;
+        while evals < 16 {
+            let denom = fc - fp;
+            if denom.abs() < 1e-30 {
+                break;
+            }
+            let max_step = 10.0 * xc.abs().max(1.0);
+            let step = (-fc * (xc - xp) / denom).clamp(-max_step, max_step);
+            let xn = xc + step;
+            if !xn.is_finite() || (xn - xc).abs() <= f64::EPSILON * xc.abs().max(1.0) {
+                break;
+            }
+            let fn_val = match call_f(&mut evals, xn) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            if fn_val.abs() <= TOL * f_scale {
+                return Ok(xn);
+            }
+            if fc * fn_val < 0.0 {
+                bracket = Some((xc, fc, xn, fn_val));
+                break;
+            }
+            if f0 * fn_val < 0.0 {
+                bracket = Some((x0, f0, xn, fn_val));
+                break;
+            }
+            xp = xc;
+            fp = fc;
+            xc = xn;
+            fc = fn_val;
+        }
+    }
+
+    // Phase 2: Automatic symmetric bracket expansion around x0
+    if bracket.is_none() {
+        let mut h = x0.abs().max(1.0) * 0.1;
+        while evals + 2 < MAX_EVALS && h.is_finite() {
+            let x_hi = x0 + h;
+            if let Ok(f_hi) = call_f(&mut evals, x_hi) {
+                if f_hi.abs() <= TOL * f_scale {
+                    return Ok(x_hi);
+                }
+                if f0 * f_hi < 0.0 {
+                    bracket = Some((x0, f0, x_hi, f_hi));
+                    break;
+                }
+            }
+            let x_lo = x0 - h;
+            if let Ok(f_lo) = call_f(&mut evals, x_lo) {
+                if f_lo.abs() <= TOL * f_scale {
+                    return Ok(x_lo);
+                }
+                if f0 * f_lo < 0.0 {
+                    bracket = Some((x_lo, f_lo, x0, f0));
+                    break;
+                }
+            }
+            h *= 2.0;
+        }
+    }
+
+    // Phase 3: Brent's method on the sign-change bracket
+    let Some((mut a, mut fa, mut b, mut fb)) = bracket else {
+        return Err(MathError::Eval(
+            "solve() did not converge or bracket a root within 40 evaluations. Try a closer initial guess."
+                .to_string(),
+        ));
+    };
+
+    if fa.abs() < fb.abs() {
+        std::mem::swap(&mut a, &mut b);
+        std::mem::swap(&mut fa, &mut fb);
+    }
+    let mut c = a;
+    let mut fc = fa;
+    let mut d = b - a;
+    let mut e = d;
+
+    while evals < MAX_EVALS {
+        if fb.abs() <= TOL * f_scale {
+            return Ok(b);
+        }
+        if (fb > 0.0 && fc > 0.0) || (fb < 0.0 && fc < 0.0) {
+            c = a;
+            fc = fa;
+            d = b - a;
+            e = d;
+        }
+        if fc.abs() < fb.abs() {
+            a = b;
+            b = c;
+            c = a;
+            fa = fb;
+            fb = fc;
+            fc = fa;
+        }
+        let tol1 = 2.0 * f64::EPSILON * b.abs() + 0.5 * TOL * b.abs().max(1.0);
+        let xm = 0.5 * (c - b);
+        if xm.abs() <= tol1 || fb.abs() <= TOL * f_scale {
+            return Ok(b);
+        }
+        if e.abs() >= tol1 && fa.abs() > fb.abs() {
+            let s = fb / fa;
+            let (mut p, mut q) = if (a - c).abs() <= f64::EPSILON * a.abs().max(1.0) {
+                (2.0 * xm * s, 1.0 - s)
+            } else {
+                let q0 = fa / fc;
+                let r = fb / fc;
+                (
+                    s * (2.0 * xm * q0 * (q0 - r) - (b - a) * (r - 1.0)),
+                    (q0 - 1.0) * (r - 1.0) * (s - 1.0),
+                )
+            };
+            if p > 0.0 {
+                q = -q;
+            }
+            p = p.abs();
+            let min1 = 3.0 * xm * q - (tol1 * q).abs();
+            let min2 = (e * q).abs();
+            if 2.0 * p < min1.min(min2) {
+                e = d;
+                d = p / q;
+            } else {
+                d = xm;
+                e = d;
+            }
+        } else {
+            d = xm;
+            e = d;
+        }
+        a = b;
+        fa = fb;
+        if d.abs() > tol1 {
+            b += d;
+        } else {
+            b += if xm >= 0.0 { tol1 } else { -tol1 };
+        }
+        fb = call_f(&mut evals, b)?;
+    }
+
+    if fb.abs() <= 1e-6 * f_scale {
+        return Ok(b);
+    }
+    Err(MathError::Eval(
+        "solve() did not converge within 40 evaluations. Try a closer initial guess.".to_string(),
+    ))
 }
 
 #[inline]

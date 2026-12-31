@@ -41,15 +41,15 @@ Collapse subsystems into rolled-up chips (`Card.parent_id`), route orthogonal si
 
 ![3-Level Semantic Zoom and Auto-Organize](docs/images/semantic-zoom-organize.gif)
 
-### Explore the entire feasible trade space instead of tuning one knob at a time
+### Explore the entire feasible trade space—and pin live views onto the board
 
-Compare nominal, fault, and playable mission-phase `Sequence` cases side by side, or right-click any failing gate for guided multi-knob back-solving. Drag a live crosshair across the **2D Feasible Map** (with labeled `0%` constraint walls and a `3σ` tolerance box), inspect the **Pareto Frontier**, rank **Adversarial Stress Test** corners (`WCCA`, `N-1`, `SPOF`), or fit parameters to measured hardware data with **Calibrate to Bench**—adopting any point as a `Case` in one click.
+Compare nominal, fault, and playable mission-phase `Sequence` cases side by side with a **Synchronized `Sequence` Waveform Strip**, or right-click any failing gate for guided multi-knob back-solving. Drag a live crosshair across the **2D Feasible Map** (with labeled `0%` constraint walls and a `3σ` tolerance box), **pin live `2D Feasible Map` and `Flow & Budget Sankey` cards directly onto the drafting board at 60 fps**, inspect the **Pareto Frontier**, rank **Adversarial Stress Test** corners (`WCCA`, `N-1`, `SPOF`), or **drop a bench telemetry CSV** onto a card for **live residual pills & one-click calibration**—adopting any point as a `Case` immediately.
 
 ![Live Case Overlays and 4-Tab Design Space Explorer](docs/images/live-cases-and-pareto.gif)
 
-### Propagate correlated `±` tolerances, part catalogs, and transient curves in `< 1 ms`
+### Solve implicit physics, stateful RK4 transients, and correlated `±` tolerances in `< 1 ms`
 
-Write inline tolerances (`R_th = 1.2 ± 0.15 K/W`, `R_ds = 25 mOhm ± 10%`) and query inline CSV catalogs via `lookup()` and `interp()`—Manifold propagates 64-draw correlated Latin Hypercube Sampling (`3σ` / `P05` / `P95`) through coupled Anderson-accelerated feedback loops so shared noise cancels properly (`x - x == 0`). Wire live sweep and transient curves (`min()`, `max()`, `mean()`, `at()`) straight into requirement gates and render solver-generated SVG/PNG schematics directly on any card.
+Write inline tolerances (`R_th = 1.2 ± 0.15 K/W`, `R_ds = 25 mOhm ± 10%`), **native implicit equations** via `solve(residual, var, guess)`, **stateful RK4 transient integration** via `state(init, rate)` and `prev(sym, init)`, and inline CSV catalog queries via `lookup()` / `interp()`. Manifold propagates 64-draw correlated Latin Hypercube Sampling (`3σ` / `P05` / `P95`) through coupled Anderson-accelerated feedback loops so shared noise cancels properly (`x - x == 0`), wires live sweep and transient curves (`min()`, `max()`, `mean()`, `at()`) straight into requirement gates, and renders solver-generated SVG/PNG schematics directly on any card.
 
 ![Inline CSV Catalog, Correlated Uncertainty Equations, and Live Transient Curve](docs/images/malleable-primitives-live.gif)
 
@@ -61,8 +61,8 @@ Connect any MCP-capable agent to `manifoldd` and review every proposed equation,
 
 ### Also Built In
 
-- **Fast Drafting & Traceability:** Inline equation/unit autocomplete, `SymbolMeta` & inline CSV quick-editors, stampable `$alias` blueprints, datasheet region cropping (`VisualLayer::Crop`) with `Provenance` stale-link badges, and quick keyboard controls (`Shift+L` Organize, `Shift+F` Review Mode, `M` load-shed, `Alt+Hold` `N-1` fault probe).
-- **Git-Native Persistence & Offline HTML Reports:** Open and save diff-friendly canonical `.manifold.json` workspaces transparently alongside portable `.manifold` ZIP archives, and export 100% offline interactive HTML design review reports (with inline SVG topology and a live `Case` switcher) alongside JSON, Markdown, and CSV tables.
+- **Fast Drafting & Traceability:** Inline equation/unit autocomplete, `SymbolMeta` & inline CSV quick-editors, stampable `$alias` blueprints, **1-click datasheet `[Crop]`** (`VisualLayer::Crop`) with **auto-`Provenance` wiring**, stale-link badges, and **`Verify & Re-pin`**, plus quick keyboard controls (`Shift+L` Organize, `Shift+F` Review Mode, `M` load-shed, `Alt+Hold` `N-1` fault probe).
+- **Git-Native Persistence, Hardware CI & Offline HTML Reports:** Open and save diff-friendly canonical `.manifold.json` workspaces transparently alongside portable `.manifold` ZIP archives, gate pull requests with **Git-native hardware CI** (`--check-gates --case all`), and export 100% offline interactive HTML design review reports (with inline SVG topology and a live `Case` switcher) alongside JSON, Markdown, and CSV tables.
 - **Readable Engineering Typography & Compute Plugins:** Ships with `Studio Slate` plus 6 WCAG AA light/dark themes, native math subscripts/superscripts (`Q_reject` → `Qᵣₑⱼₑ𝒸ₜ`, `m²`), and allowlisted local Python, SciPy, FEA, or CAD solvers with automatic upstream input resolution, SI unit verification, and content-hash caching.
 
 ---
@@ -107,11 +107,14 @@ make dev
   --plugins plugins/registry.json
 ```
 
-### Git-Native Workspaces & Shareable Design Reports
+### Git-Native Workspaces, Hardware CI & Shareable Design Reports
 
-Every CLI command works transparently on both portable `.manifold` ZIP archives and Git-friendly canonical `.manifold.json` files. Export 100% offline interactive HTML design review reports (with inline SVG topology and a live `Case` switcher), canonical JSON, Markdown reviews, or CSV budget/BOM tables (optionally scoped to a specific `--case`):
+Every CLI command works transparently on both portable `.manifold` ZIP archives and Git-friendly canonical `.manifold.json` files. Gate pull requests in CI across every operating case—returning exit code `0` on pass, `1` on requirement gate failure, or `2` on stale `Provenance`—or export 100% offline interactive HTML design review reports (with inline SVG topology and a live `Case` switcher), canonical JSON, Markdown reviews, or CSV budget/BOM tables (optionally scoped to a specific `--case`):
 
 ```sh
+# Git-Native Hardware CI (exit codes: 0 pass, 1 gate failure, 2 stale provenance)
+./target/debug/manifold inspect workspace.manifold --check-gates --case all
+
 ./target/debug/manifold export workspace.manifold --format html --out design-review.html
 ./target/debug/manifold export workspace.manifold --format json --out workspace.manifold.json
 ./target/debug/manifold export workspace.manifold --format md --out design-review.md
@@ -165,7 +168,7 @@ Manifold's core engine is written in **Rust** and compiles to both **WebAssembly
 | `crates/manifold-math` | Expression AST, scientific built-ins, inequality gates, correlated `±` ensemble evaluation |
 | `crates/manifold-protocol` | Canonical `Card + Link + Case` + `CommandBatch` schema (`ts-rs` → `web/src/engine/generated/`) |
 | `crates/manifold-graph` | Atomic `CommandBatch` engine, `Arc`-shared Undo/Redo, Sugiyama auto-layout, `impact_graph`, `.manifold` ZIP & canonical `.manifold.json` I/O |
-| `crates/manifold-eval` | Topological DAG + Anderson-accelerated Tarjan SCC solver, `Sequence` integrator, `prepare_edit`, `explore` (`sweep`, `sensitivity`, `solve_for`, `pareto`, `calibrate`) |
+| `crates/manifold-eval` | Topological DAG + Anderson-accelerated Tarjan SCC solver, native implicit `solve()`, stateful RK4 `Sequence` integrator, `prepare_edit`, `explore` (`sweep`, `sensitivity`, `solve_for`, `pareto`, `calibrate`) |
 | `crates/manifold-spatial` | R-tree hit testing, marquee queries, and rounded-orthogonal link routing |
 | `crates/manifold-wasm` | `wasm-bindgen` bridge (~0.2 ms scalar / `< 1 ms` 64-draw LHS ensemble eval) |
 | `crates/manifold-cli` | Unified `manifold` binary: `init`, `inspect`, `export`, `prepare`, `apply`, `serve` (`manifoldd`), `mcp`, `plugin` |

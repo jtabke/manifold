@@ -349,9 +349,76 @@ try {
   const revAfterBackSolveCancel = await page.evaluate(() => window.__MANIFOLD__.engine.revision());
   assert.equal(revAfterBackSolveCancel, revBeforeBackSolve, "Back-Solve preview + Escape must not mutate revision");
 
+  // 14. Pinned Live FeasibleMap2D View Card from Explore -> 2D Map
+  await page.click('button[data-case-id="nominal"]');
+  await page.waitForFunction(
+    () => document.getElementById("status-gates")?.textContent === "2/2 gates",
+  );
+  await page.click("#btn-explore");
+  await page.waitForFunction(
+    () => !document.getElementById("pareto-popover")?.classList.contains("hidden"),
+  );
+  await page.click('#pareto-popover .explore-tabs [data-tab="map2d"]');
+  await page.waitForSelector(".map2d-pin-btn");
+  await page.click(".map2d-pin-btn");
+  const hasPinnedMap2D = await page.evaluate(() =>
+    Object.values(window.__MANIFOLD__.engine.document().cards).some(
+      (c) => c.visual?.type === "view" && c.visual.viewKind?.kind === "feasibleMap2D",
+    ),
+  );
+  assert.equal(hasPinnedMap2D, true, "Pinning 2D Map should add a live feasibleMap2D view card");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () => document.getElementById("pareto-popover")?.classList.contains("hidden"),
+  );
+
+  // 15. Live Flow & Budget Sankey View Card via Command Palette
+  await page.click("#btn-cmd");
+  await page.waitForFunction(
+    () => !document.getElementById("spawn-palette")?.classList.contains("hidden"),
+  );
+  await page.fill("#spawn-input", "Sankey");
+  await page.click('#palette-results .palette-item:has-text("Sankey")');
+  const hasSankeyCard = await page.evaluate(() =>
+    Object.values(window.__MANIFOLD__.engine.document().cards).some(
+      (c) => c.visual?.type === "view" && c.visual.viewKind?.kind === "blueprint2D",
+    ),
+  );
+  assert.equal(hasSankeyCard, true, "Command Palette 'Sankey' action should add a live blueprint2D view card");
+
+  // 16. Synchronized Sequence Waveform Strip (28-Day Cycle)
+  await page.click('button[data-case-id="lunar-cycle"]');
+  await page.waitForFunction(
+    () => !document.getElementById("sequence-bar")?.classList.contains("hidden"),
+  );
+  const seqWaveRect = await page.evaluate(() => {
+    const r = document.getElementById("seq-waveform")?.getBoundingClientRect();
+    return { width: r?.width ?? 0, height: r?.height ?? 0 };
+  });
+  assert.ok(
+    seqWaveRect.width > 100 && seqWaveRect.height >= 40,
+    `Expected non-zero #seq-waveform rect (>100x>=40), got ${seqWaveRect.width}x${seqWaveRect.height}`,
+  );
+  const fourthStepBtn = page.locator("#sequence-bar .seq-step-btn").nth(3);
+  assert.ok(
+    ((await fourthStepBtn.textContent()) ?? "").includes("Eclipse N-1 Fault"),
+    "Expected 4th sequence step button to be 'Eclipse N-1 Fault'",
+  );
+  await fourthStepBtn.click();
+  await page.waitForFunction(
+    () => document.getElementById("status-gates")?.textContent === "1/2 gates",
+  );
+  await page.click('button[data-case-id="nominal"]');
+  await page.waitForFunction(
+    () => document.getElementById("sequence-bar")?.classList.contains("hidden"),
+  );
+  await page.waitForFunction(
+    () => document.getElementById("status-gates")?.textContent === "2/2 gates",
+  );
+
   assert.deepEqual(errors, [], `Unexpected browser errors: ${errors.join("; ")}`);
 
-  console.log("web/tests/e2e.mjs: ok (Chromium + WASM Lunar Base + Explore 3-Tab & Back-Solve verified)");
+  console.log("web/tests/e2e.mjs: ok (Chromium + WASM Lunar Base + Explore 3-Tab, View Cards, Sequence Waveform & Back-Solve verified)");
 } finally {
   if (browser) await browser.close();
   server.kill("SIGTERM");

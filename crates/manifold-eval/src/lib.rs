@@ -687,12 +687,19 @@ fn card_balance_and_external_refs(
 /// generically integrating per-time rate balances across phases, carrying accumulated state
 /// into downstream steps that reference it, populating `sparkline` telemetry, and checking
 /// worst-case gates across all phases.
+///
+/// When any active tab uses `state(init, rate)` or `prev(sym, init)`, dispatches to the
+/// stateful sub-stepped RK4 transient integrator (`evaluate_sequence_stateful`).
 fn evaluate_sequence(
     doc: &Document,
     base_cases: &[CaseId],
     steps: &[manifold_protocol::SequenceStep],
     plugins: &PluginResultStore,
 ) -> InternalEval {
+    if sequence_has_state_or_prev(doc, base_cases, steps) {
+        return evaluate_sequence_stateful(doc, base_cases, steps, plugins);
+    }
+
     let mut step_evals = Vec::with_capacity(steps.len());
     let mut running_integrals: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
 
@@ -855,6 +862,587 @@ fn evaluate_sequence(
             }
         }
     }
+    last.snapshot.active_cases = base_cases.to_vec();
+    last
+}
+
+fn expr_has_state_or_prev(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { name, args } => {
+            name == "state" || name == "prev" || args.iter().any(expr_has_state_or_prev)
+        }
+        Expr::UnaryNeg(inner) => expr_has_state_or_prev(inner),
+        Expr::Uncertain {
+            nominal, spread, ..
+        } => expr_has_state_or_prev(nominal) || expr_has_state_or_prev(spread),
+        Expr::Binary { left, right, .. } => {
+            expr_has_state_or_prev(left) || expr_has_state_or_prev(right)
+        }
+        _ => false,
+    }
+}
+
+fn expr_has_prev(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { name, args } => name == "prev" || args.iter().any(expr_has_prev),
+        Expr::UnaryNeg(inner) => expr_has_prev(inner),
+        Expr::Uncertain {
+            nominal, spread, ..
+        } => expr_has_prev(nominal) || expr_has_prev(spread),
+        Expr::Binary { left, right, .. } => expr_has_prev(left) || expr_has_prev(right),
+        _ => false,
+    }
+}
+
+fn rewrite_prev_calls(expr: &Expr, available_prevs: &BTreeMap<String, Quantity>) -> Expr {
+    match expr {
+        Expr::Call { name, args } => {
+            if name == "prev" && args.len() == 2 {
+                if let Expr::Name { name: ref_sym, .. } = &args[0] {
+                    if available_prevs.contains_key(ref_sym) {
+                        return Expr::Name {
+                            name: format!("__prev_{ref_sym}"),
+                            param: false,
+                        };
+                    }
+                }
+            }
+            Expr::Call {
+                name: name.clone(),
+                args: args
+                    .iter()
+                    .map(|a| rewrite_prev_calls(a, available_prevs))
+                    .collect(),
+            }
+        }
+        Expr::UnaryNeg(inner) => Expr::UnaryNeg(Box::new(rewrite_prev_calls(inner, available_prevs))),
+        Expr::Uncertain {
+            nominal,
+            spread,
+            is_percent,
+        } => Expr::Uncertain {
+            nominal: Box::new(rewrite_prev_calls(nominal, available_prevs)),
+            spread: Box::new(rewrite_prev_calls(spread, available_prevs)),
+            is_percent: *is_percent,
+        },
+        Expr::Binary { op, left, right } => Expr::Binary {
+            op: *op,
+            left: Box::new(rewrite_prev_calls(left, available_prevs)),
+            right: Box::new(rewrite_prev_calls(right, available_prevs)),
+        },
+        other => other.clone(),
+    }
+}
+
+fn non_sequence_base_cases(doc: &Document, base_cases: &[CaseId]) -> Vec<CaseId> {
+    base_cases
+        .iter()
+        .filter(|id| {
+            doc.cases
+                .iter()
+                .find(|c| c.id == **id)
+                .is_some_and(|c| !matches!(c.kind, CaseKind::Sequence { .. }))
+        })
+        .cloned()
+        .collect()
+}
+
+fn sequence_has_state_or_prev(
+    doc: &Document,
+    base_cases: &[CaseId],
+    steps: &[manifold_protocol::SequenceStep],
+) -> bool {
+    let base_non_seq = non_sequence_base_cases(doc, base_cases);
+    for step in steps {
+        let mut stack = base_non_seq.clone();
+        stack.push(step.case_id.clone());
+        let overlay = merge_cases(doc, &stack);
+        for card in doc.cards.values().chain(overlay.added_cards.iter()) {
+            if card.muted || overlay.muted_cards.contains(&card.id) {
+                continue;
+            }
+            if let Some((_, tab)) = active_tab_for_card(card, &overlay) {
+                for line in &tab.lines {
+                    if let Ok(stmt) = parse_statement(line) {
+                        if expr_has_state_or_prev(&stmt.expression) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+#[derive(Clone)]
+struct StateDecl {
+    card_id: CardId,
+    sym: String,
+    rate_expr: Expr,
+}
+
+fn extract_step_stateful_decls(
+    doc: &Document,
+    overlay: &MergedCaseOverlay,
+) -> (Vec<StateDecl>, BTreeMap<CardId, Vec<String>>) {
+    let mut states = Vec::new();
+    let mut prev_syms_by_card: BTreeMap<CardId, Vec<String>> = BTreeMap::new();
+
+    let mut eff_cards: BTreeMap<&str, &Card> = doc
+        .cards
+        .iter()
+        .map(|(k, v)| (k.as_str(), v))
+        .collect();
+    for c in &overlay.added_cards {
+        eff_cards.insert(c.id.as_str(), c);
+    }
+
+    for (&cid, card) in &eff_cards {
+        if card.muted || overlay.muted_cards.contains(cid) {
+            continue;
+        }
+        let Some((_, tab)) = active_tab_for_card(card, overlay) else {
+            continue;
+        };
+        for line in &tab.lines {
+            let Ok(stmt) = parse_statement(line) else {
+                continue;
+            };
+            if stmt.relation != Relation::Assign || stmt.params.is_some() {
+                continue;
+            }
+            if let Expr::Call { name, args } = &stmt.expression {
+                if name == "state" && args.len() == 2 {
+                    states.push(StateDecl {
+                        card_id: cid.to_string(),
+                        sym: stmt.name.clone(),
+                        rate_expr: args[1].clone(),
+                    });
+                    continue;
+                }
+            }
+            if expr_has_prev(&stmt.expression) {
+                prev_syms_by_card
+                    .entry(cid.to_string())
+                    .or_default()
+                    .push(stmt.name.clone());
+            }
+        }
+    }
+
+    (states, prev_syms_by_card)
+}
+
+fn available_prevs_for_card(
+    cid: &str,
+    prev_vals: &BTreeMap<CardId, BTreeMap<String, Quantity>>,
+) -> BTreeMap<String, Quantity> {
+    let mut avail = BTreeMap::new();
+    if let Some(own) = prev_vals.get(cid) {
+        for (sym, &q) in own {
+            avail.insert(sym.clone(), q);
+        }
+    }
+    for (other_cid, other_map) in prev_vals {
+        if other_cid == cid {
+            continue;
+        }
+        for (sym, &q) in other_map {
+            avail.entry(sym.clone()).or_insert(q);
+        }
+    }
+    avail
+}
+
+fn record_worst_gates(worst_gates: &mut BTreeMap<(CardId, u32), FastGate>, gates: &[FastGate]) {
+    for g in gates {
+        match worst_gates.get_mut(&(g.card_id.clone(), g.line_index)) {
+            None => {
+                worst_gates.insert((g.card_id.clone(), g.line_index), g.clone());
+            }
+            Some(existing) => {
+                if !g.pass && existing.pass {
+                    *existing = g.clone();
+                } else if g.pass == existing.pass {
+                    if let (Some(gm), Some(em)) = (g.margin_pct, existing.margin_pct) {
+                        if gm < em {
+                            *existing = g.clone();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Stateful Sub-Stepped RK4 Transient Integrator for Sequences containing `state(init, rate)`
+/// or `prev(sym, init)`.
+fn evaluate_sequence_stateful(
+    doc: &Document,
+    base_cases: &[CaseId],
+    steps: &[manifold_protocol::SequenceStep],
+    plugins: &PluginResultStore,
+) -> InternalEval {
+    const SUBSTEPS: usize = 16;
+    const MAX_SUBDIV: usize = 4;
+
+    let base_non_seq = non_sequence_base_cases(doc, base_cases);
+
+    // Initialize state_vals at t = 0 from step 0's init_expr (also validates rate * s == init dim).
+    let mut step0_stack = base_non_seq.clone();
+    step0_stack.push(steps[0].case_id.clone());
+    let step0_overlay = merge_cases(doc, &step0_stack);
+    let (step0_states, _) = extract_step_stateful_decls(doc, &step0_overlay);
+    let init_eval = evaluate_core(doc, &step0_stack, None, plugins, 0, 1);
+
+    struct StateTrajectory {
+        t_values: Vec<f64>,
+        y_values: Vec<f64>,
+        dim: Dimension,
+        absolute: bool,
+    }
+
+    let mut state_vals: BTreeMap<(CardId, String), Quantity> = BTreeMap::new();
+    let mut trajectories: BTreeMap<(CardId, String), StateTrajectory> = BTreeMap::new();
+
+    for decl in &step0_states {
+        if let Some(&q) = init_eval
+            .raw_card_values
+            .get(&decl.card_id)
+            .and_then(|m| m.get(&decl.sym))
+        {
+            let key = (decl.card_id.clone(), decl.sym.clone());
+            state_vals.insert(key.clone(), q);
+            trajectories.insert(
+                key,
+                StateTrajectory {
+                    t_values: vec![0.0],
+                    y_values: vec![q.value],
+                    dim: q.dimension,
+                    absolute: q.absolute,
+                },
+            );
+        }
+    }
+
+    let mut prev_vals: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
+    let mut worst_gates: BTreeMap<(CardId, u32), FastGate> = BTreeMap::new();
+    let mut last_step_end_vals: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
+    let mut last_step_prev_syms: BTreeMap<CardId, Vec<String>> = BTreeMap::new();
+    let mut last_stack = step0_stack;
+    let mut t = 0.0_f64;
+
+    for (step_idx, step) in steps.iter().enumerate() {
+        let mut stack = base_non_seq.clone();
+        stack.push(step.case_id.clone());
+        let step_overlay = merge_cases(doc, &stack);
+        let (step_state_decls, step_prev_syms) = extract_step_stateful_decls(doc, &step_overlay);
+
+        // Initialize any newly-appearing state symbols in later steps
+        let has_new_state = step_state_decls
+            .iter()
+            .any(|d| !state_vals.contains_key(&(d.card_id.clone(), d.sym.clone())));
+        if has_new_state {
+            let step_init = evaluate_core(doc, &stack, None, plugins, 0, 1);
+            for decl in &step_state_decls {
+                let key = (decl.card_id.clone(), decl.sym.clone());
+                if !state_vals.contains_key(&key) {
+                    if let Some(&q) = step_init
+                        .raw_card_values
+                        .get(&decl.card_id)
+                        .and_then(|m| m.get(&decl.sym))
+                    {
+                        state_vals.insert(key.clone(), q);
+                        trajectories.insert(
+                            key,
+                            StateTrajectory {
+                                t_values: vec![t],
+                                y_values: vec![q.value],
+                                dim: q.dimension,
+                                absolute: q.absolute,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        // Build per-card __prev_<ref_sym> overrides for step k > 0
+        let mut prev_overrides: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
+        if !prev_vals.is_empty() {
+            let mut eff_card_ids: BTreeSet<String> = doc.cards.keys().cloned().collect();
+            for c in &step_overlay.added_cards {
+                eff_card_ids.insert(c.id.clone());
+            }
+            for cid in eff_card_ids {
+                let avail = available_prevs_for_card(&cid, &prev_vals);
+                if !avail.is_empty() {
+                    let entry = prev_overrides.entry(cid).or_default();
+                    for (sym, q) in avail {
+                        entry.insert(format!("__prev_{sym}"), q);
+                    }
+                }
+            }
+        }
+
+        let fast = FastEvalContext::new_for_stateful_step(
+            doc,
+            &stack,
+            plugins,
+            &step_state_decls,
+            &prev_vals,
+        );
+
+        let eval_at_state = |y_map: &BTreeMap<(CardId, String), Quantity>| -> (BTreeMap<(CardId, String), f64>, FastEvalOut) {
+            let mut transient = prev_overrides.clone();
+            for ((cid, sym), &q) in y_map {
+                transient
+                    .entry(cid.clone())
+                    .or_default()
+                    .insert(sym.clone(), q);
+            }
+            let ev = fast.eval_fast_fresh(Some(&transient));
+            let mut rates = BTreeMap::new();
+            for decl in &step_state_decls {
+                let rate_name = format!("__rate_{}", decl.sym);
+                let r = ev
+                    .raw_card_values
+                    .get(&decl.card_id)
+                    .and_then(|m| m.get(&rate_name))
+                    .map(|q| q.value)
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.0);
+                rates.insert((decl.card_id.clone(), decl.sym.clone()), r);
+            }
+            (rates, ev)
+        };
+
+        let add_scaled = |base: &BTreeMap<(CardId, String), Quantity>,
+                          k: &BTreeMap<(CardId, String), f64>,
+                          scale: f64|
+         -> BTreeMap<(CardId, String), Quantity> {
+            let mut out = base.clone();
+            for decl in &step_state_decls {
+                let key = (decl.card_id.clone(), decl.sym.clone());
+                if let (Some(q), Some(&rk)) = (out.get_mut(&key), k.get(&key)) {
+                    let v = q.value + scale * rk;
+                    if v.is_finite() {
+                        q.value = v;
+                    }
+                }
+            }
+            out
+        };
+
+        let final_step_ev = if step_state_decls.is_empty() || step.duration_s <= 0.0 {
+            let (_, ev) = eval_at_state(&state_vals);
+            record_worst_gates(&mut worst_gates, &ev.gates);
+            t += step.duration_s.max(0.0);
+            ev
+        } else {
+            let dt_base = step.duration_s / (SUBSTEPS as f64);
+            for _sub in 0..SUBSTEPS {
+                let (mut k1, ev_start) = eval_at_state(&state_vals);
+                record_worst_gates(&mut worst_gates, &ev_start.gates);
+
+                let mut max_ratio = 0.0_f64;
+                for decl in &step_state_decls {
+                    let key = (decl.card_id.clone(), decl.sym.clone());
+                    if let (Some(q), Some(&r1)) = (state_vals.get(&key), k1.get(&key)) {
+                        let ratio = (r1 * dt_base).abs() / q.value.abs().max(1.0);
+                        if ratio.is_finite() {
+                            max_ratio = max_ratio.max(ratio);
+                        }
+                    }
+                }
+                let n_sub = if max_ratio > 0.5 {
+                    ((max_ratio / 0.5).ceil() as usize).clamp(2, MAX_SUBDIV)
+                } else {
+                    1
+                };
+                let h = dt_base / (n_sub as f64);
+
+                for micro in 0..n_sub {
+                    if micro > 0 {
+                        let (k1_new, ev_m) = eval_at_state(&state_vals);
+                        record_worst_gates(&mut worst_gates, &ev_m.gates);
+                        k1 = k1_new;
+                    }
+                    let y1 = add_scaled(&state_vals, &k1, 0.5 * h);
+                    let (k2, _) = eval_at_state(&y1);
+                    let y2 = add_scaled(&state_vals, &k2, 0.5 * h);
+                    let (k3, _) = eval_at_state(&y2);
+                    let y3 = add_scaled(&state_vals, &k3, h);
+                    let (k4, _) = eval_at_state(&y3);
+
+                    for decl in &step_state_decls {
+                        let key = (decl.card_id.clone(), decl.sym.clone());
+                        if let Some(q) = state_vals.get_mut(&key) {
+                            let r1 = k1.get(&key).copied().unwrap_or(0.0);
+                            let r2 = k2.get(&key).copied().unwrap_or(0.0);
+                            let r3 = k3.get(&key).copied().unwrap_or(0.0);
+                            let r4 = k4.get(&key).copied().unwrap_or(0.0);
+                            let next_v = q.value + (h / 6.0) * (r1 + 2.0 * r2 + 2.0 * r3 + r4);
+                            if next_v.is_finite() {
+                                q.value = next_v;
+                            }
+                        }
+                    }
+                }
+
+                t += dt_base;
+                for decl in &step_state_decls {
+                    let key = (decl.card_id.clone(), decl.sym.clone());
+                    if let Some(&q) = state_vals.get(&key) {
+                        let entry = trajectories.entry(key).or_insert_with(|| StateTrajectory {
+                            t_values: Vec::new(),
+                            y_values: Vec::new(),
+                            dim: q.dimension,
+                            absolute: q.absolute,
+                        });
+                        entry.t_values.push(t);
+                        entry.y_values.push(q.value);
+                    }
+                }
+            }
+
+            let (_, ev_end) = eval_at_state(&state_vals);
+            record_worst_gates(&mut worst_gates, &ev_end.gates);
+            ev_end
+        };
+
+        // Update prev_vals for step k + 1 (strip internal synthetic symbols)
+        let mut clean_end_vals: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
+        for (cid, val_map) in final_step_ev.raw_card_values {
+            let filtered: BTreeMap<String, Quantity> = val_map
+                .into_iter()
+                .filter(|(k, _)| !k.starts_with("__rate_") && !k.starts_with("__prev_"))
+                .collect();
+            clean_end_vals.insert(cid, filtered);
+        }
+        prev_vals = clean_end_vals.clone();
+
+        if step_idx + 1 == steps.len() {
+            last_step_end_vals = clean_end_vals;
+            last_step_prev_syms = step_prev_syms;
+            last_stack = stack;
+        }
+    }
+
+    // Build final snapshot from last step with final state_vals + last step's prev-dependent symbols
+    let mut final_transient: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
+    for (cid, syms) in &last_step_prev_syms {
+        if let Some(end_map) = last_step_end_vals.get(cid) {
+            for sym in syms {
+                if let Some(&q) = end_map.get(sym) {
+                    final_transient
+                        .entry(cid.clone())
+                        .or_default()
+                        .insert(sym.clone(), q);
+                }
+            }
+        }
+    }
+    for ((cid, sym), &q) in &state_vals {
+        final_transient
+            .entry(cid.clone())
+            .or_default()
+            .insert(sym.clone(), q);
+    }
+
+    let mut last = evaluate_core(doc, &last_stack, Some(&final_transient), plugins, 0, 1);
+
+    // Attach companion `<sym>_series` AxisSeries and populate `CardTelemetry.sparkline`
+    for ((cid, sym), traj) in &trajectories {
+        let StateTrajectory {
+            t_values: t_vals,
+            y_values: y_vals,
+            dim,
+            absolute,
+        } = traj;
+        if let Some(ce) = last.snapshot.cards.get_mut(cid) {
+            let last_y = y_vals.last().copied().unwrap_or(0.0);
+            let unit = reading_unit(Quantity {
+                value: last_y,
+                dimension: *dim,
+                absolute: *absolute,
+            });
+            let series_values: Vec<f64> = if *absolute && unit == "°C" {
+                y_vals.iter().map(|v| v - 273.15).collect()
+            } else {
+                y_vals.clone()
+            };
+            let series_val = Value::AxisSeries {
+                axis: "t".to_string(),
+                x_unit: Some("s".to_string()),
+                x_values: t_vals.clone(),
+                values: series_values,
+                unit,
+                label: Some(sym.clone()),
+            };
+            let series_name = format!("{sym}_series");
+            ce.symbols.insert(
+                series_name.clone(),
+                SymbolEval {
+                    symbol: series_name,
+                    formatted: tables::format_axis_series_summary(&series_val),
+                    value: series_val,
+                    error: None,
+                },
+            );
+            if ce.telemetry.sparkline.is_empty() && y_vals.len() >= 2 {
+                let min = y_vals.iter().copied().fold(f64::INFINITY, f64::min);
+                let max = y_vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let span = (max - min).max(1e-12);
+                ce.telemetry.sparkline = y_vals.iter().map(|v| (v - min) / span).collect();
+            }
+        }
+    }
+
+    // Merge worst-case gate status & margin across all substeps
+    let mut total_gates: u32 = 0;
+    let mut passing_gates: u32 = 0;
+    for (cid, ce) in &mut last.snapshot.cards {
+        if ce.status == CardStatus::Muted {
+            continue;
+        }
+        let mut min_slack: Option<f64> = None;
+        for g in &mut ce.gates {
+            if let Some(wg) = worst_gates.get(&(cid.clone(), g.line_index)) {
+                let take_worst = (!wg.pass && g.pass)
+                    || (wg.pass == g.pass
+                        && wg
+                            .margin_pct
+                            .zip(g.margin_pct)
+                            .is_some_and(|(wm, gm)| wm < gm));
+                if take_worst {
+                    g.pass = wg.pass;
+                    g.margin_pct = wg.margin_pct;
+                    g.fail_prob = if wg.pass { 0.0 } else { 1.0 };
+                    g.actual_formatted = display(wg.actual, None);
+                    g.bound_formatted = display(wg.bound, None);
+                }
+            }
+            if let Some(m) = g.margin_pct {
+                let ratio = m / 100.0;
+                min_slack = Some(min_slack.map_or(ratio, |prev| prev.min(ratio)));
+            }
+            total_gates += 1;
+            if g.pass {
+                passing_gates += 1;
+            }
+        }
+        ce.telemetry.slack_ratio = min_slack;
+        ce.telemetry.fail_prob = if ce.gates.iter().any(|g| !g.pass) {
+            1.0
+        } else {
+            0.0
+        };
+    }
+
+    last.snapshot.total_gates = total_gates;
+    last.snapshot.passing_gates = passing_gates;
     last.snapshot.active_cases = base_cases.to_vec();
     last
 }
@@ -2235,6 +2823,8 @@ pub(crate) struct FastGate {
     pub(crate) raw: String,
     pub(crate) pass: bool,
     pub(crate) margin_pct: Option<f64>,
+    pub(crate) actual: Quantity,
+    pub(crate) bound: Quantity,
 }
 
 pub(crate) struct FastEvalOut {
@@ -2302,6 +2892,59 @@ impl<'a> FastEvalContext<'a> {
         plugins: &'a PluginResultStore,
     ) -> Self {
         Self::build_uninitialized(doc, active_cases, plugins)
+    }
+
+    /// Constructor for stateful RK4 transient integration steps: compiles synthetic
+    /// `__rate_<sym> = <rate_expr>` statements into each stateful card's `ParsedLines` and
+    /// rewrites `prev(ref_sym, init)` calls to `__prev_<ref_sym>` when prior-step values exist.
+    fn new_for_stateful_step(
+        doc: &'a Document,
+        active_cases: &[CaseId],
+        plugins: &'a PluginResultStore,
+        state_decls: &[StateDecl],
+        prev_vals: &BTreeMap<CardId, BTreeMap<String, Quantity>>,
+    ) -> Self {
+        let mut ctx = Self::build_uninitialized(doc, active_cases, plugins);
+
+        if !prev_vals.is_empty() {
+            for (cid, parsed) in &mut ctx.preparsed_lines {
+                let avail = available_prevs_for_card(cid, prev_vals);
+                if avail.is_empty() {
+                    continue;
+                }
+                for stmt in parsed.statements.values_mut() {
+                    if expr_has_prev(&stmt.expression) {
+                        stmt.expression = rewrite_prev_calls(&stmt.expression, &avail);
+                    }
+                }
+            }
+        }
+
+        for decl in state_decls {
+            if let Some(parsed) = ctx.preparsed_lines.get_mut(&decl.card_id) {
+                let rate_name = format!("__rate_{}", decl.sym);
+                let rate_expr = if !prev_vals.is_empty() {
+                    let avail = available_prevs_for_card(&decl.card_id, prev_vals);
+                    rewrite_prev_calls(&decl.rate_expr, &avail)
+                } else {
+                    decl.rate_expr.clone()
+                };
+                parsed.by_name.insert(rate_name.clone(), rate_name.clone());
+                parsed.statements.insert(
+                    rate_name.clone(),
+                    manifold_math::Statement {
+                        name: rate_name,
+                        relation: Relation::Assign,
+                        expression: rate_expr,
+                        raw: String::new(),
+                        anonymous: false,
+                        params: None,
+                    },
+                );
+            }
+        }
+
+        ctx
     }
 
     fn build_uninitialized(
@@ -2597,6 +3240,37 @@ impl<'a> FastEvalContext<'a> {
             };
         }
 
+        let (raw_card_values, _, card_gates, muted_set, _, _) =
+            self.eval_all_internal(transient_overrides, None);
+        let mut gates = Vec::new();
+        let mut passing_gates = 0u32;
+        let mut total_gates = 0u32;
+        for (cid, gs) in card_gates {
+            if muted_set.contains(&cid) {
+                continue;
+            }
+            for g in gs {
+                total_gates += 1;
+                if g.pass {
+                    passing_gates += 1;
+                }
+                gates.push(g);
+            }
+        }
+        FastEvalOut {
+            raw_card_values,
+            gates,
+            passing_gates,
+            total_gates,
+        }
+    }
+
+    /// Evaluate from scratch without relying on `base_raw_values` (used by uninitialized contexts
+    /// such as stateful RK4 transient steps when `transient_overrides` may be empty).
+    fn eval_fast_fresh(
+        &self,
+        transient_overrides: Option<&BTreeMap<CardId, BTreeMap<String, Quantity>>>,
+    ) -> FastEvalOut {
         let (raw_card_values, _, card_gates, muted_set, _, _) =
             self.eval_all_internal(transient_overrides, None);
         let mut gates = Vec::new();
@@ -3126,6 +3800,8 @@ impl<'a> FastEvalContext<'a> {
                     raw,
                     pass,
                     margin_pct: compute_gate_margin_pct(rel, actual, bound),
+                    actual,
+                    bound,
                 })
                 .collect();
             gs.sort_by_key(|g| g.line_index);
@@ -3183,6 +3859,8 @@ impl<'a> FastEvalContext<'a> {
                     raw: c.raw,
                     pass: c.pass,
                     margin_pct: compute_gate_margin_pct(c.relation, c.actual, c.bound),
+                    actual: c.actual,
+                    bound: c.bound,
                 })
                 .collect();
             gs.sort_by_key(|g| g.line_index);
@@ -4263,5 +4941,259 @@ mod tests {
         // Gate x <= 11 W (1σ above nominal): P(X > 1σ) ≈ 15.87% -> fail_prob between 0.08 and 0.28
         let fp = snap.cards["c1"].gates[0].fail_prob;
         assert!(fp > 0.08 && fp < 0.28, "expected ~16% fail_prob, got {fp}");
+    }
+
+    #[test]
+    fn stateful_sequence_rk4_thermal_soak_matches_analytical_exponential() {
+        // RC thermal soak: C_th * dT/dt = Q_in - (T - T_amb)/R_th
+        // tau = R_th * C_th = 2 K/W * 100 J/K = 200 s
+        // Phase 1 (Heating, 200 s): Q_in = 50 W -> T_inf1 = 300 + 50*2 = 400 K
+        //   T(200) = 400 + (300 - 400)*exp(-1) = 400 - 100*e^-1 ≈ 363.21205588 K
+        // Phase 2 (Cooling, 200 s): Q_in = 0 W -> T_inf2 = 300 K
+        //   T(400) = 300 + (T(200) - 300)*exp(-1) ≈ 323.25441579 K
+        // Gate: T <= 350 K -> passes at t=0 (300 K) AND passes at t=400 (323.25 K),
+        //   but FAILS mid-phase near t=200 (363.21 K)!
+        let mut engine = GraphEngine::new("rk4-thermal-soak");
+        let thermal = card(
+            "th",
+            "Thermal Node",
+            vec![
+                "Q_in = 50 W",
+                "T_amb = 300 K",
+                "R_th = 2 K/W",
+                "C_th = 100 J/K",
+                "T = state(300 K, (Q_in - (T - T_amb)/R_th) / C_th)",
+                "T <= 350 K",
+            ],
+            BTreeMap::new(),
+        );
+
+        let mut cool_overrides = BTreeMap::new();
+        cool_overrides.insert("th.Q_in".into(), "0 W".into());
+
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Build 2-phase RC thermal soak sequence".into()),
+                commands: vec![
+                    Command::AddCard { card: thermal, alias: None },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "heat".into(),
+                            name: "Heating".into(),
+                            status: CaseStatus::Adopted,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: BTreeMap::new(),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::new(),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "cool".into(),
+                            name: "Cooling".into(),
+                            status: CaseStatus::Adopted,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: cool_overrides,
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::new(),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "soak".into(),
+                            name: "Heat+Cool Soak".into(),
+                            status: CaseStatus::Adopted,
+                            author: None,
+                            kind: CaseKind::Sequence {
+                                steps: vec![
+                                    SequenceStep {
+                                        case_id: "heat".into(),
+                                        duration_s: 200.0,
+                                        label: Some("Heat".into()),
+                                    },
+                                    SequenceStep {
+                                        case_id: "cool".into(),
+                                        duration_s: 200.0,
+                                        label: Some("Cool".into()),
+                                    },
+                                ],
+                            },
+                            overrides: BTreeMap::new(),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::new(),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                ],
+            })
+            .unwrap();
+
+        let snap = evaluate_active(
+            engine.document(),
+            Some(&["soak".into()]),
+            &PluginResultStore::new(),
+        );
+
+        let th_eval = &snap.cards["th"];
+        let t_200_exact = 400.0 + (300.0 - 400.0) * (-1.0_f64).exp();
+        let t_400_exact = 300.0 + (t_200_exact - 300.0) * (-1.0_f64).exp();
+
+        let Value::Scalar { value: t_final, .. } = th_eval.symbols["T"].value else {
+            panic!("expected scalar T");
+        };
+        let rel_err = (t_final - t_400_exact).abs() / t_400_exact;
+        assert!(
+            rel_err < 0.005,
+            "expected T(400) ≈ {t_400_exact} K (<0.5% err), got {t_final} K (err={rel_err})"
+        );
+
+        // Verify T_series AxisSeries has 1 + 16*2 = 33 points and matches analytical curve
+        let Value::AxisSeries {
+            axis,
+            x_unit,
+            x_values,
+            values,
+            label,
+            ..
+        } = &th_eval.symbols["T_series"].value
+        else {
+            panic!("expected Value::AxisSeries for T_series");
+        };
+        assert_eq!(axis, "t");
+        assert_eq!(x_unit.as_deref(), Some("s"));
+        assert_eq!(label.as_deref(), Some("T"));
+        assert_eq!(x_values.len(), 33);
+        assert_eq!(values.len(), 33);
+        assert!((x_values[0] - 0.0).abs() < 1e-12);
+        assert!((x_values[16] - 200.0).abs() < 1e-9);
+        assert!((x_values[32] - 400.0).abs() < 1e-9);
+        assert!((values[0] - 300.0).abs() < 1e-9);
+        assert!(
+            (values[16] - t_200_exact).abs() / t_200_exact < 0.005,
+            "expected T(200) ≈ {t_200_exact}, got {}",
+            values[16]
+        );
+        assert_eq!(th_eval.telemetry.sparkline.len(), 33);
+
+        // Mid-phase gate overshoot detection: T(400) = 323 K <= 350 K, but peak T(200) = 363 K > 350 K!
+        assert!(
+            !th_eval.gates[0].pass,
+            "expected mid-phase gate failure when peak T=363 K > 350 K"
+        );
+        assert_eq!(snap.passing_gates, 0);
+        assert_eq!(snap.total_gates, 1);
+    }
+
+    #[test]
+    fn stateful_sequence_prev_carries_step_value_across_phases() {
+        let mut engine = GraphEngine::new("prev-carry");
+        let stage = card(
+            "s1",
+            "Stage",
+            vec![
+                "delta = 40 J",
+                "E_prev = prev(E, 100 J)",
+                "E = E_prev + delta",
+            ],
+            BTreeMap::new(),
+        );
+
+        let mut phase2_overrides = BTreeMap::new();
+        phase2_overrides.insert("s1.delta".into(), "25 J".into());
+
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Build 2-phase prev() sequence".into()),
+                commands: vec![
+                    Command::AddCard { card: stage, alias: None },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "p1".into(),
+                            name: "Phase 1".into(),
+                            status: CaseStatus::Adopted,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: BTreeMap::new(),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::new(),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "p2".into(),
+                            name: "Phase 2".into(),
+                            status: CaseStatus::Adopted,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: phase2_overrides,
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::new(),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "seq".into(),
+                            name: "Two-Phase".into(),
+                            status: CaseStatus::Adopted,
+                            author: None,
+                            kind: CaseKind::Sequence {
+                                steps: vec![
+                                    SequenceStep {
+                                        case_id: "p1".into(),
+                                        duration_s: 10.0,
+                                        label: Some("P1".into()),
+                                    },
+                                    SequenceStep {
+                                        case_id: "p2".into(),
+                                        duration_s: 10.0,
+                                        label: Some("P2".into()),
+                                    },
+                                ],
+                            },
+                            overrides: BTreeMap::new(),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::new(),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                ],
+            })
+            .unwrap();
+
+        let snap = evaluate_active(
+            engine.document(),
+            Some(&["seq".into()]),
+            &PluginResultStore::new(),
+        );
+        // Step 0: E_prev = 100 J, delta = 40 J -> E = 140 J
+        // Step 1: E_prev = prev(E, 100 J) = 140 J, delta = 25 J -> E = 165 J
+        let Value::Scalar { value: e_prev, .. } = snap.cards["s1"].symbols["E_prev"].value else {
+            panic!("expected scalar E_prev");
+        };
+        let Value::Scalar { value: e_final, .. } = snap.cards["s1"].symbols["E"].value else {
+            panic!("expected scalar E");
+        };
+        assert!((e_prev - 140.0).abs() < 1e-9, "expected E_prev=140 J, got {e_prev}");
+        assert!((e_final - 165.0).abs() < 1e-9, "expected E=165 J, got {e_final}");
     }
 }

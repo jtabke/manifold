@@ -607,6 +607,39 @@ impl Parser {
                                 "Use {range} arguments for {name}."
                             )));
                         }
+                        if name == "solve" {
+                            let valid_var = matches!(
+                                &args[1],
+                                Expr::Name { name: v, .. }
+                                    if !is_core_unit(v)
+                                        && v != "degC"
+                                        && v != "degF"
+                                        && lookup_constant(v).is_none()
+                                        && !is_builtin_function(v)
+                            );
+                            if !valid_var {
+                                return Err(MathError::Parse(
+                                    "solve(residual, var, guess) requires a variable name as its second argument."
+                                        .to_string(),
+                                ));
+                            }
+                        } else if name == "prev" {
+                            let valid_sym = matches!(
+                                &args[0],
+                                Expr::Name { name: s, .. }
+                                    if !is_core_unit(s)
+                                        && s != "degC"
+                                        && s != "degF"
+                                        && lookup_constant(s).is_none()
+                                        && !is_builtin_function(s)
+                            );
+                            if !valid_sym {
+                                return Err(MathError::Parse(
+                                    "prev(symbol, init) requires a symbol name as its first argument."
+                                        .to_string(),
+                                ));
+                            }
+                        }
                         return Ok(Expr::Call { name, args });
                     }
                     if !is_known_unit(&name) {

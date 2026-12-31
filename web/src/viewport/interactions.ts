@@ -1,4 +1,4 @@
-import type { Card, EvaluatedSnapshot, MarkupPoint, Rect } from "../engine/generated/index.ts";
+import type { Card, Command, EvaluatedSnapshot, FeasibleMap2DResult, MarkupPoint, Rect } from "../engine/generated/index.ts";
 import {
   activeTabOf, addCardLine, addCardTab, cardsByTag, LENSES, makeCard,
   muteCards, parseAssignSym, pointInRect, type AppState,
@@ -6,8 +6,10 @@ import {
 import { ACTIONS } from "../ui/actions.ts";
 import { handleCanvasContextMenu } from "../ui/contextMenu.ts";
 import type { HudController } from "../ui/hud.ts";
+import { loadBenchTargets, parseBenchCsv } from "../ui/paretoExplorer.ts";
 import { PLOT_PAD_L, PLOT_PAD_R } from "./overlays.ts";
 import { axisSeriesToPlotData, computeCardHeight, LITERAL_SCRUB_RE, type DraftLinkState, type HitRegion } from "./renderer.ts";
+import { MAP2D_PAD, map2DOverlay } from "./viewCards.ts";
 
 type DragMode =
   | { kind: "none" }
@@ -19,6 +21,7 @@ type DragMode =
   | { kind: "crop"; cardId: string; startWorld: { x: number; y: number } }
   | { kind: "wire" }
   | { kind: "poke"; cardId: string }
+  | { kind: "map2dScrub"; cardId: string; rect: Rect; res: FeasibleMap2DResult; x: number; y: number }
   | {
       kind: "plotScrub"; cardId: string; rect: Rect; isSweep: boolean;
       currentX: number; minX: number; maxX: number;
@@ -31,7 +34,7 @@ type DragMode =
     };
 
 const CURSOR_BY_KIND: Partial<Record<string, string>> = {
-  scrub: "ew-resize", plot: "ew-resize", outHandle: "crosshair", inHandle: "crosshair", resize: "nwse-resize",
+  scrub: "ew-resize", plot: "ew-resize", map2d: "crosshair", outHandle: "crosshair", inHandle: "crosshair", resize: "nwse-resize",
   tab: "pointer", addTab: "pointer", addLine: "pointer", gate: "pointer", count: "pointer", link: "pointer", csvBadge: "pointer",
 };
 
@@ -161,6 +164,22 @@ export function initInteractions(state: AppState, hud: HudController): void {
     state.scheduleDraw();
   }
 
+  function applyMap2DScrub(mm: Extract<DragMode, { kind: "map2dScrub" }>, world: { x: number; y: number }): void {
+    const { l, r, t, b } = MAP2D_PAD, n = mm.res.resolution;
+    const xLo = mm.res.xValues[0] ?? 0, xHi = mm.res.xValues[n - 1] ?? 1;
+    const yLo = mm.res.yValues[0] ?? 0, yHi = mm.res.yValues[n - 1] ?? 1;
+    const tx = clamp((world.x - (mm.rect.x + l)) / Math.max(1, mm.rect.width - l - r), 0, 1);
+    const ty = 1 - clamp((world.y - (mm.rect.y + t)) / Math.max(1, mm.rect.height - t - b), 0, 1);
+    mm.x = Number((xLo + tx * (xHi - xLo)).toPrecision(4));
+    mm.y = Number((yLo + ty * (yHi - yLo)).toPrecision(4));
+    state.map2dCursors.set(mm.cardId, { x: mm.x, y: mm.y });
+    const ov = map2DOverlay(mm.res, mm.x, mm.y);
+    state.scrubLabel = ov.summary ?? null;
+    state.snap = state.engine.previewCaseOverlay(ov);
+    hud.renderHud();
+    state.scheduleDraw();
+  }
+
   function clearMoveOverlays(): void {
     setMode({ kind: "none" });
     state.grabAxis = null;
@@ -173,6 +192,8 @@ export function initInteractions(state: AppState, hud: HudController): void {
       for (const [id, orig] of mode.origBounds) if (state.doc.cards[id]) state.doc.cards[id].bounds = { ...orig };
     } else if (mode.kind === "resize" && state.doc.cards[mode.cardId]) {
       state.doc.cards[mode.cardId].bounds = { ...mode.orig };
+    } else if (mode.kind === "map2dScrub") {
+      state.map2dCursors.delete(mode.cardId);
     }
     clearMoveOverlays();
     state.scrubLabel = null;
@@ -304,6 +325,25 @@ export function initInteractions(state: AppState, hud: HudController): void {
           });
         }
       }
+      return true;
+    }
+    if (r.kind === "map2d") {
+      const cached = state.viewMapCache.get(r.cardId);
+      if (!cached) return false;
+      const { res } = cached;
+      if (
+        state.doc.cards[res.xCardId]?.model?.symbols[res.xSymbol]?.lock === "sacred" ||
+        state.doc.cards[res.yCardId]?.model?.symbols[res.ySymbol]?.lock === "sacred"
+      ) {
+        state.showToast("Axis locked (Sacred) — unlock to drag");
+        return true;
+      }
+      state.baselineSnap = state.snap; state.deltaFadeUntil = 0;
+      const mm: Extract<DragMode, { kind: "map2dScrub" }> = {
+        kind: "map2dScrub", cardId: r.cardId, rect: r.rect, res, x: res.xCurrent, y: res.yCurrent,
+      };
+      setMode(mm);
+      applyMap2DScrub(mm, world);
       return true;
     }
     if (r.kind === "plot") {
@@ -452,6 +492,9 @@ export function initInteractions(state: AppState, hud: HudController): void {
       state.camera.x += e.clientX - mode.startScreen.x;
       state.camera.y += e.clientY - mode.startScreen.y;
       mode.startScreen = { x: e.clientX, y: e.clientY };
+    } else if (mode.kind === "map2dScrub") {
+      applyMap2DScrub(mode, world);
+      return;
     } else if (mode.kind === "plotScrub") {
       applyPlotScrub(mode, world.x);
       return;
@@ -517,7 +560,43 @@ export function initInteractions(state: AppState, hud: HudController): void {
 
   canvas.addEventListener("pointerup", (e) => {
     if (mode.kind === "grab") return;
-    if (mode.kind === "plotScrub" || mode.kind === "scrub") {
+    if (mode.kind === "map2dScrub") {
+      const preBaseline = state.baselineSnap;
+      const { cardId, res, x, y } = mode;
+      state.map2dCursors.delete(cardId);
+      let committed = false;
+      const activeCase = state.getNonNominalCase();
+      if (activeCase) {
+        const ov = map2DOverlay(res, x, y);
+        state.commit(
+          [{ op: "upsertCase", case: { ...activeCase, overrides: { ...activeCase.overrides, ...ov.overrides } } }],
+          `Scrub ${res.xSymbol}, ${res.ySymbol} in ${activeCase.name}`,
+        );
+        committed = true;
+      } else {
+        const patched = new Map<string, { cardId: string; tabId: string; lines: string[] }>();
+        for (const [cid, sym, val, unit] of [
+          [res.xCardId, res.xSymbol, x, res.xUnit],
+          [res.yCardId, res.ySymbol, y, res.yUnit],
+        ] as const) {
+          const tab = activeTabOf(state.doc.cards[cid], preBaseline?.cards[cid] ?? state.snap.cards[cid]);
+          if (!tab) continue;
+          const key = `${cid}::${tab.id}`;
+          const entry = patched.get(key) ?? { cardId: cid, tabId: tab.id, lines: [...tab.lines] };
+          const idx = entry.lines.findIndex((l) => l.match(LITERAL_SCRUB_RE)?.[1] === sym);
+          if (idx < 0) continue;
+          const m = entry.lines[idx].match(LITERAL_SCRUB_RE)!;
+          entry.lines[idx] = `${sym} ${m[2]} ${formatRhs(val, m[4] ?? "", m[5] ?? "", unit || (m[6] ?? "").trim() || "1")}`;
+          patched.set(key, entry);
+        }
+        const cmds: Command[] = [...patched.values()].map((p) => ({ op: "patchTabLines", ...p }));
+        if (cmds.length > 0) {
+          state.commit(cmds, `Scrub ${res.xSymbol}, ${res.ySymbol}`);
+          committed = true;
+        }
+      }
+      finishScrub(committed, preBaseline);
+    } else if (mode.kind === "plotScrub" || mode.kind === "scrub") {
       const preBaseline = state.baselineSnap;
       let committed = false;
       if (mode.kind === "plotScrub" && mode.isSweep) {
@@ -555,13 +634,24 @@ export function initInteractions(state: AppState, hud: HudController): void {
       if (c && ir && r && r.width >= 4 && r.height >= 4) {
         const u = clamp((r.x - ir.x) / ir.width, 0, 0.95), v = clamp((r.y - ir.y) / ir.height, 0, 0.95);
         const w = clamp(r.width / ir.width, 0.05, 1 - u), h = clamp(r.height / ir.height, 0.05, 1 - v);
-        state.commit([{
-          op: "addCard",
-          card: makeCard("", `${c.name} (crop)`, { x: c.bounds.x + c.bounds.width + 28, y: c.bounds.y, width: 220, height: 168 }, null, {
-            tags: c.tags.length ? [...c.tags] : ["reference"],
-            visual: { type: "crop", sourceCard: c.id, page: 0, rect: [u, v, w, h] },
-          }),
-        }], `Crop datasheet region from ${c.name}`);
+        state.commit([
+          {
+            op: "addCard", alias: "crop_card",
+            card: makeCard("", `${c.name} (crop)`, { x: c.bounds.x + c.bounds.width + 28, y: c.bounds.y, width: 220, height: 168 }, null, {
+              tags: c.tags.length ? [...c.tags] : ["reference"],
+              visual: { type: "crop", sourceCard: c.id, page: 0, rect: [u, v, w, h] },
+            }),
+          },
+          {
+            op: "addLink",
+            link: {
+              id: "", muted: false, waypoints: [],
+              from: { anchor: "card", cardId: c.id },
+              to: { anchor: "card", cardId: "$crop_card" },
+              kind: { type: "provenance", pinnedRevision: state.doc.revision, intent: "Cropped datasheet region" },
+            },
+          },
+        ], `Crop datasheet region from ${c.name}`);
         state.showToast(`Cropped region from ${c.name}`);
       } else state.scheduleDraw();
     } else if (mode.kind === "poke") {
@@ -665,6 +755,12 @@ export function initInteractions(state: AppState, hud: HudController): void {
     const pos = state.screenToWorld(e.clientX, e.clientY);
     if (file.name.toLowerCase().endsWith(".csv") || file.type === "text/csv" || file.type === "application/vnd.ms-excel") {
       const text = await file.text();
+      const targets = parseBenchCsv(text, state.doc);
+      if (targets && targets.length > 0) {
+        loadBenchTargets(targets, true);
+        state.showToast(`Loaded ${targets.length} bench targets — fitted to model`);
+        return;
+      }
       const lines = text.trim().split(/\r?\n/);
       const headers = (lines[0] ?? "").split(",").map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean);
       const hash = state.engine.putAsset(new TextEncoder().encode(text), "text/csv", file.name);
@@ -678,12 +774,15 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     if (!file.type.startsWith("image/")) return;
     const hash = state.engine.putAsset(new Uint8Array(await file.arrayBuffer()), file.type, file.name);
-    state.commit([{
-      op: "addCard",
+    const res = state.commit([{
+      op: "addCard", alias: "img_drop",
       card: makeCard("", file.name, { x: pos.x, y: pos.y, width: 280, height: 220 }, null, {
         tags: ["reference"], visual: { type: "media", asset: hash, mime: file.type, naturalW: 640, naturalH: 480 },
       }),
     }], `Drop image ${file.name}`);
+    const newCardId = res.aliases["img_drop"];
+    if (newCardId) { state.selectCard(newCardId); hud.renderHud(); }
+    state.showToast("Dropped datasheet — click Crop to extract & cite a region");
   });
 
   const toggleMuteSelection = () => {
