@@ -25,7 +25,11 @@ const shouldCapture = (name) => !onlyMedia || onlyMedia.has(name);
 
 const WIDTH = 1280;
 const HEIGHT = 720;
-const FPS = 12;
+const FPS = 30;
+
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -68,7 +72,20 @@ class FrameRecorder {
     return first;
   }
 
-  encodeGif(outputPath, maxColors = 96) {
+  async snapLive(page, frames, stepMs = 33) {
+    let last = null;
+    for (let i = 0; i < frames; i++) {
+      if (i > 0 && stepMs > 0) {
+        await sleep(stepMs);
+      }
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+      last = this.framePath(this.count++);
+      await page.screenshot({ path: last });
+    }
+    return last;
+  }
+
+  encodeGif(outputPath, maxColors = 128) {
     const palettePath = path.join(this.dir, "palette.png");
     const inputPattern = path.join(this.dir, "frame_%04d.png");
     execFileSync(
@@ -102,9 +119,9 @@ class FrameRecorder {
       { stdio: "pipe" },
     );
     const size = fs.statSync(outputPath).size;
-    // If over 1.40 MB, re-encode with tighter palette
-    if (size > 1_400_000 && maxColors > 32) {
-      return this.encodeGif(outputPath, Math.max(32, Math.floor(maxColors * 0.6)));
+    // If over 3.20 MB, re-encode with tighter palette (min 64 colors)
+    if (size > 3_200_000 && maxColors > 64) {
+      return this.encodeGif(outputPath, Math.max(64, Math.floor(maxColors * 0.75)));
     }
     return { size, frames: this.count, maxColors };
   }
@@ -243,7 +260,7 @@ try {
   }
 
   // =========================================================================
-  // 2. docs/images/semantic-zoom-organize.gif (1280x720, 12 fps)
+  // 2. docs/images/semantic-zoom-organize.gif (1280x720, 30 fps)
   // =========================================================================
   if (shouldCapture("semantic-zoom-organize.gif")) {
     const rec = new FrameRecorder("semantic-zoom-organize");
@@ -301,12 +318,12 @@ try {
     });
     await page.keyboard.press("f");
     await page.waitForTimeout(150);
-    await rec.snap(page, 10); // Hold messy graph (~0.83s)
+    await rec.snap(page, 21); // Hold visibly scrambled graph (~0.70s)
 
     // Click Organize -> Sugiyama snaps all 22 cards into clean left-to-right flow
     await page.click("#btn-organize");
     await page.waitForTimeout(180);
-    await rec.snap(page, 14); // Hold organized LOD 0/1 view (~1.17s)
+    await rec.snap(page, 30); // Hold organized view (~1.00s)
 
     // Compute world center of organized outpost for smooth semantic zoom LOD 0 -> LOD 1 -> LOD 2
     const zoomInfo = await page.evaluate(() => {
@@ -330,56 +347,35 @@ try {
       };
     });
 
-    // Zoom in slightly first to show crisp LOD 0 cards, then smoothly zoom out through LOD 1 -> LOD 2
     const zHigh = Math.max(zoomInfo.startZoom, 0.72);
-    const zMid = 0.44;
     const zLow = 0.24;
 
-    // Step 1: Zoom in to LOD 0 detail (3 frames)
-    for (let i = 1; i <= 3; i++) {
-      const t = i / 3;
-      const z = zoomInfo.startZoom + (zHigh - zoomInfo.startZoom) * t;
-      await page.evaluate(
-        ({ z, cx, cy }) => window.__MANIFOLD__.setZoom(z, { x: cx, y: cy }),
-        { z, cx: zoomInfo.cx, cy: zoomInfo.cy },
-      );
-      await rec.snap(page, 1);
-    }
-    await rec.snap(page, 5);
+    // Show crisp LOD 0 detail briefly (~0.70s) before the continuous zoom-out
+    await page.evaluate(
+      ({ z, cx, cy }) => window.__MANIFOLD__.setZoom(z, { x: cx, y: cy }),
+      { z: zHigh, cx: zoomInfo.cx, cy: zoomInfo.cy },
+    );
+    await rec.snap(page, 21);
 
-    // Step 2: Smoothly zoom out LOD 0 -> LOD 1 (5 frames)
-    for (let i = 1; i <= 5; i++) {
-      const t = i / 5;
-      const ease = t * t * (3 - 2 * t);
-      const z = zHigh + (zMid - zHigh) * ease;
+    // Smooth 36-frame cubic-eased continuous zoom from LOD 0 -> LOD 1 -> LOD 2 (~1.20s)
+    for (let i = 1; i <= 36; i++) {
+      const ease = easeInOutCubic(i / 36);
+      const z = zHigh * Math.pow(zLow / zHigh, ease);
       await page.evaluate(
         ({ z, cx, cy }) => window.__MANIFOLD__.setZoom(z, { x: cx, y: cy }),
         { z, cx: zoomInfo.cx, cy: zoomInfo.cy },
       );
       await rec.snap(page, 1);
     }
-    await rec.snap(page, 6); // Pause briefly at LOD 1
-
-    // Step 3: Smoothly zoom out LOD 1 -> LOD 2 subsystem blocks (5 frames)
-    for (let i = 1; i <= 5; i++) {
-      const t = i / 5;
-      const ease = t * t * (3 - 2 * t);
-      const z = zMid + (zLow - zMid) * ease;
-      await page.evaluate(
-        ({ z, cx, cy }) => window.__MANIFOLD__.setZoom(z, { x: cx, y: cy }),
-        { z, cx: zoomInfo.cx, cy: zoomInfo.cy },
-      );
-      await rec.snap(page, 1);
-    }
-    await rec.snap(page, 16); // Hold LOD 2 subsystem blocks (~1.33s)
+    await rec.snap(page, 45); // Hold LOD 2 subsystem blocks cleanly (~1.50s)
 
     const gifPath = path.join(outDir, "semantic-zoom-organize.gif");
-    report["semantic-zoom-organize.gif"] = rec.encodeGif(gifPath, 48);
+    report["semantic-zoom-organize.gif"] = rec.encodeGif(gifPath, 128);
     await page.close();
   }
 
   // =========================================================================
-  // 3. docs/images/live-cases-and-pareto.gif (1280x720, 12 fps)
+  // 3. docs/images/live-cases-and-pareto.gif (1280x720, 30 fps)
   // =========================================================================
   if (shouldCapture("live-cases-and-pareto.gif")) {
     const rec = new FrameRecorder("live-cases-and-pareto");
@@ -395,23 +391,24 @@ try {
     );
     await page.waitForTimeout(150);
 
-    // 1. Nominal Lunar Day (2/2 gates PASS)
-    await rec.snap(page, 9);
+    // 1. Nominal Lunar Day (2/2 gates PASS, ~0.70s)
+    await rec.snap(page, 21);
 
-    // 2. 336h Night + Reactor-Out (1/2 gates FAIL)
+    // 2. 336h Night + Reactor-Out (1/2 gates FAIL, ~0.90s with live gate-flip ripple)
     await page.click('button[data-case-id="night-n1"]');
     await page.waitForFunction(
       () => document.getElementById("status-gates")?.textContent === "1/2 gates",
     );
-    await rec.snap(page, 10);
+    await rec.snapLive(page, 12);
+    await rec.snap(page, 15);
 
-    // 3. Open 4-Tab Explore Drawer — Tab 1: Frontier (~1.2s)
+    // 3. Open 4-Tab Explore Drawer — Tab 1: Frontier (~1.00s with hover preview)
     await page.click("#btn-explore");
     await page.waitForFunction(
       () => !document.getElementById("pareto-popover")?.classList.contains("hidden"),
     );
-    await page.waitForTimeout(150);
-    await rec.snap(page, 7);
+    await page.waitForTimeout(120);
+    await rec.snap(page, 14);
 
     const cardIndices = await page.evaluate(() => {
       return Array.from(document.querySelectorAll("#pareto-popover .pareto-card")).map((el) =>
@@ -423,14 +420,14 @@ try {
     // Briefly preview a passing frontier candidate
     const highMarginIdx = cardIndices[cardIndices.length - 1];
     await page.hover(`#pareto-popover .pareto-card[data-idx="${highMarginIdx}"]`);
-    await page.waitForTimeout(100);
-    await rec.snap(page, 7);
+    await page.waitForTimeout(80);
+    await rec.snap(page, 16);
 
-    // 4. Tab 2: 2D Map (~2.0s) — continuous margin contour + 0% boundary + live crosshair drag
+    // 4. Tab 2: 2D Map (~0.70s hold + ~1.07s smooth 32-frame continuous crosshair drag + ~0.60s hold)
     await page.click('#pareto-popover .explore-tabs [data-tab="map2d"]');
     await page.waitForSelector("#map2d-canvas");
-    await page.waitForTimeout(150);
-    await rec.snap(page, 7);
+    await page.waitForTimeout(120);
+    await rec.snap(page, 21);
 
     // Drag diagonally from deep-red infeasible corner across the 0% iso-contour into the green feasible island
     const mapBox = await page.locator("#map2d-canvas").boundingBox();
@@ -444,10 +441,9 @@ try {
 
     await page.mouse.move(pStart.x, pStart.y);
     await page.mouse.down();
-    const dragSteps = 10;
+    const dragSteps = 31;
     for (let i = 0; i <= dragSteps; i++) {
-      const t = i / dragSteps;
-      const ease = t * t * (3 - 2 * t);
+      const ease = easeInOutCubic(i / dragSteps);
       await page.mouse.move(
         pStart.x + (pEnd.x - pStart.x) * ease,
         pStart.y + (pEnd.y - pStart.y) * ease,
@@ -455,31 +451,31 @@ try {
       await rec.snap(page, 1);
     }
     await page.mouse.up();
-    await rec.snap(page, 7);
+    await rec.snap(page, 18);
 
-    // 5. Tab 3: Stress (~1.6s) — hover top adversarial corners (SPOF + Combined WCCA/N-1) watching canvas highlight failure
+    // 5. Tab 3: Stress (~1.20s) — hover top adversarial corners watching canvas highlight failure
     await page.click('#pareto-popover .explore-tabs [data-tab="stress"]');
     await page.waitForSelector("#pareto-popover .stress-card");
-    await page.waitForTimeout(120);
-    await rec.snap(page, 4);
+    await page.waitForTimeout(100);
+    await rec.snap(page, 6);
 
     await page.hover('#pareto-popover .stress-card[data-sidx="0"]');
-    await page.waitForTimeout(100);
-    await rec.snap(page, 7);
+    await page.waitForTimeout(80);
+    await rec.snap(page, 15);
 
     const hasExtreme = (await page.locator('#pareto-popover .stress-card[data-sidx="2"]').count()) > 0;
     if (hasExtreme) {
       await page.hover('#pareto-popover .stress-card[data-sidx="2"]');
-      await page.waitForTimeout(100);
-      await rec.snap(page, 8);
+      await page.waitForTimeout(80);
+      await rec.snap(page, 15);
     }
 
-    // 6. Switch back to Frontier & adopt High-Margin passing candidate -> clean 2/2 gates PASS
+    // 6. Switch back to Frontier & adopt High-Margin passing candidate -> clean 2/2 gates PASS (~1.10s)
     await page.click('#pareto-popover .explore-tabs [data-tab="pareto"]');
     await page.waitForSelector(`#pareto-popover .pareto-card[data-idx="${highMarginIdx}"]`);
     await page.hover(`#pareto-popover .pareto-card[data-idx="${highMarginIdx}"]`);
-    await page.waitForTimeout(100);
-    await rec.snap(page, 5);
+    await page.waitForTimeout(80);
+    await rec.snap(page, 8);
 
     await page.click("#pareto-adopt");
     await page.waitForFunction(
@@ -489,8 +485,8 @@ try {
       () => document.getElementById("status-gates")?.textContent === "2/2 gates",
     );
     await page.keyboard.press("f");
-    await page.waitForTimeout(150);
-    await rec.snap(page, 14);
+    await rec.snapLive(page, 12);
+    await rec.snap(page, 21);
 
     const gifPath = path.join(outDir, "live-cases-and-pareto.gif");
     report["live-cases-and-pareto.gif"] = rec.encodeGif(gifPath, 128);
@@ -498,7 +494,7 @@ try {
   }
 
   // =========================================================================
-  // 4. docs/images/malleable-primitives-live.gif (1280x720, 12 fps)
+  // 4. docs/images/malleable-primitives-live.gif (1280x720, 30 fps)
   // =========================================================================
   if (shouldCapture("malleable-primitives-live.gif")) {
     const rec = new FrameRecorder("malleable-primitives-live");
@@ -522,9 +518,6 @@ try {
     await page.keyboard.press("f");
     await page.waitForTimeout(150);
 
-    // Hold baseline STD-FET (FAIL: 2/3 gates)
-    await rec.snap(page, 8);
-
     // Select thermal card by clicking its header (y + 14) and open live sweep plot (P)
     const thermalRect = await getCardScreenRect(page, "thermal");
     const thermalHeader = await computeScreenPosAfterFit(
@@ -539,28 +532,32 @@ try {
     await page.mouse.click(20, 620);
     await page.keyboard.press("f");
     await page.waitForTimeout(150);
-    await rec.snap(page, 10);
 
-    // Switch Case -> PRO-GaN Upgrade (PASS: 3/3 gates)
+    // Hold baseline STD-FET FAIL with sweep plot open (~0.90s)
+    await rec.snap(page, 27);
+
+    // Switch Case -> PRO-GaN Upgrade (PASS: 3/3 gates, ~0.80s)
     await page.click('button[data-case-id="pro-gan"]');
     await page.waitForFunction(
       () => document.getElementById("status-gates")?.textContent === "3/3 gates",
     );
-    await rec.snap(page, 10);
+    await rec.snapLive(page, 10);
+    await rec.snap(page, 14);
 
-    // Switch Case -> ULTRA-SiC Peak (PASS: 3/3 gates)
+    // Switch Case -> ULTRA-SiC Peak (PASS: 3/3 gates, ~0.70s)
     await page.click('button[data-case-id="ultra-sic"]');
     await page.waitForFunction(
       () => document.getElementById("status-gates")?.textContent === "3/3 gates",
     );
-    await rec.snap(page, 10);
+    await rec.snapLive(page, 8);
+    await rec.snap(page, 13);
 
-    // Switch back to STD-FET (Baseline) and smoothly drag-scrub the sweep plot on thermal card
+    // Switch back to STD-FET (Baseline, ~0.50s) and smoothly drag-scrub the sweep plot on thermal card
     await page.click('button[data-case-id="nominal"]');
     await page.waitForFunction(
       () => document.getElementById("status-gates")?.textContent === "2/3 gates",
     );
-    await rec.snap(page, 6);
+    await rec.snap(page, 15);
 
     // Compute exact screen location of the sweep plot area at bottom of `thermal` card
     // Thermal card has 5 equation lines + header (~186px) + plot height (~88px) -> plot center is near y + 225
@@ -575,20 +572,21 @@ try {
       thermalRect.card.y + 225,
     );
 
-    // Drag from right (high R_th / high T_j FAIL) to left (low R_th / low T_j PASS)
-    const steps = 18;
+    // Smooth 36-frame continuous R_th drag-scrub from right (high R_th / FAIL) to left (low R_th / PASS) (~1.20s)
+    const steps = 35;
     await page.mouse.move(plotRight.x, plotRight.y);
     await page.mouse.down();
     for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const mx = plotRight.x + (plotLeft.x - plotRight.x) * t;
+      const ease = easeInOutCubic(i / steps);
+      const mx = plotRight.x + (plotLeft.x - plotRight.x) * ease;
       await page.mouse.move(mx, plotRight.y);
       await rec.snap(page, 1);
     }
-    await rec.snap(page, 6);
+    // Hold PASS (~1.00s) with live fiber-optic signal rail animation
+    await rec.snapLive(page, 12);
     await page.mouse.up();
-    await page.waitForTimeout(100);
-    await rec.snap(page, 8);
+    await page.waitForTimeout(80);
+    await rec.snap(page, 18);
 
     const gifPath = path.join(outDir, "malleable-primitives-live.gif");
     report["malleable-primitives-live.gif"] = rec.encodeGif(gifPath, 128);
@@ -596,7 +594,7 @@ try {
   }
 
   // =========================================================================
-  // 5. docs/images/agent-coengineering-live.gif (1280x720, 12 fps)
+  // 5. docs/images/agent-coengineering-live.gif (1280x720, 30 fps)
   // =========================================================================
   if (shouldCapture("agent-coengineering-live.gif")) {
     assert.ok(fs.existsSync(manifoldBin), `Build manifold CLI first: ${manifoldBin}`);
@@ -656,8 +654,8 @@ try {
       await page.keyboard.press("f");
       await page.waitForTimeout(180);
 
-      // Hold failing night-n1 baseline with Live daemon beacon
-      await rec.snap(page, 12);
+      // Hold failing night-n1 baseline with Live daemon beacon (~0.80s)
+      await rec.snap(page, 24);
 
       // Step C: External MCP agent submits a live Proposal via `manifold mcp` -> `prepare_edit`
       const mcpReq = JSON.stringify({
@@ -689,24 +687,24 @@ try {
       const mcpResp = JSON.parse(mcpStdout.trim());
       assert.equal(mcpResp.result.isError, false, `MCP prepare_edit failed: ${mcpStdout}`);
 
-      // Wait for Proposal Diff rail to open on the right and auto-pan canvas unobstructed
+      // Wait for Proposal Diff rail to open on the right and auto-pan canvas unobstructed (~1.10s)
       await page.waitForFunction(
         () => !document.getElementById("proposal-bar")?.classList.contains("hidden"),
         { timeout: 10000 },
       );
-      await page.waitForTimeout(200);
-      await rec.snap(page, 16);
+      await page.waitForTimeout(180);
+      await rec.snap(page, 33);
 
-      // Click Preview -> live FAIL -> PASS flip on canvas while proposal rail stays open
+      // Click Preview -> capture 24 live frames so signal rails + FAIL -> PASS preview animate smoothly (~0.80s + brief hold)
       await page.click("#btn-preview-proposal");
       await page.waitForFunction(
         () => document.getElementById("btn-preview-proposal")?.textContent === "Exit Preview",
         { timeout: 10000 },
       );
-      await page.waitForTimeout(180);
-      await rec.snap(page, 16);
+      await rec.snapLive(page, 24);
+      await rec.snap(page, 12);
 
-      // Click Apply -> human accepts proposal, rail closes, all gates green!
+      // Click Apply -> human accepts proposal, capture 24 live frames + hold (~1.20s on 2/2 gates PASS)
       await page.click("#btn-apply-proposal");
       await page.waitForFunction(
         () => document.getElementById("proposal-bar")?.classList.contains("hidden"),
@@ -717,8 +715,8 @@ try {
         { timeout: 10000 },
       );
       await page.keyboard.press("f");
-      await page.waitForTimeout(200);
-      await rec.snap(page, 14);
+      await rec.snapLive(page, 24);
+      await rec.snap(page, 18);
 
       const gifPath = path.join(outDir, "agent-coengineering-live.gif");
       report["agent-coengineering-live.gif"] = rec.encodeGif(gifPath, 128);
