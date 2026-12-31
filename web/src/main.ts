@@ -4,8 +4,8 @@ import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./style.css";
 import { EngineClient } from "./engine/client.ts";
 import type { Point2D, Rect } from "./engine/generated/index.ts";
-import { seedFullOutpost, seedLunarBase } from "./engine/lunarStarter.ts";
-import { $, createAppState, LENSES, restoreAutosaveIfPresent } from "./state.ts";
+import { seedActuatorDrive, seedFullOutpost, seedLunarBase } from "./engine/lunarStarter.ts";
+import { $, createAppState, decodeShareDoc, LENSES, restoreAutosaveIfPresent } from "./state.ts";
 import { initDaemonSync, rebaseCurrentProposal } from "./ui/daemonSync.ts";
 import { initHud, type HudController } from "./ui/hud.ts";
 import { initParetoExplorer } from "./ui/paretoExplorer.ts";
@@ -109,9 +109,23 @@ async function boot(): Promise<void> {
   document.getElementById("btn-explore")!.onclick = () => pareto.toggle();
   document.getElementById("status-errors")!.onclick = () => hud.jumpToFirstError();
   initInteractions(state, hud);
-  const hasDaemon = new URLSearchParams(window.location.search).has("daemon");
+  const params = new URLSearchParams(window.location.search);
+  const hasDaemon = params.has("daemon");
   if (hasDaemon) initDaemonSync(state);
-  else if (restoreAutosaveIfPresent(state)) state.showToast("Restored autosaved workspace");
+  else if (window.location.hash.startsWith("#doc=")) {
+    try {
+      const bytes = await decodeShareDoc(window.location.hash.slice(5));
+      state.engine.loadArchive(bytes);
+      state.doc = state.engine.document(); state.snap = state.engine.evaluateActive();
+      state.cachedCaseStatusRev = -1; state.isDirty = false;
+      state.showToast("Loaded shared workspace from link");
+    } catch { state.showToast("Invalid share link — loaded default workspace", 3200); }
+  } else if (params.get("preset")) {
+    const preset = params.get("preset")!.toLowerCase();
+    if (preset === "actuator") { state.engine = await EngineClient.create("actuator-drive"); seedActuatorDrive(state.engine); }
+    else if (preset === "outpost") { state.engine = await EngineClient.create("lunar-outpost-22"); seedFullOutpost(state.engine); }
+    state.cachedCaseStatusRev = -1; state.isDirty = false;
+  } else if (restoreAutosaveIfPresent(state)) state.showToast("Restored autosaved workspace");
   const btnRebase = document.getElementById("btn-rebase-proposal");
   if (btnRebase && !btnRebase.onclick) btnRebase.onclick = () => { void rebaseCurrentProposal(state); };
   state.setTheme(state.theme, true);

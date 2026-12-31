@@ -616,6 +616,67 @@ fn scan_expr_identifiers(expr: &str, excluded: &BTreeSet<String>, out: &mut BTre
     }
 }
 
+fn format_transient_override_line(item: &TransientOverride) -> Result<String, String> {
+    if !item.value.is_finite() {
+        return Err(format!(
+            "Transient override for '{}.{}' must be a finite number.",
+            item.card_id, item.symbol
+        ));
+    }
+    let unit = item.unit.trim();
+    if unit.is_empty() || unit == "1" {
+        Ok(format!("{} = {}", item.symbol, item.value))
+    } else {
+        let _ = Quantity::from_unit(item.value, unit).map_err(|e| e.to_string())?;
+        Ok(format!("{} = {} {}", item.symbol, item.value, unit))
+    }
+}
+
+fn line_assigns_symbol(line: &str, symbol: &str) -> bool {
+    let stripped = strip_inline_comment(line).trim();
+    if stripped.is_empty() || stripped.starts_with("fn ") || stripped.starts_with("fn\t") {
+        return false;
+    }
+    let normalized = stripped.replace(":=", "=");
+    let Some(eq_idx) = find_assignment_eq(&normalized) else {
+        return false;
+    };
+    normalized[..eq_idx].trim() == symbol
+}
+
+fn apply_transient_overrides_to_doc(
+    doc: &mut manifold_protocol::Document,
+    overrides: &[TransientOverride],
+) -> Result<(), String> {
+    for item in overrides {
+        let replacement = format_transient_override_line(item)?;
+        let Some(card) = doc.cards.get_mut(&item.card_id) else {
+            continue;
+        };
+        let Some(model) = card.model.as_mut() else {
+            continue;
+        };
+        let tab_idx = model
+            .tabs
+            .iter()
+            .position(|t| t.id == model.active_tab)
+            .unwrap_or(0);
+        let Some(tab) = model.tabs.get_mut(tab_idx) else {
+            continue;
+        };
+        if let Some(slot) = tab
+            .lines
+            .iter_mut()
+            .find(|line| line_assigns_symbol(line, &item.symbol))
+        {
+            *slot = replacement;
+        } else {
+            tab.lines.push(replacement);
+        }
+    }
+    Ok(())
+}
+
 #[wasm_bindgen]
 pub struct WasmEngine {
     graph: GraphEngine,
@@ -740,17 +801,34 @@ impl WasmEngine {
         serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string())
     }
 
-    /// Lazy Compare Matrix evaluation across selected (or all) Cases.
+    /// Lazy Compare Matrix evaluation across selected (or all) Cases,
+    /// optionally applying transient scrubbed overrides without mutating the Document.
     #[wasm_bindgen(js_name = compareCasesJson)]
-    pub fn compare_cases_json(&self, case_ids_json: Option<String>) -> Result<String, JsValue> {
+    pub fn compare_cases_json(
+        &self,
+        case_ids_json: Option<String>,
+        overrides_json: Option<String>,
+    ) -> Result<String, JsValue> {
         let parsed: Option<Vec<CaseId>> = match case_ids_json {
             Some(s) if !s.trim().is_empty() => {
                 Some(serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?)
             }
             _ => None,
         };
-        let matrix =
-            evaluate_compare_matrix(self.graph.document(), parsed.as_deref(), &self.plugins);
+        let overrides: Vec<TransientOverride> = match overrides_json {
+            Some(s) if !s.trim().is_empty() => {
+                serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?
+            }
+            _ => Vec::new(),
+        };
+        let matrix = if overrides.is_empty() {
+            evaluate_compare_matrix(self.graph.document(), parsed.as_deref(), &self.plugins)
+        } else {
+            let mut doc = self.graph.document().clone();
+            apply_transient_overrides_to_doc(&mut doc, &overrides)
+                .map_err(|e| JsValue::from_str(&e))?;
+            evaluate_compare_matrix(&doc, parsed.as_deref(), &self.plugins)
+        };
         serde_json::to_string(&matrix).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
@@ -2056,5 +2134,123 @@ mod tests {
         assert!((c3.value - 3600.0 * 1000.0 / 1055.05585262).abs() < 1e-6);
         let c4 = convert_quantity_data(0.25, "Nm/A", "V/(rad/s)", false).unwrap();
         assert!((c4.value - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn compare_cases_json_reflects_live_scrubbed_overrides_across_cases() {
+        let mut engine = WasmEngine::new("compare-scrub");
+        let card = make_model_card(
+            "pwr",
+            &[
+                "P_supply = 50 kW",
+                "P_load = 30 kW",
+                "P_margin = P_supply - P_load",
+                "P_supply >= P_load",
+            ],
+            BTreeMap::new(),
+            false,
+        );
+        engine
+            .graph
+            .apply_batch(&CommandBatch {
+                summary: Some("add card and cases".to_string()),
+                expected_revision: 0,
+                commands: vec![
+                    Command::AddCard { card, alias: None },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "high_supply".to_string(),
+                            name: "High Supply".to_string(),
+                            status: CaseStatus::Draft,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: BTreeMap::from([(
+                                "pwr.P_supply".to_string(),
+                                "80 kW".to_string(),
+                            )]),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: Vec::new(),
+                            active_counts: BTreeMap::new(),
+                            added_cards: Vec::new(),
+                            added_links: Vec::new(),
+                        },
+                    },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "pinned_load".to_string(),
+                            name: "Pinned Load".to_string(),
+                            status: CaseStatus::Draft,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: BTreeMap::from([(
+                                "pwr.P_load".to_string(),
+                                "20 kW".to_string(),
+                            )]),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: Vec::new(),
+                            active_counts: BTreeMap::new(),
+                            added_cards: Vec::new(),
+                            added_links: Vec::new(),
+                        },
+                    },
+                ],
+            })
+            .expect("apply batch");
+
+        let rev_before = engine.graph.revision();
+
+        // Baseline compare without overrides: all cases pass the power gate (1/1).
+        let base_json = engine
+            .compare_cases_json(None, None)
+            .expect("baseline compare");
+        let base: manifold_protocol::CompareMatrix =
+            serde_json::from_str(&base_json).expect("parse baseline matrix");
+        let col_idx = |m: &manifold_protocol::CompareMatrix, id: &str| {
+            m.columns
+                .iter()
+                .position(|c| c.case_id == id)
+                .expect("case column")
+        };
+        assert_eq!(base.columns[col_idx(&base, "nominal")].passing_gates, 1);
+        assert_eq!(base.columns[col_idx(&base, "high_supply")].passing_gates, 1);
+        assert_eq!(base.columns[col_idx(&base, "pinned_load")].passing_gates, 1);
+
+        // Live scrub P_load -> 60 kW:
+        // - nominal (P_supply = 50 kW) now sees P_load = 60 kW -> P_margin = -10 kW, gate fails (0/1)
+        // - high_supply (P_supply = 80 kW) sees P_load = 60 kW -> P_margin = 20 kW, gate passes (1/1)
+        // - pinned_load explicitly overrides pwr.P_load = 20 kW -> keeps P_margin = 30 kW, gate passes (1/1)
+        let overrides = r#"[{"cardId":"pwr","symbol":"P_load","value":60,"unit":"kW"}]"#;
+        let scrubbed_json = engine
+            .compare_cases_json(None, Some(overrides.to_string()))
+            .expect("scrubbed compare");
+        let scrubbed: manifold_protocol::CompareMatrix =
+            serde_json::from_str(&scrubbed_json).expect("parse scrubbed matrix");
+
+        let nom_col = col_idx(&scrubbed, "nominal");
+        let high_col = col_idx(&scrubbed, "high_supply");
+        let pin_col = col_idx(&scrubbed, "pinned_load");
+
+        assert_eq!(scrubbed.columns[nom_col].passing_gates, 0);
+        assert_eq!(scrubbed.columns[high_col].passing_gates, 1);
+        assert_eq!(scrubbed.columns[pin_col].passing_gates, 1);
+
+        let margin_row = scrubbed
+            .rows
+            .iter()
+            .find(|r| r.label.contains("P_margin"))
+            .expect("P_margin row");
+        assert_eq!(margin_row.cells[nom_col].value, Some(-10_000.0));
+        assert_eq!(margin_row.cells[high_col].value, Some(20_000.0));
+        assert_eq!(margin_row.cells[pin_col].value, Some(30_000.0));
+
+        // Document and revision remain untouched (transient preview only).
+        assert_eq!(engine.graph.revision(), rev_before);
+        let original_lines = &engine.graph.document().cards["pwr"]
+            .model
+            .as_ref()
+            .unwrap()
+            .tabs[0]
+            .lines;
+        assert_eq!(original_lines[1], "P_load = 30 kW");
     }
 }

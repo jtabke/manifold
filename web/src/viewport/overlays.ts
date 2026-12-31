@@ -40,18 +40,32 @@ function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxW: number
   return lines.length ? lines : [truncateToWidth(ctx, text, maxW)];
 }
 
+let gridCache: { key: string; pattern: CanvasPattern | null; major: number } | null = null;
+
 export function drawDraftingGrid(ctx: CanvasRenderingContext2D, width: number, height: number, camera: Camera, t: ThemePalette): void {
   const minor = 24 * camera.zoom;
   if (minor < 7) return;
-  const major = minor * 5, mod = (v: number, s: number) => ((v % s) + s) % s;
-  ctx.strokeStyle = t.gridMajor; ctx.lineWidth = 1; ctx.beginPath();
-  for (let gx = mod(camera.x, major); gx < width; gx += major) { ctx.moveTo(gx, 0); ctx.lineTo(gx, height); }
-  for (let gy = mod(camera.y, major); gy < height; gy += major) { ctx.moveTo(0, gy); ctx.lineTo(width, gy); }
-  ctx.stroke();
-  ctx.fillStyle = t.dotMinor;
-  for (let gx = mod(camera.x, minor); gx < width; gx += minor) {
-    for (let gy = mod(camera.y, minor); gy < height; gy += minor) ctx.fillRect(gx - 0.6, gy - 0.6, 1.3, 1.3);
+  const q = Math.round(minor * 2), major = Math.max(5, Math.round((q / 2) * 5)), sub = major / 5;
+  const key = `${q}|${t.dotMinor}|${t.gridMajor}`;
+  if (!gridCache || gridCache.key !== key) {
+    const tile = document.createElement("canvas");
+    tile.width = major; tile.height = major;
+    const tc = tile.getContext("2d");
+    if (tc) {
+      tc.strokeStyle = t.gridMajor; tc.lineWidth = 1;
+      tc.beginPath(); tc.moveTo(0.5, 0); tc.lineTo(0.5, major); tc.moveTo(0, 0.5); tc.lineTo(major, 0.5); tc.stroke();
+      tc.fillStyle = t.dotMinor;
+      for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) tc.fillRect(i * sub - 0.6, j * sub - 0.6, 1.3, 1.3);
+    }
+    gridCache = { key, pattern: ctx.createPattern(tile, "repeat"), major };
   }
+  if (!gridCache.pattern) return;
+  const ox = ((camera.x % major) + major) % major, oy = ((camera.y % major) + major) % major;
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.fillStyle = gridCache.pattern;
+  ctx.fillRect(-ox, -oy, width, height);
+  ctx.restore();
 }
 
 export function drawCardSweepPlot(ctx: CanvasRenderingContext2D, rect: Rect, plot: CardPlotData, t: ThemePalette): void {

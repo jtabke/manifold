@@ -57,7 +57,9 @@ export class EngineClient {
   document(): Document { return JSON.parse(this.wasm.documentJson()) as Document; }
   evaluateActive(caseIds?: string[]): EvaluatedSnapshot { return this.timedEval(() => this.wasm.evaluateActiveJson(optJson(caseIds))); }
   evaluateSequenceStep(caseId: string, stepIndex: number): EvaluatedSnapshot { return this.timedEval(() => this.wasm.evaluateSequenceStepJson(caseId, stepIndex)); }
-  compareCases(caseIds?: string[]): CompareMatrix { return JSON.parse(this.wasm.compareCasesJson(optJson(caseIds))) as CompareMatrix; }
+  compareCases(caseIds?: string[], overrides?: TransientOverride[]): CompareMatrix {
+    return JSON.parse(this.wasm.compareCasesJson(optJson(caseIds), optJson(overrides))) as CompareMatrix;
+  }
   previewEvaluate(overrides: TransientOverride[], caseIds?: string[]): EvaluatedSnapshot {
     return this.timedEval(() => this.wasm.previewEvaluateJson(JSON.stringify(overrides), optJson(caseIds)));
   }

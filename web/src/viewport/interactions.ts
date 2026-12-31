@@ -38,6 +38,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
   const helpPopover = document.getElementById("help-popover")!;
 
   let mode: DragMode = { kind: "none" };
+  let lastCompareScrubMs = 0;
   const setMode = (next: DragMode) => { mode = next; state.isDragging = next.kind !== "none"; };
   const cardHeight = (c: Card) => computeCardHeight(c, state.snap.cards[c.id], state.cardPlots.has(c.id));
   const getTab = (cardId: string, tabId?: string) => state.doc.cards[cardId]?.model?.tabs.find((t) => t.id === tabId);
@@ -468,14 +469,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     state.lastMouseScreen = { x: e.clientX, y: e.clientY };
     const world = state.screenToWorld(e.clientX, e.clientY);
 
-    if (state.pieMenu) {
-      const dx = e.clientX - state.pieMenu.screenX, dy = e.clientY - state.pieMenu.screenY;
-      state.pieMenu.hovered = Math.hypot(dx, dy) < 22 ? null
-        : Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "margin" : "time")
-        : dy < 0 ? "schematic" : "provenance";
-      state.scheduleDraw();
-      return;
-    }
     if (state.activeBlueprint) { state.blueprintCursor = world; canvas.style.cursor = "crosshair"; state.scheduleDraw(); return; }
 
     if (mode.kind === "none") {
@@ -539,8 +532,14 @@ export function initInteractions(state: AppState, hud: HudController): void {
       const { lit } = mode, scale = Math.abs(lit.num) > 1e-30 ? Math.abs(lit.num) : 1;
       mode.currentNum = Number((lit.num + (e.clientX - mode.startScreenX) * (e.shiftKey ? 0.002 : 0.01) * scale).toPrecision(4));
       state.scrubLabel = `${lit.sym} = ${mode.currentNum} ${lit.unit && lit.unit !== "1" ? lit.unit : ""}`.trim();
-      state.snap = state.engine.previewEvaluate([{ cardId: mode.cardId, symbol: lit.sym, value: mode.currentNum, unit: lit.unit || "1" }]);
+      const ov = [{ cardId: mode.cardId, symbol: lit.sym, value: mode.currentNum, unit: lit.unit || "1" }];
+      state.snap = state.engine.previewEvaluate(ov);
       hud.renderHud();
+      const now = performance.now();
+      if (!document.getElementById("compare-drawer")?.classList.contains("hidden") && now - lastCompareScrubMs >= 50) {
+        lastCompareScrubMs = now;
+        hud.renderCompareTable(ov);
+      }
     } else if (mode.kind === "wire" && state.draftLink) {
       state.draftLink.cursorWorld = world;
       let bestDist = 28, bestTarget: DraftLinkState["snappedTarget"] = null;
@@ -732,7 +731,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       const before = state.screenToWorld(e.clientX, e.clientY);
       state.camera.zoom = clamp(state.camera.zoom * Math.exp(-e.deltaY * 0.002), 0.12, 3);
       state.camera.x = e.clientX - before.x * state.camera.zoom; state.camera.y = e.clientY - before.y * state.camera.zoom;
-      hud.renderHud();
+      state.btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`;
     } else { state.camera.x -= e.deltaX; state.camera.y -= e.deltaY; }
     state.scheduleDraw();
   }, { passive: false });
@@ -842,7 +841,11 @@ export function initInteractions(state: AppState, hud: HudController): void {
       else if (state.selectedCardIds.size) { const ids = Array.from(state.selectedCardIds); state.selectedCardIds.clear(); state.impact = null; state.commit([{ op: "deleteCards", cardIds: ids }], "Delete cards"); }
       return;
     }
-    if (k === "z" && !mod && !e.repeat) { state.pieMenu = { screenX: state.lastMouseScreen.x, screenY: state.lastMouseScreen.y, hovered: null }; state.scheduleDraw(); return; }
+    if (k === "z" && !mod && !e.repeat) {
+      state.lensIdx = (state.lensIdx + 1) % LENSES.length;
+      hud.renderHud(); state.scheduleDraw();
+      return;
+    }
     if (e.code === "Space" && !state.blinkActive) {
       e.preventDefault();
       if (state.doc.cases.length < 2) { state.showToast("Add a second Case to use Space Blink Compare", 1800); return; }
@@ -854,14 +857,10 @@ export function initInteractions(state: AppState, hud: HudController): void {
   });
 
   window.addEventListener("keyup", (e) => {
-    if (e.key.toLowerCase() === "z" && state.pieMenu) {
-      state.lensIdx = state.pieMenu.hovered ? LENSES.indexOf(state.pieMenu.hovered) : (state.lensIdx + 1) % LENSES.length;
-      state.pieMenu = null; hud.renderHud(); state.scheduleDraw();
-    } else if (e.code === "Space" && state.blinkActive) { state.blinkActive = false; state.baselineSnap = null; state.refresh(); }
+    if (e.code === "Space" && state.blinkActive) { state.blinkActive = false; state.baselineSnap = null; state.refresh(); }
   });
 
   window.addEventListener("blur", () => {
-    if (state.pieMenu) state.pieMenu = null;
     if (state.blinkActive) { state.blinkActive = false; state.baselineSnap = null; state.deltaFadeUntil = 0; state.refresh(); }
     else state.scheduleDraw();
   });

@@ -82,8 +82,9 @@ const drawDivider = (ctx: CanvasRenderingContext2D, x: number, y: number, w: num
   ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.stroke();
 };
 
-const drawCardShell = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string, sel: boolean, t: ThemePalette) => {
-  ctx.save(); ctx.shadowColor = t.cardShadow; ctx.shadowBlur = sel ? 10 : 6; ctx.shadowOffsetY = sel ? 3 : 2;
+const drawCardShell = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string, elevated: boolean, t: ThemePalette) => {
+  if (!elevated) { drawPill(ctx, x, y, w, h, r, fill); return; }
+  ctx.save(); ctx.shadowColor = t.cardShadow; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3;
   drawPill(ctx, x, y, w, h, r, fill); ctx.restore();
 };
 
@@ -364,10 +365,15 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     ctx.restore();
   }
 
-  // 2. Unified 3-Plane Cards (at LOD 2, still render un-hulled cards: singletons, untagged, views, media)
+  // 2. Unified 3-Plane Cards (frustum-culled with 80px margin; at LOD 2, still render un-hulled cards)
   const activeIds = state.activeSeqStepCaseId ? [...snap.activeCases, state.activeSeqStepCaseId] : snap.activeCases;
+  const cullPad = 80;
+  const worldMinX = -camera.x / camera.zoom - cullPad, worldMaxX = (width - camera.x) / camera.zoom + cullPad;
+  const worldMinY = -camera.y / camera.zoom - cullPad, worldMaxY = (height - camera.y) / camera.zoom + cullPad;
   for (const card of Object.values(doc.cards)) {
     if (hiddenCards.has(card.id) || (lod2Bundled && hulledIds.has(card.id))) continue;
+    const ch = getCardHeight(card);
+    if (card.bounds.x + card.bounds.width < worldMinX || card.bounds.x > worldMaxX || card.bounds.y + ch < worldMinY || card.bounds.y > worldMaxY) continue;
     const ce = snap.cards[card.id], baseCe = state.baselineSnap?.cards[card.id];
     const isSelected = state.selectedCardIds.has(card.id), isHovered = state.hoveredCardId === card.id || Boolean(state.draftLink);
     const isUpstream = upstreamSet.has(card.id), isDownstream = downstreamSet.has(card.id);
@@ -382,7 +388,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       : state.lens === "margin" && (!ce || ce.gates.length === 0) && !isSelected && !isHovered ? 0.46 : 1.0;
 
     const effCount = effectiveActiveCount(doc, card, activeIds, state.activeSeqStepIndex);
-    const ch = getCardHeight(card), isRichVisual = card.visual?.type === "view" || card.visual?.type === "media" || card.visual?.type === "crop";
+    const isRichVisual = card.visual?.type === "view" || card.visual?.type === "media" || card.visual?.type === "crop";
     if (chipKids?.length && lod === 0) drawSubsystemChip(ctx, card, ce, chipKids, snap, ch, theme, isSelected, isUpstream, isDownstream, hitRegions);
     else if (lod === 0 || isRichVisual) drawCard(ctx, state, theme, card, ce, baseCe, { height: ch, isSelected, isHovered, isUpstream, isDownstream, effectiveActiveCount: effCount, blinkChanged, hitRegions });
     else drawCardSemanticPlate(ctx, card, ce, ch, { theme, zoom: camera.zoom, isSelected, isUpstream, isDownstream, hitRegions });
@@ -541,7 +547,7 @@ function drawCard(
   const domainCode = subsystemCode(card.tags), deltaAlpha = state.deltaAlpha ?? 0, dark = getTheme(state.theme).polarity === "dark";
   const amberChipBg = dark ? t.amberBg : "rgba(217, 119, 6, 0.14)", amberChipFg = dark ? t.amberFg : "#92400e", amberChipBorder = dark ? "rgba(252, 211, 77, 0.28)" : "rgba(180, 83, 9, 0.35)";
 
-  drawCardShell(ctx, x, y, w, h, R, c.blinkChanged ? t.cardBgBlink : t.cardBg, c.isSelected, t);
+  drawCardShell(ctx, x, y, w, h, R, c.blinkChanged ? t.cardBgBlink : t.cardBg, c.isSelected || c.isHovered, t);
   const worstMargin = ce && ce.gates.length > 0 ? Math.min(...ce.gates.map((g) => g.marginPct ?? (g.pass ? 25 : -25))) : null;
   ctx.save(); roundRect(ctx, x, y, w, h, R); ctx.clip();
   if (state.lens === "margin" && worstMargin !== null) {

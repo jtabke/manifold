@@ -70,17 +70,30 @@ try {
   assert.ok(compareText.includes("7.213 Mg"), compareText);
   await page.click("#btn-close-compare");
 
-  // 5. Lens shortcut (Z) cycles Schematic -> Margin -> Provenance -> Time -> Schematic
-  const activeLens = () =>
-    page.evaluate(() => document.querySelector("#lens-group .seg-btn.active")?.getAttribute("data-lens"));
+  // 5. Margins spotlight button & shortcut (Z) toggles cleanly + instant #ui-tooltip on hover
+  const marginsActive = () =>
+    page.evaluate(() => document.getElementById("btn-margins")?.classList.contains("active"));
+  assert.equal(await marginsActive(), false);
   await page.keyboard.press("z");
-  assert.equal(await activeLens(), "margin");
+  assert.equal(await marginsActive(), true);
   await page.keyboard.press("z");
-  assert.equal(await activeLens(), "provenance");
-  await page.keyboard.press("z");
-  assert.equal(await activeLens(), "time");
-  await page.keyboard.press("z");
-  assert.equal(await activeLens(), "schematic");
+  assert.equal(await marginsActive(), false);
+  await page.click("#btn-margins");
+  assert.equal(await marginsActive(), true);
+  await page.click("#btn-margins");
+  assert.equal(await marginsActive(), false);
+
+  await page.mouse.move(10, 10);
+  await page.hover("#btn-margins");
+  await page.waitForFunction(
+    () => !document.getElementById("ui-tooltip")?.classList.contains("hidden"),
+  );
+  const tipHtml = await page.innerHTML("#ui-tooltip");
+  assert.ok(tipHtml.includes("<kbd>Z</kbd>"), `Expected shortcut <kbd>Z</kbd> in #ui-tooltip, got: ${tipHtml}`);
+  await page.mouse.move(10, 10);
+  await page.waitForFunction(
+    () => document.getElementById("ui-tooltip")?.classList.contains("hidden"),
+  );
 
   // 6. Space Blink-Compare toggles indicator without mutating revision
   const revBeforeBlink = await page.evaluate(() => window.__MANIFOLD__.engine.revision());
@@ -678,6 +691,27 @@ try {
     `Expected T_out updated to lbf*ft after 1-click unit switch, got '${tOutAfterSwitch}'`,
   );
   await page.click("#btn-undo");
+
+  // 23. #btn-share compresses workspace into #doc= URL hash and round-trips on reload
+  await page.click("#btn-share");
+  await page.waitForFunction(
+    () => !document.getElementById("toast")?.classList.contains("hidden") &&
+      (document.getElementById("toast")?.textContent ?? "").includes("Copied live share link"),
+  );
+  const shareEncoded = await page.evaluate(async () => {
+    const json = window.__MANIFOLD__.engine.saveCanonicalJson();
+    const cs = new CompressionStream("gzip");
+    const w = cs.writable.getWriter();
+    void w.write(new TextEncoder().encode(json)).then(() => w.close());
+    const gz = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < gz.length; i++) bin += String.fromCharCode(gz[i]);
+    return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  });
+  await page.goto(`${url}#doc=${shareEncoded}`, { waitUntil: "networkidle" });
+  await page.waitForFunction(() => window.__MANIFOLD__?.engine?.document()?.id === "actuator-drive");
+  const hydratedCards = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length);
+  assert.equal(hydratedCards, 6, `Expected 6 Actuator Drive cards hydrated from #doc= share link, got ${hydratedCards}`);
 
   assert.deepEqual(errors, [], `Unexpected browser errors: ${errors.join("; ")}`);
 

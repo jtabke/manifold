@@ -1,19 +1,18 @@
-import { EngineClient } from "../engine/client.ts";
+import { EngineClient, type TransientOverride } from "../engine/client.ts";
 import { seedActuatorDrive, seedFullOutpost, seedLunarBase } from "../engine/lunarStarter.ts";
 import type { EvaluatedSnapshot, Rect } from "../engine/generated/index.ts";
 import {
   $, activeTabOf, addCardLine, addCardTab, clearAutosave, copyToClipboard, downloadBlob,
-  el, ERR_LINK_STATUS, escapeHtml, LENSES, makeCard, makeCase, muteCards, parseAssignSym, selectedCardsOf, uniqueCaseId,
+  el, encodeShareDoc, ERR_LINK_STATUS, escapeHtml, LENSES, makeCard, makeCase, muteCards, parseAssignSym, selectedCardsOf, uniqueCaseId,
   type AppState, type ToolMode,
 } from "../state.ts";
-import type { ShadingLens } from "../viewport/renderer.ts";
 import { FONT_MONO_BOLD, getTheme, THEME_LIST, truncateToWidth } from "../viewport/theme.ts";
 import { addCsvCard, addSankeyCard, matchActions } from "./actions.ts";
 import { showContextMenu, type ContextMenuEntry } from "./contextMenu.ts";
 import { openExploreDrawer } from "./paretoExplorer.ts";
 
 export interface HudController {
-  renderHud: () => void; renderOutliner: () => void; renderCompareTable: () => void;
+  renderHud: () => void; renderOutliner: () => void; renderCompareTable: (overrides?: TransientOverride[]) => void;
   positionSelectionBar: () => void; duplicateSelectedCards: () => void;
   openTransientInput: (rect: Rect, initialValue: string, onCommit: (val: string) => void, opts?: { autocomplete?: boolean }) => void;
   openCsvEditor: (cardId: string) => void; openPalette: () => void; jumpToFirstError: () => void;
@@ -43,7 +42,8 @@ const tsvToCsv = (tsv: string): string => tsv.split(/\r?\n/).map((row) =>
 
 export function initHud(state: AppState): HudController {
   const casePillsEl = $("case-pills"), casePopover = $("case-popover"), tagPopover = $("tag-popover");
-  const planePillsEl = $("plane-pills"), lensGroupEl = $("lens-group"), blinkEl = $("blink-indicator");
+  const planePillsEl = $("plane-pills"), btnMargins = $<HTMLButtonElement>("btn-margins"), blinkEl = $("blink-indicator");
+  const tooltipEl = $("ui-tooltip");
   const statusGates = $<HTMLButtonElement>("status-gates"), statusErrors = $<HTMLButtonElement>("status-errors"), statusBottleneck = $<HTMLButtonElement>("status-bottleneck"), btnZoom = $<HTMLButtonElement>("btn-zoom");
   const compareDrawer = $("compare-drawer"), inlineHost = $("inline-editor-host");
   const spawnPalette = $("spawn-palette"), spawnInput = $<HTMLInputElement>("spawn-input"), paletteResults = $("palette-results");
@@ -78,7 +78,7 @@ export function initHud(state: AppState): HudController {
     statusGates.textContent = `${snap.passingGates}/${snap.totalGates} gates`;
     statusGates.classList.toggle("fail", hasFail);
     statusGates.classList.toggle("neutral", snap.totalGates === 0);
-    lensGroupEl.querySelector<HTMLButtonElement>('button[data-lens="margin"]')?.classList.toggle("has-alert", hasFail);
+    btnMargins.classList.toggle("has-alert", hasFail);
 
     activeErrors = collectErrors(snap);
     statusErrors.classList.toggle("hidden", activeErrors.length === 0);
@@ -585,7 +585,7 @@ export function initHud(state: AppState): HudController {
     const showPlanes = Object.values(state.doc.cards).some((c) => Boolean(c.visual) || c.markup.length > 0) || state.activeTool === "ink" || state.inkMode || state.globalPlanes.some((v) => !v);
     planePillsEl.classList.toggle("hidden", !showPlanes);
     planePillsEl.querySelectorAll<HTMLButtonElement>("button[data-plane]").forEach((b) => b.classList.toggle("active", state.globalPlanes[Number(b.dataset.plane)]));
-    lensGroupEl.querySelectorAll<HTMLButtonElement>("button[data-lens]").forEach((b) => b.classList.toggle("active", b.dataset.lens === LENSES[state.lensIdx]));
+    btnMargins.classList.toggle("active", LENSES[state.lensIdx] === "margin");
     toolDock.querySelectorAll<HTMLButtonElement>("button[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === state.activeTool));
     blinkEl.classList.toggle("hidden", !state.blinkActive);
     $("btn-ink").classList.toggle("active", state.activeTool === "ink" || state.inkMode);
@@ -594,18 +594,21 @@ export function initHud(state: AppState): HudController {
     btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`;
 
     const perfStr = `rev ${state.doc.revision} · ${state.engine.lastEvalMs.toFixed(1)} ms`;
-    syncGateStatus(state.snap); statusGates.title = `Click to jump to failing gate · ${perfStr}`; $("status-perf").textContent = perfStr;
+    syncGateStatus(state.snap); statusGates.title = `Jump to failing requirement gate · ${perfStr}`;
     renderSequenceBar(activeCaseObj);
     if (!outlinerRail.classList.contains("hidden")) renderOutliner();
   }
 
-  function renderCompareTable(): void {
-    const matrix = state.engine.compareCases(), activeCaseId = state.snap.activeCases[0] ?? state.doc.cases[0]?.id;
+  function renderCompareTable(overrides?: TransientOverride[]): void {
+    const matrix = state.engine.compareCases(undefined, overrides);
+    const activeCaseId = state.snap.activeCases[0] ?? state.doc.cases[0]?.id;
     $("compare-mode-changed").classList.toggle("active", !compareShowAll); $("compare-mode-all").classList.toggle("active", compareShowAll);
-    for (const col of matrix.columns) state.cachedCaseStatus.set(col.caseId, { passing: col.passingGates, total: col.totalGates });
-    state.cachedCaseStatusRev = state.doc.revision;
+    if (!overrides?.length) {
+      for (const col of matrix.columns) state.cachedCaseStatus.set(col.caseId, { passing: col.passingGates, total: col.totalGates });
+      state.cachedCaseStatusRev = state.doc.revision;
+    }
 
-    const colSnaps = matrix.columns.map((c) => state.engine.evaluateActive([c.caseId]));
+    const colSnaps = matrix.columns.map((c) => overrides?.length ? state.engine.previewEvaluate(overrides, [c.caseId]) : state.engine.evaluateActive([c.caseId]));
     const cardIdByName = new Map(Object.values(state.doc.cards).map((c) => [c.name, c.id]));
     const gateKeys = new Map<string, { cardId: string; cardName: string; lineIndex: number; raw: string }>();
     for (const sn of colSnaps) for (const ce of Object.values(sn.cards)) {
@@ -791,9 +794,57 @@ export function initHud(state: AppState): HudController {
   planePillsEl.querySelectorAll<HTMLButtonElement>("button[data-plane]").forEach((btn) => {
     btn.onclick = () => { state.globalPlanes[Number(btn.dataset.plane)] = !state.globalPlanes[Number(btn.dataset.plane)]; renderHud(); state.scheduleDraw(); };
   });
-  lensGroupEl.querySelectorAll<HTMLButtonElement>("button[data-lens]").forEach((btn) => {
-    btn.onclick = () => { const idx = LENSES.indexOf(btn.dataset.lens as ShadingLens); if (idx >= 0) { state.lensIdx = idx; renderHud(); state.scheduleDraw(); } };
+  btnMargins.onclick = () => { state.lensIdx = (state.lensIdx + 1) % LENSES.length; renderHud(); state.scheduleDraw(); };
+  $("btn-share").onclick = async () => {
+    try {
+      const encoded = await encodeShareDoc(state.engine.saveCanonicalJson());
+      const url = `${window.location.origin}${window.location.pathname}#doc=${encoded}`;
+      const kb = (url.length / 1024).toFixed(1);
+      if (url.length > 100_000) { state.showToast(`Workspace too large for URL (${kb} KB) — use Export .manifold`, 3600); return; }
+      try { await navigator.clipboard.writeText(url); } catch { /* clipboard optional in headless */ }
+      state.showToast(`Copied live share link (${kb} KB)`);
+    } catch { state.showToast("Share link encoding unavailable in this browser", 3000); }
+  };
+
+  // Instant Figma/Linear delegated tooltips
+  let tipTimer: number | null = null, tipTarget: HTMLElement | null = null, lastTipHideMs = 0;
+  const hideTooltip = () => {
+    if (tipTimer !== null) { window.clearTimeout(tipTimer); tipTimer = null; }
+    if (!tooltipEl.classList.contains("hidden")) lastTipHideMs = performance.now();
+    tooltipEl.classList.add("hidden"); tipTarget = null;
+  };
+  const showTooltip = (target: HTMLElement, tip: string) => {
+    const m = tip.match(/^(.*?)\s*\(([^()]{1,18})\)$/);
+    const isKey = m && !/\b[a-z]{4,}\b/.test(m[2]);
+    tooltipEl.innerHTML = isKey ? `<span>${escapeHtml(m![1])}</span><kbd>${escapeHtml(m![2])}</kbd>` : escapeHtml(tip);
+    tooltipEl.classList.remove("hidden");
+    const r = target.getBoundingClientRect(), tw = tooltipEl.offsetWidth, th = tooltipEl.offsetHeight;
+    const left = Math.max(8, Math.min(window.innerWidth - tw - 8, r.left + r.width / 2 - tw / 2));
+    const preferTop = r.top > window.innerHeight * 0.5 || r.bottom + th + 10 > window.innerHeight;
+    const top = Math.max(8, Math.min(window.innerHeight - th - 8, preferTop ? r.top - th - 7 : r.bottom + 7));
+    tooltipEl.style.left = `${Math.round(left)}px`; tooltipEl.style.top = `${Math.round(top)}px`;
+  };
+  document.addEventListener("pointerover", (e) => {
+    const elTarget = (e.target as HTMLElement | null)?.closest<HTMLElement>("[title], [data-tip]");
+    if (!elTarget) { hideTooltip(); return; }
+    const raw = elTarget.getAttribute("title");
+    if (raw) { elTarget.dataset.tip = raw; elTarget.removeAttribute("title"); }
+    const tip = elTarget.dataset.tip;
+    if (!tip) { hideTooltip(); return; }
+    if (elTarget === tipTarget) return;
+    if (tipTimer !== null) { window.clearTimeout(tipTimer); tipTimer = null; }
+    tipTarget = elTarget;
+    const delay = !tooltipEl.classList.contains("hidden") || performance.now() - lastTipHideMs < 250 ? 0 : 180;
+    if (delay === 0) showTooltip(elTarget, tip);
+    else tipTimer = window.setTimeout(() => { tipTimer = null; if (tipTarget === elTarget) showTooltip(elTarget, tip); }, delay);
   });
+  document.addEventListener("pointerout", (e) => {
+    if (!tipTarget) return;
+    const rel = e.relatedTarget as Node | null;
+    if (!rel || !tipTarget.contains(rel)) hideTooltip();
+  });
+  document.addEventListener("pointerdown", hideTooltip);
+  window.addEventListener("keydown", hideTooltip);
   toolDock.querySelectorAll<HTMLButtonElement>("button[data-tool]").forEach((btn) => {
     btn.onclick = () => {
       const tool = btn.dataset.tool as ToolMode;

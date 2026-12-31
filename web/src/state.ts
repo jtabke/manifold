@@ -22,7 +22,7 @@ const AFFINE_TEMP_RE = /^(?:°|deg)[CF]$/;
 
 export interface CachedViewMap { key: string; res: FeasibleMap2DResult; offscreen: HTMLCanvasElement; }
 export const DEFAULT_PLANES: [PlaneState, PlaneState, PlaneState] = [{ visible: true, opacity: 1 }, { visible: true, opacity: 1 }, { visible: true, opacity: 1 }];
-export const LENSES: ShadingLens[] = ["schematic", "margin", "provenance", "time"];
+export const LENSES: ShadingLens[] = ["schematic", "margin"];
 export type ToolMode = "select" | "card" | "link" | "ink" | "pan";
 export interface BackSolvePreview { key: string; result: BackSolveResult; overrides: Record<string, string>; }
 export interface BlueprintTemplate {
@@ -83,7 +83,7 @@ export interface DaemonBridge {
 }
 
 export interface AppState {
-  engine: EngineClient; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D;
+  engine: EngineClient; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; btnZoom: HTMLButtonElement;
   camera: Camera; cameraAnim: { from: Camera; to: Camera; startMs: number; durationMs: number } | null;
   selectionChangedAt: number; doc: Document; snap: EvaluatedSnapshot; baselineSnap: EvaluatedSnapshot | null;
   deltaFadeUntil: number; backSolvePreview: BackSolvePreview | null; dragGhosts: Rect[] | null; hitRegions: HitRegion[];
@@ -182,6 +182,26 @@ export function downloadBlob(content: BlobPart, mime: string, filename: string):
 export async function copyToClipboard(state: AppState, text: string, label: string): Promise<void> {
   try { await navigator.clipboard.writeText(text); state.showToast(`Copied ${label} to clipboard`); }
   catch { state.showToast(`${label} ready (clipboard unavailable)`); }
+}
+
+async function streamBytes(input: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
+  const writer = stream.writable.getWriter();
+  void writer.write(input.slice()).then(() => writer.close());
+  return new Uint8Array(await new Response(stream.readable).arrayBuffer());
+}
+
+export async function encodeShareDoc(json: string): Promise<string> {
+  const gz = await streamBytes(new TextEncoder().encode(json), new CompressionStream("gzip"));
+  let bin = "";
+  for (let i = 0; i < gz.length; i++) bin += String.fromCharCode(gz[i]);
+  return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+export async function decodeShareDoc(encoded: string): Promise<Uint8Array> {
+  const b64 = encoded.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (encoded.length % 4)) % 4);
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return streamBytes(bytes, new DecompressionStream("gzip"));
 }
 
 export interface CaseDeltaPatch {
@@ -331,7 +351,7 @@ export function createAppState(
   };
 
   const state: AppState = {
-    engine, canvas, ctx: canvas.getContext("2d")!,
+    engine, canvas, ctx: canvas.getContext("2d")!, btnZoom,
     camera: { x: 40, y: 30, zoom: 1 }, cameraAnim: null, selectionChangedAt: 0,
     doc: engine.document(), snap: engine.evaluateActive(),
     baselineSnap: null, deltaFadeUntil: 0, backSolvePreview: null, dragGhosts: null, hitRegions: [],
