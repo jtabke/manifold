@@ -44,7 +44,7 @@ export interface RenderState {
   viewMapCache?: Map<string, CachedViewMap>; map2dCursors?: Map<string, { x: number; y: number }>;
   benchResiduals?: Map<string, Array<{ symbol: string; errorPct: number }>>; showMinimap?: boolean;
   collapsedParents?: Set<string>; activeBlueprint?: BlueprintTemplate | null; blueprintCursor?: Point2D | null;
-  cropCardId?: string | null; cropDragRect?: Rect | null; activeSeqStepCaseId?: string | null;
+  cropCardId?: string | null; cropDragRect?: Rect | null; activeSeqStepIndex?: number | null; activeSeqStepCaseId?: string | null;
   hoveredError?: HoveredErrorState | null; xrayTarget?: XrayTargetState | null;
 }
 
@@ -112,8 +112,8 @@ const drawBoxOverlay = (ctx: CanvasRenderingContext2D, r: Rect, fill: string, st
   ctx.fillRect(r.x, r.y, r.width, r.height); ctx.strokeRect(r.x, r.y, r.width, r.height); if (dash) ctx.setLineDash([]);
 };
 
-const drawDeltaBadge = (ctx: CanvasRenderingContext2D, rightX: number, midY: number, text: string, bg: string, fg: string, alpha: number): number => {
-  ctx.save(); ctx.globalAlpha *= alpha; const left = drawRightBadge(ctx, rightX, midY, text, bg, fg) - 3; ctx.restore(); return left;
+const drawDeltaBadge = (ctx: CanvasRenderingContext2D, rightX: number, midY: number, text: string, bg: string, fg: string, alpha: number, border?: string): number => {
+  ctx.save(); ctx.globalAlpha *= alpha; const left = drawRightBadge(ctx, rightX, midY, text, bg, fg, border) - 3; ctx.restore(); return left;
 };
 
 function cardFrameStyle(
@@ -386,9 +386,12 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     for (const cid of activeIds) {
       const cObj = doc.cases.find((k) => k.id === cid);
       if (cObj?.activeCounts[card.id] !== undefined) effectiveActiveCount = cObj.activeCounts[card.id];
-      if (!state.activeSeqStepCaseId && cObj?.kind.kind === "sequence" && cObj.kind.steps.length > 0) {
-        const lastStepId = cObj.kind.steps[cObj.kind.steps.length - 1].caseId;
-        const stepOv = doc.cases.find((k) => k.id === lastStepId)?.activeCounts[card.id];
+      if (cObj?.kind.kind === "sequence" && cObj.kind.steps.length > 0) {
+        const stepIdx = state.activeSeqStepIndex != null
+          ? Math.max(0, Math.min(cObj.kind.steps.length - 1, state.activeSeqStepIndex))
+          : cObj.kind.steps.length - 1;
+        const stepCaseId = cObj.kind.steps[stepIdx].caseId;
+        const stepOv = doc.cases.find((k) => k.id === stepCaseId)?.activeCounts[card.id];
         if (stepOv !== undefined) effectiveActiveCount = stepOv;
       }
     }
@@ -549,7 +552,8 @@ function drawCard(
   const { x, y, width: w } = card.bounds, h = c.height, R = 9;
   const hasFail = ce ? ce.gates.some((g) => !g.pass) : false, hasPass = ce ? ce.gates.length > 0 && !hasFail : false;
   const hasErr = Boolean(ce?.status.state === "error" || (ce && (Object.keys(ce.errors).length > 0 || Object.values(ce.symbols).some((s) => Boolean(s.error)))));
-  const domainCode = subsystemCode(card.tags), deltaAlpha = state.deltaAlpha ?? 0;
+  const domainCode = subsystemCode(card.tags), deltaAlpha = state.deltaAlpha ?? 0, dark = getTheme(state.theme).polarity === "dark";
+  const amberChipBg = dark ? t.amberBg : "rgba(217, 119, 6, 0.14)", amberChipFg = dark ? t.amberFg : "#92400e", amberChipBorder = dark ? "rgba(252, 211, 77, 0.28)" : "rgba(180, 83, 9, 0.35)";
 
   drawCardShell(ctx, x, y, w, h, R, c.blinkChanged ? t.cardBgBlink : t.cardBg, c.isSelected, t);
   const worstMargin = ce && ce.gates.length > 0 ? Math.min(...ce.gates.map((g) => g.marginPct ?? (g.pass ? 25 : -25))) : null;
@@ -601,7 +605,7 @@ function drawCard(
 
   const isDegradedCount = c.effectiveActiveCount < card.count, countLabel = isDegradedCount ? `${c.effectiveActiveCount}/${card.count}×` : `${card.count}×`;
   let countX: number;
-  if (isDegradedCount) countX = drawRightBadge(ctx, rightCursor - 5, y + 17, countLabel, t.amberBg, t.amberFg);
+  if (isDegradedCount) countX = drawRightBadge(ctx, rightCursor - 5, y + 17, countLabel, amberChipBg, amberChipFg, amberChipBorder);
   else { ctx.font = FONT_MONO_BOLD; countX = rightCursor - 7 - ctx.measureText(countLabel).width; ctx.fillStyle = t.inkSubtle; ctx.textBaseline = "middle"; ctx.fillText(countLabel, countX, y + 17); }
   c.hitRegions.push({ kind: "count", cardId: card.id, rect: { x: countX - 4, y: y + 8, width: rightCursor - countX + 2, height: 18 } });
 
@@ -693,7 +697,7 @@ function drawCard(
           badgeLeftX = gx - 4;
           if (deltaAlpha > 0 && deltaChipsDrawn < 2) {
             const bg = baseGateByLine.get(i), dm = gate.marginPct != null && bg?.marginPct != null ? gate.marginPct - bg.marginPct : 0;
-            if (Math.abs(dm) >= 0.5) { badgeLeftX = drawDeltaBadge(ctx, badgeLeftX - 2, curY + 9, `${dm > 0 ? "+" : "−"}${Math.abs(dm).toFixed(0)}%`, dm > 0 ? t.passBg : t.failBg, dm > 0 ? t.passFg : t.failFg, deltaAlpha); deltaChipsDrawn++; }
+            if (Math.abs(dm) >= 0.5) { badgeLeftX = drawDeltaBadge(ctx, badgeLeftX - 2, curY + 9, `${dm > 0 ? "+" : "−"}${Math.abs(dm).toFixed(0)}%`, dm > 0 ? t.passBg : t.failBg, dm > 0 ? t.passFg : t.failFg, deltaAlpha, dark ? undefined : dm > 0 ? "rgba(17, 99, 56, 0.32)" : "rgba(180, 35, 24, 0.32)"); deltaChipsDrawn++; }
           }
           c.hitRegions.push({ kind: "gate", cardId: card.id, tabId: activeTabObj.id, lineIndex: i, rect: { x: gx, y: curY, width: x + w - 10 - gx, height: 19 } });
         } else if (symEval && symName) {
@@ -701,7 +705,7 @@ function drawCard(
           const compact = compactValueText(symEval.formatted), badgeLabel = isBoundOverride ? `● ${compact}` : compact;
           if (valChanged || isBoundOverride || (state.lens === "provenance" && isSacred)) {
             const useOverride = !valChanged && isBoundOverride;
-            badgeLeftX = drawRightBadge(ctx, x + w - 11, curY + 9, badgeLabel, useOverride ? t.overrideBg : t.amberBg, useOverride ? t.overrideFg : t.amberFg);
+            badgeLeftX = drawRightBadge(ctx, x + w - 11, curY + 9, badgeLabel, useOverride ? t.overrideBg : amberChipBg, useOverride ? t.overrideFg : amberChipFg, useOverride ? undefined : amberChipBorder);
           } else if (isLiteral && !isSacred) {
             const pw = measureTelemetryValue(ctx, badgeLabel, true) + 12, px = x + w - 11 - pw;
             drawPill(ctx, px, curY + 1, pw, 16, 4.5, t.pillBg, c.isHovered ? t.pillHoverBorder : t.pillBorder);
@@ -711,19 +715,19 @@ function drawCard(
 
           if (deltaAlpha > 0 && deltaChipsDrawn < 2 && !isLiteral && baseSymEval) {
             const deltaText = formatNumericDelta(symEval, baseSymEval);
-            if (deltaText) { badgeLeftX = drawDeltaBadge(ctx, badgeLeftX - 3, curY + 9, deltaText, t.amberBg, t.amberFg, deltaAlpha); deltaChipsDrawn++; }
+            if (deltaText) { badgeLeftX = drawDeltaBadge(ctx, badgeLeftX - 3, curY + 9, deltaText, amberChipBg, amberChipFg, deltaAlpha, amberChipBorder); deltaChipsDrawn++; }
           }
           const residual = state.benchResiduals?.get(card.id)?.find((r) => r.symbol === symName);
           if (residual && Number.isFinite(residual.errorPct)) {
             const absErr = Math.abs(residual.errorPct);
-            badgeLeftX = drawRightBadge(ctx, badgeLeftX - 3, curY + 9, `Δ ${residual.errorPct >= 0 ? "+" : ""}${residual.errorPct.toFixed(1)}%`, absErr <= 2 ? t.passBg : absErr <= 8 ? t.amberBg : t.failBg, absErr <= 2 ? t.passFg : absErr <= 8 ? t.amberFg : t.failFg) - 3;
+            badgeLeftX = drawRightBadge(ctx, badgeLeftX - 3, curY + 9, `Δ ${residual.errorPct >= 0 ? "+" : ""}${residual.errorPct.toFixed(1)}%`, absErr <= 2 ? t.passBg : absErr <= 8 ? amberChipBg : t.failBg, absErr <= 2 ? t.passFg : absErr <= 8 ? amberChipFg : t.failFg, absErr > 2 && absErr <= 8 ? amberChipBorder : undefined) - 3;
           }
           if (isSacred) { drawTinyLock(ctx, badgeLeftX - 10, curY + 9, state.lens === "provenance" ? t.amberFg : t.inkMuted); badgeLeftX -= 13; }
           if (meta?.rollup) badgeLeftX = drawRightBadge(ctx, badgeLeftX - 2, curY + 9, meta.rollup === "sum" ? "Σ" : meta.rollup, t.pillBg, t.inkMuted, t.divider) - 2;
           if (meta?.scaleBy === "installedCount" && card.count > 1) badgeLeftX = drawRightBadge(ctx, badgeLeftX - 2, curY + 9, `×${card.count}`, t.pillBg, t.inkMuted, t.divider) - 2;
           else if (meta?.scaleBy === "activeCount" && (card.count > 1 || c.effectiveActiveCount !== card.count)) {
             const deg = c.effectiveActiveCount < card.count;
-            badgeLeftX = drawRightBadge(ctx, badgeLeftX - 2, curY + 9, `×${c.effectiveActiveCount}`, deg ? t.amberBg : t.pillBg, deg ? t.amberFg : t.inkMuted, deg ? undefined : t.divider) - 2;
+            badgeLeftX = drawRightBadge(ctx, badgeLeftX - 2, curY + 9, `×${c.effectiveActiveCount}`, deg ? amberChipBg : t.pillBg, deg ? amberChipFg : t.inkMuted, deg ? amberChipBorder : t.divider) - 2;
           }
 
           const valRect = { x: valueLeftX, y: curY, width: x + w - 11 - valueLeftX, height: 19 };

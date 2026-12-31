@@ -416,9 +416,205 @@ try {
     () => document.getElementById("status-gates")?.textContent === "2/2 gates",
   );
 
+  // 17. Plain 'a' Smart Spawn (`P = 120 W`, not `value = = 120 W`) + inline unit error + #status-errors pill
+  const cardsBeforeSpawn = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards));
+  await page.keyboard.press("a");
+  await page.waitForFunction(
+    () => !document.getElementById("spawn-palette")?.classList.contains("hidden"),
+  );
+  const prePopulatedCount = await page.locator("#palette-results .palette-item").count();
+  assert.ok(prePopulatedCount >= 3, `Expected pre-populated Smart Spawn starter items, got ${prePopulatedCount}`);
+  await page.fill("#spawn-input", "P = 120 W");
+  await page.keyboard.press("Enter");
+  const smartCardInfo = await page.evaluate((prevIds) => {
+    const doc = window.__MANIFOLD__.engine.document();
+    const newId = Object.keys(doc.cards).find((id) => !prevIds.includes(id));
+    const card = newId ? doc.cards[newId] : null;
+    const snap = window.__MANIFOLD__.engine.evaluateActive();
+    return {
+      newId,
+      lines: card?.model?.tabs[0]?.lines ?? [],
+      pFormatted: newId ? snap.cards[newId]?.symbols?.P?.formatted : null,
+    };
+  }, cardsBeforeSpawn);
+  assert.ok(smartCardInfo.newId, "Expected Smart Spawn via plain 'a' to create a card");
+  assert.deepEqual(
+    smartCardInfo.lines,
+    ["P = 120 W"],
+    `Smart Spawn must create 'P = 120 W' (not 'value = = 120 W'), got: ${JSON.stringify(smartCardInfo.lines)}`,
+  );
+  assert.ok(smartCardInfo.pFormatted?.includes("120 W"), `Expected P = 120 W evaluated, got ${smartCardInfo.pFormatted}`);
+
+  // Add incompatible-unit equation `bad = 50 kg + 10 W` via floating bar `+ Eq` -> #status-errors + inline error
+  await page.click("#sel-add-line");
+  await page.waitForSelector("#inline-editor-host input");
+  await page.fill("#inline-editor-host input", "bad = 50 kg + 10 W");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(
+    () => !document.getElementById("status-errors")?.classList.contains("hidden"),
+  );
+  const errState = await page.evaluate((cid) => {
+    const snap = window.__MANIFOLD__.engine.evaluateActive();
+    const statusEl = document.getElementById("status-errors");
+    const cardErrors = Object.values(snap.cards[cid]?.errors ?? {});
+    return {
+      pillText: statusEl?.textContent?.trim() ?? "",
+      pillTitle: statusEl?.getAttribute("title") ?? "",
+      cardErrors,
+    };
+  }, smartCardInfo.newId);
+  assert.match(errState.pillText, /^1 error$/i, `Expected #status-errors pill '1 error', got '${errState.pillText}'`);
+  assert.ok(
+    errState.cardErrors.some((m) => /incompatible units/i.test(m)),
+    `Expected inline incompatible-units diagnostic, got: ${JSON.stringify(errState.cardErrors)}`,
+  );
+  assert.match(errState.pillTitle, /incompatible units/i, `Expected #status-errors tooltip to cite error, got: ${errState.pillTitle}`);
+
+  // Verify Canvas2D painted fail-tinted inline error bar pixels inside the card
+  const hasPaintedErrorPixels = await page.evaluate((cid) => {
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let redPixels = 0;
+    for (let i = 0; i < img.length; i += 16) {
+      const r = img[i], g = img[i + 1], b = img[i + 2];
+      if (r > 130 && r - g > 35 && r - b > 35) redPixels++;
+    }
+    return Boolean(cid) && redPixels > 25;
+  }, smartCardInfo.newId);
+  assert.equal(hasPaintedErrorPixels, true, "Expected inline error bar pixels rendered on Canvas2D");
+
+  // Clean up spawned card via Undo (add line + spawn) and verify #status-errors hides again
+  await page.click("#btn-undo");
+  await page.click("#btn-undo");
+  await page.waitForFunction(
+    () => document.getElementById("status-errors")?.classList.contains("hidden"),
+  );
+
+  // 18. Sweep Plot (P) on 120 VDC Power Bus (P_load = 31 kW) sweeps in kW (~17..45, NOT W)
+  const busSweep = await page.evaluate(() => {
+    const { engine } = window.__MANIFOLD__;
+    const sw = engine.sweep("bus", "P_load", 17.05, 44.95, 28, "kW");
+    const pNetEntry = Object.entries(sw.series).find(([k]) => k.endsWith("P_net"));
+    const ys = pNetEntry?.[1]?.kind === "axisSeries" ? pNetEntry[1].values : [];
+    return {
+      inputUnit: sw.inputUnit,
+      xFirst: sw.xValues[0],
+      xLast: sw.xValues[sw.xValues.length - 1],
+      yFirst: ys[0],
+      yLast: ys[ys.length - 1],
+    };
+  });
+  assert.equal(busSweep.inputUnit, "kW", `Expected sweep inputUnit 'kW', got '${busSweep.inputUnit}'`);
+  assert.ok(busSweep.xFirst > 15 && busSweep.xFirst < 19, `Expected xValues[0] near 17 kW, got ${busSweep.xFirst}`);
+  assert.ok(busSweep.xLast > 43 && busSweep.xLast < 47, `Expected xValues[last] near 45 kW, got ${busSweep.xLast}`);
+  assert.ok(
+    Math.abs(busSweep.yFirst - busSweep.yLast) > 20000,
+    `Expected P_net to swing by ~28 kW across 17..45 kW (not ~28 W), got delta=${Math.abs(busSweep.yFirst - busSweep.yLast)}`,
+  );
+  // Also exercise UI 'p' sweep plot toggle on 120 VDC Power Bus
+  await page.click("#btn-outliner");
+  await page.click('#outliner-body .rail-row:has-text("120 VDC Power Bus")');
+  await page.click("#btn-close-outliner");
+  await page.keyboard.press("p");
+  await page.keyboard.press("p");
+
+  // 19. Canonical JSON (.manifold.json) saveCanonicalJson() + loadArchive(TextEncoder.encode(json)) roundtrip
+  const canonicalRoundtrip = await page.evaluate(() => {
+    const { engine } = window.__MANIFOLD__;
+    const json = engine.saveCanonicalJson();
+    const parsed = JSON.parse(json);
+    const revBefore = engine.revision();
+    const cardCountBefore = Object.keys(engine.document().cards).length;
+    engine.loadArchive(new TextEncoder().encode(json));
+    const snapAfter = engine.evaluateActive();
+    return {
+      validJson: typeof json === "string" && (parsed.document?.id ?? parsed.id) === "lunar-south-pole",
+      revMatch: engine.revision() === revBefore,
+      cardCountMatch: Object.keys(engine.document().cards).length === cardCountBefore,
+      gates: `${snapAfter.passingGates}/${snapAfter.totalGates}`,
+    };
+  });
+  assert.equal(canonicalRoundtrip.validJson, true, "Expected canonical JSON export with workspace id");
+  assert.equal(canonicalRoundtrip.revMatch, true, "Canonical JSON reload must preserve revision");
+  assert.equal(canonicalRoundtrip.cardCountMatch, true, "Canonical JSON reload must preserve all cards");
+  assert.equal(canonicalRoundtrip.gates, "2/2", `Expected 2/2 gates after canonical JSON reload, got ${canonicalRoundtrip.gates}`);
+
+  // 20. evaluateSequenceStep("lunar-cycle", 3) preserves integrated state across steps 0..3 and reports 1/2 gates
+  const seqStepCheck = await page.evaluate(() => {
+    const { engine } = window.__MANIFOLD__;
+    // Add a transient integrator card using prev() to verify multi-step state integration across 0..3
+    const baseRev = engine.revision();
+    engine.dispatch({
+      expectedRevision: baseRev,
+      summary: "Add transient sequence integrator probe",
+      commands: [{
+        op: "addCard",
+        card: {
+          id: "seq-probe", name: "Seq Probe", revision: 0,
+          bounds: { x: 40, y: 520, width: 220, height: 100 },
+          planes: [{ visible: true, opacity: 1 }, { visible: true, opacity: 1 }, { visible: true, opacity: 1 }],
+          tags: ["scratch"], muted: false, count: 1, markup: [], metadata: {},
+          model: {
+            tabs: [{ id: "t", name: "T", fidelity: { kind: "equations" }, lines: ["n_steps = prev(n_steps, 0) + 1"] }],
+            activeTab: "t", symbols: {}, iterative: false,
+          },
+        },
+      }],
+    });
+    const step0 = engine.evaluateSequenceStep("lunar-cycle", 0);
+    const step3 = engine.evaluateSequenceStep("lunar-cycle", 3);
+    engine.undo();
+    return {
+      step0Gates: `${step0.passingGates}/${step0.totalGates}`,
+      step3Gates: `${step3.passingGates}/${step3.totalGates}`,
+      step0Integrated: step0.cards["seq-probe"]?.symbols?.n_steps?.value,
+      step3Integrated: step3.cards["seq-probe"]?.symbols?.n_steps?.value,
+      fspPoutStep3: step3.cards["fsp"]?.symbols?.P_out?.formatted ?? "",
+      busGatePass: step3.cards["bus"]?.gates?.[0]?.pass,
+    };
+  });
+  assert.equal(seqStepCheck.step0Gates, "2/2", `Expected step 0 to pass 2/2 gates, got ${seqStepCheck.step0Gates}`);
+  assert.equal(seqStepCheck.step3Gates, "1/2", `Expected step 3 (Eclipse N-1 Fault) to report 1/2 gates, got ${seqStepCheck.step3Gates}`);
+  assert.equal(seqStepCheck.step0Integrated?.value, 1, `Expected step 0 integrated count = 1, got ${JSON.stringify(seqStepCheck.step0Integrated)}`);
+  assert.equal(seqStepCheck.step3Integrated?.value, 4, `Expected step 3 integrated count = 4 (preserving state across steps 0..3), got ${JSON.stringify(seqStepCheck.step3Integrated)}`);
+  assert.ok(seqStepCheck.fspPoutStep3.startsWith("30 kW"), `Expected FSP N-1 output 30 kW at step 3, got ${seqStepCheck.fspPoutStep3}`);
+  assert.equal(seqStepCheck.busGatePass, false, "Expected Power Bus gate to fail at step 3 (Eclipse N-1 Fault)");
+
+  // 21. Actuator Drive: T_out formatted in Nm (NOT J) and K_t = 0.115 Nm/A with zero errors
+  await page.click("#btn-menu");
+  await page.click("#btn-actuator");
+  await page.waitForFunction(
+    () => window.__MANIFOLD__.engine.document().id === "actuator-drive",
+  );
+  const actuatorCheck = await page.evaluate(() => {
+    const snap = window.__MANIFOLD__.engine.evaluateActive();
+    const totalCardErrors = Object.values(snap.cards).reduce(
+      (n, ce) => n + Object.keys(ce.errors).length + (ce.status.state === "error" ? 1 : 0),
+      0,
+    );
+    return {
+      tOutFormatted: snap.cards["gearbox"]?.symbols?.T_out?.formatted ?? "",
+      ktError: snap.cards["motor"]?.symbols?.K_t?.error ?? null,
+      ktFormatted: snap.cards["motor"]?.symbols?.K_t?.formatted ?? "",
+      totalCardErrors,
+      caseErrors: Object.keys(snap.caseErrors).length,
+      statusErrorsHidden: document.getElementById("status-errors")?.classList.contains("hidden"),
+    };
+  });
+  assert.ok(
+    actuatorCheck.tOutFormatted.includes("Nm") && !/\bJ\b/.test(actuatorCheck.tOutFormatted),
+    `Expected Actuator Drive T_out formatted in Nm (not J), got '${actuatorCheck.tOutFormatted}'`,
+  );
+  assert.equal(actuatorCheck.ktError, null, `Expected K_t = 0.115 Nm/A with zero error, got: ${actuatorCheck.ktError}`);
+  assert.ok(actuatorCheck.ktFormatted.length > 0, "Expected K_t to evaluate cleanly");
+  assert.equal(actuatorCheck.totalCardErrors, 0, `Expected 0 card errors in Actuator Drive, got ${actuatorCheck.totalCardErrors}`);
+  assert.equal(actuatorCheck.caseErrors, 0, `Expected 0 case errors in Actuator Drive, got ${actuatorCheck.caseErrors}`);
+  assert.equal(actuatorCheck.statusErrorsHidden, true, "Expected #status-errors hidden in Actuator Drive");
+
   assert.deepEqual(errors, [], `Unexpected browser errors: ${errors.join("; ")}`);
 
-  console.log("web/tests/e2e.mjs: ok (Chromium + WASM Lunar Base + Explore 3-Tab, View Cards, Sequence Waveform & Back-Solve verified)");
+  console.log("web/tests/e2e.mjs: ok (Chromium + WASM Lunar Base, Actuator Nm, Diagnostics, Smart Spawn, Sweep kW, Canonical JSON & Sequence Integration verified)");
 } finally {
   if (browser) await browser.close();
   server.kill("SIGTERM");

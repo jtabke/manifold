@@ -217,7 +217,7 @@ export function initHud(state: AppState): HudController {
     const steps = kase.kind.steps;
     seqStepIdx = ((idx % steps.length) + steps.length) % steps.length;
     state.activeSeqStepIndex = seqStepIdx;
-    state.activeSeqStepCaseId = kase.id;
+    state.activeSeqStepCaseId = steps[seqStepIdx].caseId;
     const prevSnap = state.snap;
     const nextSnap = seqStepSnaps.length === steps.length ? seqStepSnaps[seqStepIdx] : state.engine.evaluateSequenceStep(kase.id, seqStepIdx);
     const now = performance.now();

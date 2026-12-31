@@ -72,7 +72,7 @@ export function drawCardSweepPlot(ctx: CanvasRenderingContext2D, rect: Rect, plo
   const spanX = Math.max(plot.maxX - plot.minX, 1e-18), spanY = Math.max(maxY - minY, 1e-18);
   const mapX = (vx: number) => px0 + ((vx - plot.minX) / spanX) * pw;
   const mapY = (vy: number) => py0 + ph - ((vy - minY) / spanY) * ph;
-  const fmtY = (v: number) => fmtValUnit(v, plot.outputUnit ?? "");
+  const fmtY = (v: number) => fmtDisplayValUnit(v, plot.outputUnit ?? "");
 
   ctx.strokeStyle = t.plotGrid; ctx.lineWidth = 1; ctx.beginPath();
   ctx.moveTo(px0, py0); ctx.lineTo(px0, py0 + ph); ctx.moveTo(px0, py0 + ph * 0.5); ctx.lineTo(px0 + pw, py0 + ph * 0.5);
@@ -186,8 +186,9 @@ export function drawXrayPopover(
   const pw = Math.min(312, viewW - 24), innerW = pw - 20;
   ctx.save(); ctx.font = FONT_MONO;
   const eqLines = wrapTextLines(ctx, rawEq, innerW, 4);
+  const stdUnit = card.model?.symbols[target.symbol]?.unit || (se.value.kind === "ensemble" ? se.value.unit : "");
   const evalLines = se.value.kind === "ensemble" && se.value.stdDev && se.value.stdDev > 0
-    ? [se.formatted, `±3σ = ±${fmtDisplayValUnit(3 * se.value.stdDev, se.value.unit)}`] : [se.formatted];
+    ? [se.formatted, `±3σ = ±${fmtDisplayValUnit(3 * se.value.stdDev, stdUnit)}`] : [se.formatted];
 
   const rhsIds = new Set<string>(), linkedSyms = new Set<string>(), inputs: string[] = [];
   for (const m of splitInlineComment(rawEq)[0].split(/(?::=|=)/).slice(1).join("=").replace(/"[^"]*"/g, " ").matchAll(/\b([A-Za-z_][A-Za-z_0-9]*)\b/g)) {

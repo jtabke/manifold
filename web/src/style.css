@@ -52,7 +52,7 @@ html, body, #app { margin: 0; padding: 0; width: 100%; height: 100%; overflow: h
 .hud-group, .hud-foot-left, .hud-foot-right, .sequence-bar { backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
 .popover, .side-rail, .tool-dock, .drawer { backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
 .doc-chip, .ctx-header, .csv-title, .pareto-arch, .pareto-desc, .map2d-readout-row > span:first-child, .map2d-binding, .stress-culprit, .cal-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hud-group { display: flex; align-items: center; gap: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 3px 6px; box-shadow: var(--shadow-sm); pointer-events: auto; min-height: 34px; white-space: nowrap; }
+.hud-group { position: relative; display: flex; align-items: center; gap: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 3px 6px; box-shadow: var(--shadow-sm); pointer-events: auto; min-height: 34px; white-space: nowrap; }
 .hud-sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; flex-shrink: 0; }
 .brand-btn { font-weight: 700; gap: 6px; padding: 4px 7px; }
 .brand-name { font-size: 10.5px; letter-spacing: 0.08em; }
@@ -83,7 +83,8 @@ button svg { display: block; flex-shrink: 0; }
 .case-dot.neutral { background: #94a3b8; }
 .daemon-beacon { font-family: var(--font-mono); font-size: 10.5px; border-color: rgba(34, 197, 94, 0.3); background: rgba(34, 197, 94, 0.1); }
 .beacon-dot { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 6px #22c55e; }
-.blink-tag { background: var(--amber); color: #111; font-weight: 700; font-size: 10px; padding: 2px 7px; border-radius: 5px; letter-spacing: 0.05em; white-space: nowrap; }
+.blink-tag { position: absolute; top: calc(100% + 6px); right: 0; background: #fef3c7; color: #92400e; border: 1px solid rgba(180, 83, 9, 0.4); box-shadow: var(--shadow-sm); font-weight: 700; font-size: 10px; padding: 3px 8px; border-radius: 6px; letter-spacing: 0.04em; white-space: nowrap; pointer-events: none; }
+:root[data-theme="dark"] .blink-tag { background: var(--amber); color: #111214; border-color: rgba(0, 0, 0, 0.22); }
 /* POPOVERS & MENUS */ .popover { position: fixed; background: var(--surface); border: 1px solid var(--border); border-radius: 11px; box-shadow: var(--shadow-lg); z-index: 45; }
 .menu-popover { top: 50px; left: 12px; width: 224px; padding: 5px; display: flex; flex-direction: column; gap: 2px; }
 .menu-item { appearance: none; display: flex; align-items: center; justify-content: space-between; width: 100%; border: none; background: transparent; color: var(--ink); font-family: var(--font-sans); font-size: 12px; font-weight: 500; letter-spacing: -0.005em; padding: 6px 10px; border-radius: 6px; cursor: pointer; text-align: left; transition: background 90ms, color 90ms; }
