@@ -33,6 +33,23 @@ const togglePanel = (id: string, onOpen: () => void) => {
   if (!panel.classList.contains("hidden")) onOpen();
 };
 
+export function runPluginCard(state: AppState, cardId: string): void {
+  if (state.daemonBridge) void state.daemonBridge.runPluginCard(cardId);
+  else state.showToast("Connect to manifoldd (--plugins) to execute out-of-process compute plugins");
+}
+
+export function addCsvCard(state: AppState, hud: HudController, pos?: { x: number; y: number }): void {
+  const c = pos ?? state.screenToWorld(state.canvas.clientWidth * 0.5, state.canvas.clientHeight * 0.5);
+  const starterCsv = "item,val,rate\nA,1.0,10\nB,1.5,15\n";
+  const hash = state.engine.putAsset(new TextEncoder().encode(starterCsv), "text/csv", "Catalog.csv");
+  const res = state.commit([
+    { op: "addCard", alias: "csv_card", card: makeCard("", "Catalog", { x: c.x - 130, y: c.y - 60, width: 260 }, ["x = lookup(\"Catalog\", \"A\", \"val\")"], { tags: ["data"] }) },
+    { op: "setCardData", cardId: "$csv_card", data: { asset: hash, columns: [{ name: "item", unit: null }, { name: "val", unit: null }, { name: "rate", unit: null }], inlineCsv: starterCsv, keyColumn: "item" } },
+  ], "Add CSV Catalog Card");
+  const newId = res.aliases["csv_card"];
+  if (newId) { state.selectCard(newId); hud.openCsvEditor(newId); }
+}
+
 export function addSankeyCard(state: AppState, hud: HudController, pos?: { x: number; y: number }): void {
   let x: number, y: number;
   if (pos) { x = pos.x - 170; y = pos.y - 105; }
@@ -71,6 +88,7 @@ export const ACTIONS: ActionDef[] = [
   act("explore-map2d", "Explore: 2D Feasible Map", () => openExploreDrawer("map2d"), { keywords: "2d map feasible region contour envelope explore" }),
   act("explore-stress", "Explore: Adversarial Stress Test", () => openExploreDrawer("stress"), { keywords: "stress adversarial wcca n-1 spof break fault explore" }),
   act("explore-calibrate", "Explore: Calibrate to Bench", () => openExploreDrawer("calibrate"), { keywords: "calibrate bench telemetry fit residual levenberg marquardt explore" }),
+  act("add-csv-card", "Add CSV Catalog Card", (s, h) => addCsvCard(s, h), { keywords: "csv table catalog lookup data sheet" }),
   act("add-sankey-card", "Add Flow / Budget Sankey Card", (s, h) => addSankeyCard(s, h), { keywords: "sankey flow budget view diagram chart rollup" }),
   act("auto-organize", "Auto-Organize Layout by Signal Flow", (s) => s.organizeLayout(), { shortcut: "Shift+L", keywords: "layout tidy clean arrange sort align desktop subsystem" }),
   act("toggle-minimap", "Toggle Canvas Minimap", (s, h) => { s.showMinimap = !s.showMinimap; h.renderHud(); s.scheduleDraw(); }, { keywords: "overview map radar navigation" }),

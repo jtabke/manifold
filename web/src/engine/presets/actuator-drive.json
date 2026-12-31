@@ -404,7 +404,7 @@
               "kind": "equations"
             },
             "lines": [
-              "K_t = 0.115 Nm / (1 A)",
+              "K_t = 0.115 Nm/A",
               "R_w = 0.18 ± 0.02 ohm",
               "T_motor = K_t * I_rms",
               "P_cu = 1.5 * I_rms^2 * R_w",
@@ -416,6 +416,11 @@
         "symbols": {
           "I_rms": {
             "unit": "A",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "T_motor": {
+            "unit": "Nm",
             "scaleBy": "none",
             "lock": "tunable"
           },
@@ -483,6 +488,11 @@
         "activeTab": "hd-100",
         "symbols": {
           "T_motor": {
+            "unit": "Nm",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "T_out": {
             "unit": "Nm",
             "scaleBy": "none",
             "lock": "tunable"

@@ -1,27 +1,16 @@
+import type { RegisteredPluginInfo } from "../engine/client.ts";
 import type { MultiplicityScale, RollupKind, SymbolMeta } from "../engine/generated/index.ts";
-import {
-  activeTabOf,
-  addCardLine,
-  cardsByTag,
-  el,
-  escapeHtml,
-  makeCard,
-  makeCase,
-  muteCards,
-  parseAssignSym,
-  pointInRect,
-  uniqueCaseId,
-  type AppState,
-} from "../state.ts";
+import { activeTabOf, addCardLine, cardsByTag, el, escapeHtml, makeCard, makeCase, muteCards, parseAssignSym, pointInRect, uniqueCaseId, type AppState } from "../state.ts";
 import { shortModuleName } from "../viewport/mathFormat.ts";
 import { THEME_LIST, subsystemAccent } from "../viewport/theme.ts";
-import { ACTIONS, addSankeyCard } from "./actions.ts";
+import { ACTIONS, addSankeyCard, runPluginCard } from "./actions.ts";
 import type { HudController } from "./hud.ts";
 
 export interface ContextMenuItem {
   kind: "item";
   label: string;
   shortcut?: string;
+  shortcutSvg?: string;
   danger?: boolean;
   checked?: boolean;
   dotColor?: string;
@@ -30,56 +19,43 @@ export interface ContextMenuItem {
   onClick?: () => void;
 }
 
-export interface ContextIconAction {
-  title: string;
-  svg: string;
-  danger?: boolean;
-  active?: boolean;
-  onClick: () => void;
-}
+export interface ContextIconAction { title: string; svg: string; danger?: boolean; active?: boolean; onClick: () => void; }
 
 export type ContextMenuEntry =
   | ContextMenuItem
-  | { kind: "header"; text: string }
+  | { kind: "header"; text: string; sym?: string }
+  | { kind: "error"; text: string }
   | { kind: "icons"; items: ContextIconAction[] }
   | "sep";
 
-const item = (
-  label: string,
-  onClick?: () => void,
-  opts?: Omit<ContextMenuItem, "kind" | "label" | "onClick">,
-): ContextMenuItem => ({ kind: "item", label, ...(onClick ? { onClick } : {}), ...opts });
-
-const hdr = (text: string): ContextMenuEntry => ({ kind: "header", text });
-
+const item = (label: string, onClick?: () => void, opts?: Omit<ContextMenuItem, "kind" | "label" | "onClick">): ContextMenuItem =>
+  ({ kind: "item", label, ...(onClick ? { onClick } : {}), ...opts });
+const hdr = (text: string, sym?: string): ContextMenuEntry => ({ kind: "header", text, ...(sym ? { sym } : {}) });
+const errBanner = (text: string): ContextMenuEntry => ({ kind: "error", text });
 const actionItem = (id: string, state: AppState, hud: HudController, label?: string): ContextMenuItem => {
   const act = ACTIONS.find((a) => a.id === id)!;
   return item(label ?? act.label, () => act.run(state, hud), act.shortcut ? { shortcut: act.shortcut } : undefined);
 };
-
-const metaSubmenu = <T>(
-  title: string,
-  options: readonly [T, string][],
-  active: T,
-  onPick: (v: T, lbl: string) => void,
-): ContextMenuItem =>
-  item(title, undefined, {
-    submenu: options.map(([v, lbl]) => item(`${active === v ? "✓ " : ""}${lbl}`, () => onPick(v, lbl))),
-  });
-
+const metaSubmenu = <T>(title: string, options: readonly [T, string][], active: T, onPick: (v: T, lbl: string) => void): ContextMenuItem =>
+  item(title, undefined, { submenu: options.map(([v, lbl]) => item(`${active === v ? "✓ " : ""}${lbl}`, () => onPick(v, lbl))) });
 const backSolveAllItem = (state: AppState): ContextMenuItem =>
-  item("Back-Solve All Failing Gates…", () => {
-    if (!state.previewBackSolve()) state.showToast("Back-Solve: all gates passing or no tunable knobs found");
-  });
+  item("Back-Solve All Failing Gates…", () => { if (!state.previewBackSolve()) state.showToast("Back-Solve: all gates passing or no tunable knobs found"); });
 
 const ICON_PLOT = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 13.5H13.5M3.5 11L6.5 7.5L9.5 9L13 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ICON_MUTE = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 2.5L13.5 13.5M6.5 4.2A5.5 5.5 0 0 1 13.5 8c-.6 1.2-1.5 2.1-2.5 2.7M9.5 11.8A5.5 5.5 0 0 1 2.5 8c.6-1.2 1.5-2.1 2.5-2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
 const ICON_DUP = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" stroke="currentColor" stroke-width="1.4"/></svg>`;
 const ICON_DEL = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 4.5H13M6 4.5V3h4v1.5M5 4.5L5.5 13h5L11 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ICON_LOCK = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+
+const pluginMenuItem = (p: RegisteredPluginInfo, attach: (id: string) => void): ContextMenuItem => {
+  const ins = p.inputs.map((x) => x.name).join(","), outs = p.outputs.map((x) => x.name).join(",");
+  return item(p.name || p.id, () => attach(p.id), ins || outs ? { shortcut: `${ins || "∅"}→${outs || "∅"}` } : undefined);
+};
 
 const ROLLUP_OPTS: readonly [RollupKind | null, string][] = [[null, "None"], ["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
 const SCALE_OPTS: readonly [MultiplicityScale, string][] = [["none", "None"], ["installedCount", "Installed Count"], ["activeCount", "Active Count"]];
 const BUS_OPTS: readonly [RollupKind, string][] = [["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
+const ERR_LINK_STATUS = new Set(["error", "cycle", "unit-mismatch", "missing-source"]);
 
 let activeKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 function detachMenuKeys(): void {
@@ -92,18 +68,21 @@ function buildMenuContainer(container: HTMLElement, entries: ContextMenuEntry[],
   const focusables: HTMLButtonElement[] = [];
   for (const entry of entries) {
     if (entry === "sep") { container.appendChild(el("div", "menu-sep")); continue; }
-    if (entry.kind === "header") { container.appendChild(el("div", "ctx-header", entry.text)); continue; }
+    if (entry.kind === "header") {
+      const h = el("div", "ctx-header");
+      h.innerHTML = entry.sym ? `${escapeHtml(entry.text)}<span class="ctx-sym">${escapeHtml(entry.sym)}</span>` : escapeHtml(entry.text);
+      container.appendChild(h); continue;
+    }
+    if (entry.kind === "error") { container.appendChild(el("div", "ctx-error-banner", entry.text)); continue; }
     if (entry.kind === "icons") {
       const strip = el("div", "ctx-icon-strip");
       for (const act of entry.items) {
         const b = el("button", `ctx-icon-btn${act.danger ? " danger" : ""}${act.active ? " active" : ""}`);
-        b.title = act.title;
-        b.innerHTML = act.svg;
+        b.title = act.title; b.innerHTML = act.svg;
         b.onclick = () => { closeMenu(); act.onClick(); };
         strip.appendChild(b);
       }
-      container.appendChild(strip);
-      continue;
+      container.appendChild(strip); continue;
     }
 
     const rowWrap = el("div", "ctx-row-wrap");
@@ -113,6 +92,7 @@ function buildMenuContainer(container: HTMLElement, entries: ContextMenuEntry[],
       : entry.dotColor ? `<span class="case-dot" style="background:${entry.dotColor}"></span>` : "";
     const rightSuffix = entry.submenu ? `<span class="ctx-arrow">▸</span>`
       : entry.checked ? `<span class="ctx-check">✓</span>`
+      : entry.shortcutSvg ? `<span class="menu-shortcut">${entry.shortcutSvg}</span>`
       : entry.shortcut ? `<span class="menu-shortcut">${escapeHtml(entry.shortcut)}</span>` : "";
     btn.innerHTML = `<span class="ctx-label">${leftPrefix}${escapeHtml(entry.label)}</span>${rightSuffix}`;
     rowWrap.appendChild(btn);
@@ -177,49 +157,25 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
       const cards = cardsByTag(state.doc, tag);
       const ids = cards.map((c) => c.id);
       if (ids.length === 0) break;
-      const allMuted = cards.every((c) => c.muted);
-      const failingCard = cards.find((c) => state.snap.cards[c.id]?.gates.some((g) => !g.pass));
+      const allMuted = cards.every((c) => c.muted), failingCard = cards.find((c) => state.snap.cards[c.id]?.gates.some((g) => !g.pass));
       const outgoingLinks = Object.values(state.doc.links).filter((l) => ids.includes(l.from.cardId) && !ids.includes(l.to.cardId));
-
-      state.selectedCardIds = new Set(ids);
-      state.selectedLinkId = null;
-      state.scheduleDraw();
-
+      state.selectedCardIds = new Set(ids); state.selectedLinkId = null; state.scheduleDraw();
       const entries: ContextMenuEntry[] = [
         hdr(`SUBSYSTEM · ${tag.toUpperCase()} (${ids.length})`),
         item("Zoom Into Subsystem", () => state.fitCameraToCards(ids), { shortcut: "F" }),
-        item(allMuted ? "Restore Subsystem" : "Shed / Mute Subsystem", () => {
-          const muted = muteCards(state, ids, `${!allMuted ? "Shed" : "Restore"} ${tag.toUpperCase()}`);
-          state.showToast(`${muted ? "Shed" : "Restored"} ${tag.toUpperCase()}`);
-        }, { shortcut: "M" }),
+        item(allMuted ? "Restore Subsystem" : "Shed / Mute Subsystem", () => state.showToast(`${muteCards(state, ids, `${!allMuted ? "Shed" : "Restore"} ${tag.toUpperCase()}`) ? "Shed" : "Restored"} ${tag.toUpperCase()}`), { shortcut: "M" }),
         item("Organize Subsystem", () => state.organizeLayout(ids), { shortcut: "Shift+L" }),
         "sep",
-      ];
-      if (failingCard) {
-        entries.push(item(`Inspect Failing (${shortModuleName(failingCard.name)})`, () => { state.selectCard(failingCard.id, true); hud.renderHud(); }));
-      }
-      if (outgoingLinks.length > 0) {
-        const outMuted = outgoingLinks.every((l) => l.muted);
-        entries.push(item(outMuted ? "Restore Outgoing Flows" : `Isolate (Mute ${outgoingLinks.length} Outgoing)`, () => {
-          state.commit(
-            outgoingLinks.map((l) => ({ op: "setLinkMuted" as const, linkId: l.id, muted: !outMuted })),
-            `${!outMuted ? "Mute" : "Restore"} outgoing flows from ${tag.toUpperCase()}`,
-          );
-        }));
-      }
-      entries.push(
+        ...(failingCard ? [item(`Inspect Failing (${shortModuleName(failingCard.name)})`, () => { state.selectCard(failingCard.id, true); hud.renderHud(); })] : []),
+        ...(outgoingLinks.length ? [(() => { const outMuted = outgoingLinks.every((l) => l.muted); return item(outMuted ? "Restore Outgoing Flows" : `Isolate (Mute ${outgoingLinks.length} Outgoing)`, () => state.commit(outgoingLinks.map((l) => ({ op: "setLinkMuted" as const, linkId: l.id, muted: !outMuted })), `${!outMuted ? "Mute" : "Restore"} outgoing flows`)); })()] : []),
         item("Fork Case from Current State", () => {
-          const id = uniqueCaseId(state.doc, "case");
-          const name = `${tag.toUpperCase()} Trade ${id.slice(5)}`;
-          state.commit([{ op: "upsertCase", case: makeCase(id, name) }, { op: "setActiveCases", caseIds: [id] }], `Fork Case ${tag.toUpperCase()} Trade`);
+          const id = uniqueCaseId(state.doc, "case"), name = `${tag.toUpperCase()} Trade ${id.slice(5)}`;
+          state.commit([{ op: "upsertCase", case: makeCase(id, name) }, { op: "setActiveCases", caseIds: [id] }], `Fork Case ${name}`);
           state.showToast(`Forked Case: ${name}`);
         }),
         "sep",
-        item(`Delete ${tag.toUpperCase()} (${ids.length} cards)`, () => {
-          state.selectedCardIds.clear();
-          state.commit([{ op: "deleteCards", cardIds: ids }], `Delete subsystem ${tag}`);
-        }, { danger: true }),
-      );
+        item(`Delete ${tag.toUpperCase()} (${ids.length} cards)`, () => { state.selectedCardIds.clear(); state.commit([{ op: "deleteCards", cardIds: ids }], `Delete subsystem ${tag}`); }, { danger: true }),
+      ];
       showContextMenu(state, e.clientX, e.clientY, entries);
       return;
     }
@@ -231,27 +187,20 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
     if (r.kind === "link" && r.linkId && pointInRect(world.x, world.y, r.rect)) {
       const link = state.doc.links[r.linkId];
       if (!link) break;
-      state.selectedLinkId = link.id;
-      state.selectedCardIds.clear();
-      state.scheduleDraw();
+      state.selectedLinkId = link.id; state.selectedCardIds.clear(); state.scheduleDraw();
+      const le = state.snap.links.find((l) => l.linkId === link.id);
       const linkEntries: ContextMenuEntry[] = [hdr("LINK")];
+      if (le && ERR_LINK_STATUS.has(le.status)) linkEntries.push(errBanner(le.message || `Link ${le.status}`));
       if (link.kind.type === "provenance" && state.snap.staleLinks.some((s) => s.linkId === link.id)) {
-        const intent = link.kind.intent;
         linkEntries.push(item("Verify & Re-pin Provenance", () => {
-          state.commit([
-            { op: "deleteLinks", linkIds: [link.id] },
-            { op: "addLink", link: { ...link, kind: { type: "provenance", pinnedRevision: state.doc.revision, intent } } },
-          ], "Verify & re-pin provenance link");
+          state.commit([{ op: "updateLink", linkId: link.id, pinnedRevision: state.doc.revision }], "Verify & re-pin provenance link");
           state.showToast("Provenance verified & re-pinned");
         }));
       }
       linkEntries.push(
         item(link.muted ? "Unmute Link" : "Mute Link", () => state.commit([{ op: "setLinkMuted", linkId: link.id, muted: !link.muted }]), { shortcut: "M" }),
         "sep",
-        item("Delete Link", () => {
-          state.selectedLinkId = null;
-          state.commit([{ op: "deleteLinks", linkIds: [link.id] }], "Delete link");
-        }, { shortcut: "Del", danger: true }),
+        item("Delete Link", () => { state.selectedLinkId = null; state.commit([{ op: "deleteLinks", linkIds: [link.id] }], "Delete link"); }, { shortcut: "Del", danger: true }),
       );
       showContextMenu(state, e.clientX, e.clientY, linkEntries);
       return;
@@ -270,58 +219,45 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
       kind: "icons",
       items: [
         { title: state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot (P)" : "Toggle Sweep Plot (P)", svg: ICON_PLOT, active: state.plotEnabledCards.has(cardId), onClick: () => state.toggleCardPlot(cardId) },
-        { title: card.muted ? "Unmute Card (M)" : "Mute Card (M)", svg: ICON_MUTE, active: card.muted, onClick: () => state.commit([{ op: "setMuted", cardId, muted: !card.muted }]) },
+        { title: card.muted ? "Unmute Card (M)" : "Mute Card (M)", svg: ICON_MUTE, active: card.muted, onClick: () => muteCards(state, [cardId]) },
         { title: "Duplicate Card (⌘D)", svg: ICON_DUP, onClick: () => hud.duplicateSelectedCards() },
-        {
-          title: "Delete Card (Del)", svg: ICON_DEL, danger: true,
-          onClick: () => {
-            const ids = Array.from(state.selectedCardIds); state.selectedCardIds.clear(); state.impact = null;
-            state.commit([{ op: "deleteCards", cardIds: ids }], "Delete card(s)");
-          },
-        },
+        { title: "Delete Card (Del)", svg: ICON_DEL, danger: true, onClick: () => { const ids = Array.from(state.selectedCardIds); state.selectedCardIds.clear(); state.impact = null; state.commit([{ op: "deleteCards", cardIds: ids }], "Delete card(s)"); } },
       ],
     }];
 
-    // Scoped Gate or Equation Row actions
-    const gateHit = state.hitRegions.find(
-      (r) => r.cardId === cardId && r.kind === "gate" && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect),
-    );
+    const gateHit = state.hitRegions.find((r) => r.cardId === cardId && r.kind === "gate" && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect));
     if (gateHit?.lineIndex !== undefined) {
-      entries.push(
-        hdr("GATE"),
-        item("Back-Solve Gate (Multi-Knob)", () => {
-          if (!state.previewBackSolve({ gateCardId: cardId, gateLineIndex: gateHit.lineIndex! })) {
-            state.showToast("Back-Solve: no tunable upstream knobs found for this gate");
-          }
-        }),
-        "sep",
-      );
+      entries.push(hdr("GATE"), item("Back-Solve Gate (Multi-Knob)", () => { if (!state.previewBackSolve({ gateCardId: cardId, gateLineIndex: gateHit.lineIndex! })) state.showToast("Back-Solve: no tunable upstream knobs found"); }), "sep");
     }
 
     const lineHit = state.hitRegions.find(
-      (r) => r.cardId === cardId && (r.kind === "line" || r.kind === "scrub") && r.tabId && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect),
+      (r) => r.cardId === cardId && (r.kind === "line" || r.kind === "scrub" || r.kind === "errorRow") && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect),
     );
-    if (lineHit?.tabId && lineHit.lineIndex !== undefined) {
-      const tab = card.model?.tabs.find((t) => t.id === lineHit.tabId);
-      const rawLine = tab?.lines[lineHit.lineIndex] ?? "";
-      const sym = parseAssignSym(rawLine);
+    const activeTab = activeTabOf(card, state.snap.cards[cardId]);
+    if (lineHit?.lineIndex !== undefined) {
+      const tab = (lineHit.tabId ? card.model?.tabs.find((t) => t.id === lineHit.tabId) : undefined) ?? activeTab;
+      const rawLine = tab?.lines[lineHit.lineIndex] ?? "", sym = parseAssignSym(rawLine);
+      const rowErr = state.snap.cards[cardId]?.errors[lineHit.lineIndex];
       if (tab) {
-        entries.push(
-          hdr(sym ? `EQUATION · ${sym}` : "EQUATION"),
-          item("Edit Equation…", () => {
-            hud.openTransientInput(lineHit.rect, rawLine, (val) => {
-              const next = [...tab.lines];
-              if (!val.trim()) next.splice(lineHit.lineIndex!, 1);
-              else next[lineHit.lineIndex!] = val.trim();
-              state.commit([{ op: "patchTabLines", cardId, tabId: tab.id, lines: next }], `Edit line on ${card.name}`);
-            }, { autocomplete: true });
-          }, { shortcut: "2× Click" }),
-        );
+        entries.push(hdr(sym ? "EQUATION · " : "EQUATION", sym));
+        if (rowErr) entries.push(errBanner(rowErr));
+        entries.push(item("Edit Equation…", () => {
+          hud.openTransientInput(lineHit.rect, rawLine, (val) => {
+            const next = [...tab.lines];
+            if (!val.trim()) next.splice(lineHit.lineIndex!, 1); else next[lineHit.lineIndex!] = val.trim();
+            state.commit([{ op: "patchTabLines", cardId, tabId: tab.id, lines: next }], `Edit line on ${card.name}`);
+          }, { autocomplete: true });
+        }, { shortcut: "2× Click" }));
         if (sym && card.model) {
+          entries.push(item("Rename Symbol…", () => {
+            hud.openTransientInput(lineHit.rect, sym, (val) => {
+              const nextName = val.trim();
+              if (nextName && nextName !== sym) state.commit([{ op: "renameSymbol", cardId, oldName: sym, newName: nextName }], `Rename ${sym} → ${nextName}`);
+            });
+          }));
           const activeCase = state.getNonNominalCase();
-          if (activeCase) {
-            const ovKey = `${cardId}.${sym}`, curOv = activeCase.overrides[ovKey];
-            const eqIdx = rawLine.indexOf("=");
+          if (activeCase && activeCase.kind.kind === "overlay") {
+            const ovKey = `${cardId}.${sym}`, curOv = activeCase.overrides[ovKey], eqIdx = rawLine.indexOf("=");
             const defaultRhs = curOv ?? (eqIdx >= 0 ? rawLine.slice(eqIdx + 1).trim() : "");
             entries.push(item(`Override in ${activeCase.name}…`, () => {
               hud.openTransientInput(lineHit.rect, defaultRhs, (val) => {
@@ -338,8 +274,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
               }));
             }
           }
-          const meta = card.model.symbols[sym];
-          const baseMeta: SymbolMeta = meta ?? { scaleBy: "none", lock: "tunable" };
+          const meta = card.model.symbols[sym], baseMeta: SymbolMeta = meta ?? { scaleBy: "none", lock: "tunable" };
           const patchMeta = (patch: Partial<SymbolMeta>, desc: string) =>
             state.commit([{ op: "setSymbolMeta", cardId, symbol: sym, meta: { ...baseMeta, ...patch } }], `${desc} ${sym}`);
           const isSacred = meta?.lock === "sacred";
@@ -349,7 +284,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
             metaSubmenu("Bus Op", BUS_OPTS, meta?.busOp ?? "sum", (v, lbl) => patchMeta({ busOp: v }, `Set busOp ${lbl}`)),
             item(isSacred ? `Unlock ${sym}` : `Lock ${sym} as Sacred`, () => {
               patchMeta({ lock: isSacred ? "tunable" : "sacred" }, isSacred ? "Unlock" : "Lock");
-            }, { shortcut: "🔒" }),
+            }, { shortcutSvg: ICON_LOCK }),
           );
         }
         entries.push(
@@ -362,113 +297,85 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
       }
     }
 
+    const tabHit = state.hitRegions.find((r) => r.cardId === cardId && r.kind === "tab" && r.tabId && pointInRect(world.x, world.y, r.rect));
+    const targetTab = (tabHit?.tabId ? card.model?.tabs.find((t) => t.id === tabHit.tabId) : undefined) ?? activeTab;
+    if (tabHit && targetTab && card.model) {
+      entries.push(
+        hdr("TAB · ", targetTab.name),
+        item("Rename Tab…", () => hud.openTransientInput(tabHit.rect, targetTab.name, (val) => {
+          if (val.trim()) state.commit([{ op: "upsertTab", cardId, activate: targetTab.id === activeTab?.id, tab: { ...targetTab, name: val.trim() } }], `Rename tab ${targetTab.name}`);
+        })),
+        ...(card.model.tabs.length > 1 ? [item("Remove Tab", () => state.commit([{ op: "removeTab", cardId, tabId: targetTab.id }], `Remove tab ${targetTab.name}`), { danger: true })] : []),
+        "sep",
+      );
+    }
+
     const multiCount = state.selectedCardIds.size;
-    entries.push(hdr(multiCount > 1 ? `${multiCount} CARDS SELECTED` : `CARD · ${card.name}`));
+    entries.push(hdr(multiCount > 1 ? `${multiCount} CARDS SELECTED` : "CARD · ", multiCount > 1 ? undefined : card.name));
+    const cardStatus = state.snap.cards[cardId]?.status;
+    if (cardStatus?.state === "error") entries.push(errBanner(cardStatus.message));
 
     if (multiCount > 1) {
       entries.push(item("Group into Subsystem Chip", () => state.groupSelectionIntoChip()));
       if (multiCount === 2) {
         const [aId, bId] = Array.from(state.selectedCardIds);
         entries.push(item("Pin Provenance to Selected", () => {
-          state.commit([{
-            op: "addLink",
-            link: {
-              id: "", muted: false, waypoints: [],
-              from: { anchor: "card", cardId: aId }, to: { anchor: "card", cardId: bId },
-              kind: { type: "provenance", pinnedRevision: state.doc.revision, intent: "Cited from source" },
-            },
-          }], "Pin Provenance link");
+          state.commit([{ op: "addLink", link: { id: "", muted: false, waypoints: [], from: { anchor: "card", cardId: aId }, to: { anchor: "card", cardId: bId }, kind: { type: "provenance", pinnedRevision: state.doc.revision, intent: "Cited from source" } } }], "Pin Provenance link");
           state.showToast("Pinned provenance link between selected cards");
         }));
       }
     } else {
       if (Object.values(state.doc.cards).some((c) => c.parentId === cardId)) {
-        entries.push(item(
-          state.collapsedParents.has(cardId) ? "Expand Subsystem" : "Collapse Subsystem",
-          () => state.toggleCollapseParent(cardId),
-          { shortcut: "2× Click" },
-        ));
+        entries.push(item(state.collapsedParents.has(cardId) ? "Expand Subsystem" : "Collapse Subsystem", () => state.toggleCollapseParent(cardId), { shortcut: "2× Click" }));
       }
       if (card.visual?.type === "media") {
-        entries.push(item("Crop Datasheet Region…", () => {
-          state.cropCardId = cardId; state.cropDragRect = null;
-          state.showToast("Drag a crop box on the image · Esc to cancel", 3600);
-          state.scheduleDraw();
-        }));
+        entries.push(item("Crop Datasheet Region…", () => { state.cropCardId = cardId; state.cropDragRect = null; state.showToast("Drag a crop box on the image · Esc to cancel", 3600); state.scheduleDraw(); }));
       }
-      entries.push(item("Pin Provenance Link (Shift+Drag)", () => {
-        state.activeTool = "link"; state.inkMode = false; hud.renderHud();
-        state.showToast("Hold Shift while dragging a wire to create a Provenance link", 3200);
-      }));
+      entries.push(item("Pin Provenance Link (Shift+Drag)", () => { state.activeTool = "link"; state.inkMode = false; hud.renderHud(); state.showToast("Hold Shift while dragging a wire to create a Provenance link", 3200); }));
     }
-    entries.push(item("Save Selection as Blueprint…", () => {
-      hud.openTransientInput(titleRect, multiCount > 1 ? "" : card.name, (val) => { if (val.trim()) state.saveSelectionAsBlueprint(val.trim()); });
-    }));
+    entries.push(item("Save Selection as Blueprint…", () => hud.openTransientInput(titleRect, multiCount > 1 ? "" : card.name, (val) => { if (val.trim()) state.saveSelectionAsBlueprint(val.trim()); })));
 
-    const activeTab = activeTabOf(card);
-    if (activeTab?.fidelity.kind === "plugin") {
-      entries.push(item(`Run Compute Plugin (${activeTab.fidelity.pluginId})`, () => {
-        if (state.daemonBridge) void state.daemonBridge.runPluginCard(cardId);
-        else state.showToast("Connect to manifoldd (--plugins) to execute out-of-process compute plugins");
-      }));
-    }
+    if (activeTab?.fidelity.kind === "plugin") entries.push(item(`Run Compute Plugin (${activeTab.fidelity.pluginId})`, () => runPluginCard(state, cardId)));
     if (activeTab) {
       entries.push(item("Add Equation…", () => {
         const y = card.bounds.y + (card.model!.tabs.length > 1 ? 64 : 40) + activeTab.lines.length * 25;
         hud.openTransientInput({ x: card.bounds.x + 8, y, width: card.bounds.width - 16, height: 22 }, "", (val) => addCardLine(state, cardId, activeTab.id, val), { autocomplete: true });
       }));
     }
+    if (card.model) {
+      entries.push(item("Iterative Loop Solver", () => state.commit([{ op: "setIterative", cardId, iterative: !card.model!.iterative }], `Toggle iterative solver on ${card.name}`), { checked: card.model.iterative }));
+      if (!tabHit && activeTab) {
+        entries.push(item("Rename Active Tab…", () => hud.openTransientInput(titleRect, activeTab.name, (val) => { if (val.trim()) state.commit([{ op: "upsertTab", cardId, activate: true, tab: { ...activeTab, name: val.trim() } }], `Rename tab ${activeTab.name}`); })));
+        if (card.model.tabs.length > 1) entries.push(item(`Remove Tab (${activeTab.name})`, () => state.commit([{ op: "removeTab", cardId, tabId: activeTab.id }], `Remove tab ${activeTab.name}`), { danger: true }));
+      }
+    }
+    if (card.markup.length > 0) entries.push(item("Clear Ink Markup", () => state.commit([{ op: "clearMarkup", cardId }], `Clear ink on ${card.name}`)));
     const attachPluginTab = (pluginId: string) => {
-      state.commit([{
-        op: "upsertTab", cardId, activate: true,
-        tab: { id: `plug-${Date.now().toString(36)}`, name: pluginId.split(".").pop() ?? pluginId, fidelity: { kind: "plugin", pluginId }, lines: activeTab?.lines ?? [], note: null },
-      }], `Attach compute plugin ${pluginId} to ${card.name}`);
-      if (state.daemonBridge) void state.daemonBridge.runPluginCard(cardId);
+      state.commit([{ op: "upsertTab", cardId, activate: true, tab: { id: `plug-${Date.now().toString(36)}`, name: pluginId.split(".").pop() ?? pluginId, fidelity: { kind: "plugin", pluginId }, lines: activeTab?.lines ?? [], note: null } }], `Attach plugin ${pluginId}`);
+      if (state.daemonBridge) runPluginCard(state, cardId);
     };
     const pluginSubmenu: ContextMenuEntry[] = [
-      ...state.registeredPlugins.map((pid) => item(pid, () => attachPluginTab(pid))),
+      ...state.registeredPlugins.map((p) => pluginMenuItem(p, attachPluginTab)),
       item("+ Custom Plugin ID…", () => hud.openTransientInput(titleRect, "", (val) => { if (val.trim()) attachPluginTab(val.trim()); })),
     ];
-    const linkTargets = Object.values(state.doc.cards)
-      .filter((c) => c.id !== cardId && c.model !== null)
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .slice(0, 10);
+    const linkTargets = Object.values(state.doc.cards).filter((c) => c.id !== cardId && c.model !== null).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 10);
+    const allTags = Array.from(new Set(Object.values(state.doc.cards).flatMap((c) => c.tags))).sort();
     entries.push(
       item("Edit CSV Table…", () => hud.openCsvEditor(cardId)),
       item("Compute Plugin Tab", undefined, { submenu: pluginSubmenu }),
-      ...(linkTargets.length > 0
-        ? [item("Link Tab from Card", undefined, {
-            submenu: linkTargets.map((target) => item(target.name, () => {
-              state.commit([{
-                op: "upsertTab", cardId, activate: true,
-                tab: { id: `link-${Date.now().toString(36)}`, name: shortModuleName(target.name) || target.name, fidelity: { kind: "linked", cardId: target.id }, lines: [], note: null },
-              }], `Link tab from ${target.name} to ${card.name}`);
-              state.showToast(`Linked tab from ${target.name}`);
-            })),
-          })]
-        : []),
-      item("Rename Card…", () => hud.openTransientInput(titleRect, card.name, (val) => {
-        if (val.trim()) state.commit([{ op: "updateCard", cardId, patch: { name: val.trim() } }], `Rename ${card.name}`);
-      })),
-    );
-
-    const allTags = new Set<string>();
-    for (const c of Object.values(state.doc.cards)) for (const t of c.tags) allTags.add(t);
-    const tagSubmenu: ContextMenuEntry[] = [
-      ...Array.from(allTags).sort().map((tag) => {
-        const has = card.tags.includes(tag);
-        return item(tag, () => {
-          const nextTags = has ? card.tags.filter((t) => t !== tag) : [...card.tags, tag];
-          state.commit([{ op: "setTags", cardId, tags: nextTags }], `${has ? "Remove" : "Add"} tag ${tag}`);
-        }, { dotColor: subsystemAccent([tag]), checked: has });
+      ...(linkTargets.length ? [item("Link Tab from Card", undefined, {
+        submenu: linkTargets.map((target) => item(target.name, () => {
+          state.commit([{ op: "upsertTab", cardId, activate: true, tab: { id: `link-${Date.now().toString(36)}`, name: shortModuleName(target.name) || target.name, fidelity: { kind: "linked", cardId: target.id }, lines: [], note: null } }], `Link tab from ${target.name}`);
+          state.showToast(`Linked tab from ${target.name}`);
+        })),
+      })] : []),
+      item("Rename Card…", () => hud.openTransientInput(titleRect, card.name, (val) => { if (val.trim()) state.commit([{ op: "updateCard", cardId, patch: { name: val.trim() } }], `Rename ${card.name}`); })),
+      item("Subsystem Tag", undefined, {
+        submenu: [
+          ...allTags.map((tag) => { const has = card.tags.includes(tag); return item(tag, () => state.commit([{ op: "setTags", cardId, tags: has ? card.tags.filter((t) => t !== tag) : [...card.tags, tag] }], `Toggle tag ${tag}`), { dotColor: subsystemAccent([tag]), checked: has }); }),
+          item("+ New Tag…", () => hud.openTransientInput(titleRect, "", (val) => { const tag = val.trim().toLowerCase().replace(/\s+/g, "-"); if (tag && !card.tags.includes(tag)) state.commit([{ op: "setTags", cardId, tags: [...card.tags, tag] }], `Add tag ${tag}`); })),
+        ],
       }),
-      item("+ New Tag…", () => hud.openTransientInput(titleRect, "", (val) => {
-        const tag = val.trim().toLowerCase().replace(/\s+/g, "-");
-        if (tag && !card.tags.includes(tag)) state.commit([{ op: "setTags", cardId, tags: [...card.tags, tag] }], `Add tag ${tag}`);
-      })),
-    ];
-    entries.push(
-      item("Subsystem Tag", undefined, { submenu: tagSubmenu }),
       item("Explore", undefined, {
         submenu: [
           backSolveAllItem(state),

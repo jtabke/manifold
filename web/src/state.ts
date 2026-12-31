@@ -1,7 +1,7 @@
-import { EngineClient } from "./engine/client.ts";
+import { EngineClient, type RegisteredPluginInfo } from "./engine/client.ts";
 import type {
   BackSolveResult, Card, CardEval, Case, Command, CommandBatch,
-  DispatchResponse, Document, EvaluatedSnapshot, FeasibleMap2DResult, ImpactGraph, PlaneState, Proposal, Rect,
+  DispatchResponse, Document, EvaluatedSnapshot, FeasibleMap2DResult, ImpactGraph, PlaneState, Proposal, Rect, SweepResult,
 } from "./engine/generated/index.ts";
 import {
   LITERAL_SCRUB_RE, computeCardHeight,
@@ -12,32 +12,21 @@ import {
 import { applyTheme, loadSavedThemeId } from "./viewport/theme.ts";
 import { drawMap2DCanvas } from "./viewport/viewCards.ts";
 
-export interface CachedViewMap {
-  key: string;
-  res: FeasibleMap2DResult;
-  offscreen: HTMLCanvasElement;
-}
-
-export const DEFAULT_PLANES: [PlaneState, PlaneState, PlaneState] = [
-  { visible: true, opacity: 1 }, { visible: true, opacity: 1 }, { visible: true, opacity: 1 },
-];
+export interface CachedViewMap { key: string; res: FeasibleMap2DResult; offscreen: HTMLCanvasElement; }
+export const DEFAULT_PLANES: [PlaneState, PlaneState, PlaneState] = [{ visible: true, opacity: 1 }, { visible: true, opacity: 1 }, { visible: true, opacity: 1 }];
 export const LENSES: ShadingLens[] = ["schematic", "margin", "provenance", "time"];
 export type ToolMode = "select" | "card" | "link" | "ink" | "pan";
-
-export interface BackSolvePreview {
-  key: string;
-  result: BackSolveResult;
-  overrides: Record<string, string>;
-}
-
+export interface BackSolvePreview { key: string; result: BackSolveResult; overrides: Record<string, string>; }
 export interface BlueprintTemplate {
-  id: string;
-  name: string;
+  id: string; name: string;
   cards: Array<{ alias: string; name: string; dx: number; dy: number; width: number; height: number; tags: string[]; lines: string[] }>;
   links: Array<{ fromAlias: string; fromSymbol: string; toAlias: string; toSymbol: string }>;
 }
 
 const BLUEPRINT_STORAGE_KEY = "manifold.blueprints.v1";
+const AUTOSAVE_STORAGE_KEY = "manifold.autosave.v2";
+const AUTOSAVE_MAX_CHARS = 2_000_000;
+const SUPER_DIGITS: Record<string, string> = { "⁻": "-", "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9" };
 const bpCard = (alias: string, name: string, dx: number, tag: string, lines: string[]) =>
   ({ alias, name, dx, dy: 0, width: 250, height: 118, tags: [tag], lines });
 
@@ -61,16 +50,10 @@ const BUILTIN_BLUEPRINTS: BlueprintTemplate[] = [
 ];
 
 function readUserBlueprints(): BlueprintTemplate[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(BLUEPRINT_STORAGE_KEY) || "null");
-    if (Array.isArray(parsed)) return parsed as BlueprintTemplate[];
-  } catch { /* ignore */ }
+  try { const p = JSON.parse(localStorage.getItem(BLUEPRINT_STORAGE_KEY) || "null"); if (Array.isArray(p)) return p as BlueprintTemplate[]; } catch { /* ignore */ }
   return [];
 }
-
-export function listBlueprints(): BlueprintTemplate[] {
-  return [...BUILTIN_BLUEPRINTS, ...readUserBlueprints()];
-}
+export const listBlueprints = (): BlueprintTemplate[] => [...BUILTIN_BLUEPRINTS, ...readUserBlueprints()];
 
 export function hiddenByCollapsedParent(doc: Document, collapsedParents: Set<string>): Set<string> {
   const hidden = new Set<string>();
@@ -138,7 +121,13 @@ export interface AppState {
   benchResiduals: Map<string, Array<{ symbol: string; errorPct: number }>>;
   proposalQueue: Map<string, Proposal>;
   proposalPreviewActive: boolean;
-  registeredPlugins: string[];
+  registeredPlugins: RegisteredPluginInfo[];
+  activeSeqStepIndex: number | null;
+  activeSeqStepCaseId: string | null;
+  hoveredError: { text: string; screenX: number; screenY: number } | null;
+  xrayTarget: { cardId: string; symbol: string; screenX: number; screenY: number } | null;
+  isDirty: boolean;
+  daemonConnected: boolean;
   collapsedParents: Set<string>;
   activeBlueprint: BlueprintTemplate | null;
   blueprintCursor: { x: number; y: number } | null;
@@ -191,6 +180,86 @@ export interface AppState {
 export const ASSIGN_SYM_RE = /^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|=)/;
 export const parseAssignSym = (line: string): string | undefined => line.match(ASSIGN_SYM_RE)?.[1];
 
+export function splitLineComment(line: string): { code: string; comment: string } {
+  let q: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) { if (ch === "\\") i++; else if (ch === q) q = null; continue; }
+    if (ch === "\"" || ch === "'") { q = ch; continue; }
+    if (ch === "#" || (ch === "/" && line[i + 1] === "/")) { const code = line.slice(0, i).trimEnd(); return { code, comment: line.slice(code.length) }; }
+  }
+  return { code: line, comment: "" };
+}
+
+function parseQtyText(raw: string): { num: number; unit: string } | null {
+  const norm = raw.split("±")[0].trim().replace(/\s*[×x]\s*10([⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+)/, (_, p: string) => `e${[...p].map((c) => SUPER_DIGITS[c] ?? c).join("")}`);
+  const m = norm.match(/^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(.*)$/);
+  const num = m ? Number(m[1]) : Number.NaN;
+  return m && Number.isFinite(num) ? { num, unit: m[2].trim() } : null;
+}
+
+export const activeCaseStack = (state: AppState): string[] | undefined =>
+  state.activeSeqStepCaseId ? [state.activeSeqStepCaseId] : state.doc.activeCases.length ? state.doc.activeCases : undefined;
+
+export function getNonNominalCase(state: AppState): Case | null {
+  const cid = state.snap.activeCases[0];
+  if (!cid || cid === state.doc.cases[0]?.id) return null;
+  const k = state.doc.cases.find((c) => c.id === cid);
+  return k?.kind.kind === "overlay" ? k : null;
+}
+
+export interface CaseDeltaPatch {
+  overrides?: Record<string, string | null>; tabSelections?: Record<string, string | null>;
+  activeCounts?: Record<string, number | null>; mutedCards?: string[] | Record<string, boolean>; summary?: string;
+}
+
+export function upsertCaseDelta(state: AppState, patch: CaseDeltaPatch, summary?: string): boolean {
+  const k = getNonNominalCase(state);
+  if (!k) return false;
+  const merge = <T,>(base: Record<string, T>, d?: Record<string, T | null>) => {
+    const o = { ...base };
+    if (d) for (const [key, v] of Object.entries(d)) { if (v === null) delete o[key]; else o[key] = v; }
+    return o;
+  };
+  let mutedCards = k.mutedCards;
+  if (patch.mutedCards) {
+    if (Array.isArray(patch.mutedCards)) mutedCards = [...patch.mutedCards];
+    else {
+      const s = new Set(k.mutedCards);
+      for (const [cid, m] of Object.entries(patch.mutedCards)) { if (m) s.add(cid); else s.delete(cid); }
+      mutedCards = Array.from(s);
+    }
+  }
+  state.commit([{ op: "upsertCase", case: { ...k, overrides: merge(k.overrides, patch.overrides), tabSelections: merge(k.tabSelections, patch.tabSelections), activeCounts: merge(k.activeCounts, patch.activeCounts), mutedCards } }], summary ?? patch.summary ?? `Update ${k.name}`);
+  return true;
+}
+
+let autosaveTimer: number | null = null;
+function writeAutosave(state: AppState): void {
+  if (state.daemonConnected || !state.isDirty) return;
+  try { const j = state.engine.saveCanonicalJson(); if (j.length <= AUTOSAVE_MAX_CHARS) localStorage.setItem(AUTOSAVE_STORAGE_KEY, j); } catch { /* ignore */ }
+}
+export function scheduleAutosave(state: AppState): void {
+  if (state.daemonConnected || !state.isDirty) return;
+  if (autosaveTimer !== null) window.clearTimeout(autosaveTimer);
+  autosaveTimer = window.setTimeout(() => { autosaveTimer = null; writeAutosave(state); }, 450);
+}
+export function clearAutosave(): void {
+  if (autosaveTimer !== null) { window.clearTimeout(autosaveTimer); autosaveTimer = null; }
+  try { localStorage.removeItem(AUTOSAVE_STORAGE_KEY); } catch { /* ignore */ }
+}
+export function restoreAutosaveIfPresent(state: AppState): boolean {
+  if (state.daemonConnected) return false;
+  try {
+    const saved = localStorage.getItem(AUTOSAVE_STORAGE_KEY);
+    if (!saved || saved.length > AUTOSAVE_MAX_CHARS) return false;
+    state.engine.loadArchive(new TextEncoder().encode(saved));
+    state.doc = state.engine.document(); state.snap = state.engine.evaluateActive();
+    state.cachedCaseStatusRev = -1; state.isDirty = false;
+    return true;
+  } catch { return false; }
+}
+
 export function activeTabOf(card: Card | undefined, ce?: CardEval) {
   if (!card?.model) return undefined;
   return card.model.tabs.find((t) => t.id === (ce?.activeTab ?? card.model!.activeTab)) ?? card.model.tabs[0];
@@ -220,10 +289,14 @@ export function addCardTab(state: AppState, cardId: string, name?: string): void
 }
 
 export function muteCards(state: AppState, ids: string[], summary?: string): boolean {
-  const nextMuted = !ids.every((id) => state.doc.cards[id]?.muted);
-  if (ids.length) state.commit(ids.map((cardId) => ({ op: "setMuted" as const, cardId, muted: nextMuted })), summary);
+  if (!ids.length) return false;
+  const k = getNonNominalCase(state);
+  const nextMuted = !ids.every((id) => Boolean(state.doc.cards[id]?.muted) || Boolean(k?.mutedCards.includes(id)));
+  if (k) upsertCaseDelta(state, { mutedCards: Object.fromEntries(ids.map((id) => [id, nextMuted])) }, summary ?? `${nextMuted ? "Mute" : "Unmute"} in ${k.name}`);
+  else state.commit(ids.map((cardId) => ({ op: "setMuted" as const, cardId, muted: nextMuted })), summary);
   return nextMuted;
 }
+export const toggleMute = muteCards;
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -305,12 +378,13 @@ export function createAppState(
     map2dCursors: new Map<string, { x: number; y: number }>(),
     benchResiduals: new Map<string, Array<{ symbol: string; errorPct: number }>>(),
     proposalQueue: new Map<string, Proposal>(), proposalPreviewActive: false, registeredPlugins: [],
+    activeSeqStepIndex: null, activeSeqStepCaseId: null, hoveredError: null, xrayTarget: null, isDirty: false, daemonConnected: false,
     collapsedParents: new Set<string>(), activeBlueprint: null, blueprintCursor: null,
     cropCardId: null, cropDragRect: null, marquee: null, draftLink: null,
     grabAxis: null, alignGuides: null, pieMenu: null, probe: null, scrubLabel: null,
     lastMouseScreen: { x: 400, y: 300 }, isDragging: false, daemonBridge: null, onCloseExplore: null, onResetWorkspace: null,
 
-    refresh(caseOverride) { onRefresh(caseOverride); },
+    refresh(caseOverride) { onRefresh(caseOverride); if (state.isDirty && !state.daemonConnected) scheduleAutosave(state); },
     scheduleDraw() { onScheduleDraw(); },
     showToast(msg, durationMs = 2400) {
       toastEl.textContent = msg;
@@ -326,7 +400,7 @@ export function createAppState(
       const res = state.engine.backSolve({
         ...(opts?.gateCardId !== undefined ? { gateCardId: opts.gateCardId, gateLineIndex: opts.gateLineIndex } : {}),
         targetMarginPct: 2,
-        caseIds: state.snap.activeCases.length ? state.snap.activeCases : undefined,
+        caseIds: activeCaseStack(state),
       });
       if (res.adjustments.length === 0) return false;
       state.baselineSnap = state.baselineSnap ?? state.snap;
@@ -366,11 +440,20 @@ export function createAppState(
           const nextLines = [...tab.lines];
           let changed = false;
           for (const { sym, rhs } of items) {
-            const idx = nextLines.findIndex((l) => l.match(LITERAL_SCRUB_RE)?.[1] === sym);
+            const idx = nextLines.findIndex((l) => splitLineComment(l).code.match(LITERAL_SCRUB_RE)?.[1] === sym);
             if (idx < 0) continue;
-            const m = nextLines[idx].match(LITERAL_SCRUB_RE)!;
-            const parts = m[4] ? rhs.match(/^(-?[\d.eE+-]+)(.*)$/) : null;
-            nextLines[idx] = `${m[1]} ${m[2]} ${parts ? `${parts[1]} ${m[4]} ${m[5]}${parts[2]}` : rhs}`;
+            const { code, comment } = splitLineComment(nextLines[idx]), m = code.match(LITERAL_SCRUB_RE)!;
+            const oldUnit = (m[6] ?? "").trim(), parsed = parseQtyText(rhs), sv = state.snap.cards[cardId]?.symbols[sym]?.value;
+            let nextNum: string | null = null;
+            if (parsed) {
+              let v = parsed.num;
+              if (oldUnit && parsed.unit && parsed.unit !== oldUnit) {
+                try { v = state.engine.convertQuantity(parsed.num, parsed.unit, oldUnit, Boolean(sv && "absolute" in sv && sv.absolute)).value; } catch { v = Number.NaN; }
+              }
+              if (Number.isFinite(v)) nextNum = Number(v.toPrecision(6)).toString();
+            }
+            const u = oldUnit ? ` ${oldUnit}` : parsed?.unit ? ` ${parsed.unit}` : "";
+            nextLines[idx] = `${nextNum !== null ? (m[4] ? `${m[1]} ${m[2]} ${nextNum} ${m[4]} ${m[5]}${u}` : `${m[1]} ${m[2]} ${nextNum}${u}`) : `${m[1]} ${m[2]} ${rhs}`}${comment}`;
             changed = true;
           }
           if (changed) cmds.push({ op: "patchTabLines", cardId, tabId: tab.id, lines: nextLines });
@@ -422,7 +505,9 @@ export function createAppState(
     },
     dispatch(batch) {
       const res = state.engine.dispatch(batch);
+      state.isDirty = true;
       state.daemonBridge?.onDispatch(batch);
+      scheduleAutosave(state);
       return res;
     },
     commit(commands, summary) {
@@ -430,8 +515,8 @@ export function createAppState(
       state.refresh();
       return res;
     },
-    undo() { const changed = state.engine.undo(); if (changed) state.daemonBridge?.onUndo(); return changed; },
-    redo() { const changed = state.engine.redo(); if (changed) state.daemonBridge?.onRedo(); return changed; },
+    undo() { const changed = state.engine.undo(); if (changed) { state.isDirty = true; state.daemonBridge?.onUndo(); scheduleAutosave(state); } return changed; },
+    redo() { const changed = state.engine.redo(); if (changed) { state.isDirty = true; state.daemonBridge?.onRedo(); scheduleAutosave(state); } return changed; },
     selectCard(id, fit = false) {
       state.selectedCardIds.clear();
       state.selectedCardIds.add(id);
@@ -447,11 +532,7 @@ export function createAppState(
       state.recomputeCardPlots();
       state.scheduleDraw();
     },
-    getNonNominalCase() {
-      const cid = state.snap.activeCases[0];
-      if (!cid || cid === state.doc.cases[0]?.id || cid === "nominal") return null;
-      return state.doc.cases.find((c) => c.id === cid) ?? null;
-    },
+    getNonNominalCase() { return getNonNominalCase(state); },
     screenToWorld(sx, sy) { return { x: (sx - state.camera.x) / state.camera.zoom, y: (sy - state.camera.y) / state.camera.zoom }; },
     worldToScreen(wx, wy) { return { x: wx * state.camera.zoom + state.camera.x, y: wy * state.camera.zoom + state.camera.y }; },
     glideCameraTo(to, durationMs = 220) {
@@ -507,148 +588,100 @@ export function createAppState(
       for (const cardId of state.plotEnabledCards) {
         const card = state.doc.cards[cardId], ce = state.snap.cards[cardId], tab = activeTabOf(card, ce);
         if (!card?.model || !ce || !tab) continue;
-
-        let outSym: string | null = null, limitY: number | undefined, limitOp: "<=" | ">=" | undefined;
+        let outSym: string | null = null, limitOp: "<=" | ">=" | undefined, gateMatch: (typeof ce.gates)[number] | undefined;
+        for (const g of ce.gates) {
+          const gm = splitLineComment(g.raw).code.match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(<=|>=)/);
+          if (gm) { outSym = gm[1]; limitOp = gm[2] as "<=" | ">="; gateMatch = g; break; }
+        }
         const candidates: { sym: string; baseNum: number; unit: string }[] = [];
         for (const line of tab.lines) {
-          if (!limitOp) {
-            const gm = line.match(/^\s*([A-Za-z_][A-Za-z_0-9]*)\s*(<=|>=)\s*(-?[\d.]+(?:[eE][+-]?\d+)?)/);
-            if (gm) { outSym = gm[1]; limitOp = gm[2] as "<=" | ">="; limitY = Number(gm[3]); }
-          }
-          const m = line.match(LITERAL_SCRUB_RE);
-          if (m && card.model.symbols[m[1]]?.lock !== "sacred" && Number.isFinite(Number(m[3]))) {
-            candidates.push({ sym: m[1], baseNum: Number(m[3]), unit: (m[6] ?? "").trim() || "1" });
-          }
-        }
-        if (!outSym) {
-          for (const line of tab.lines) {
-            const sym = parseAssignSym(line);
-            if (sym && !LITERAL_SCRUB_RE.test(line)) outSym = sym;
-          }
+          const { code } = splitLineComment(line), m = code.match(LITERAL_SCRUB_RE);
+          if (m && card.model.symbols[m[1]]?.lock !== "sacred" && Number.isFinite(Number(m[3]))) candidates.push({ sym: m[1], baseNum: Number(m[3]), unit: (m[6] ?? "").trim() });
+          else if (!outSym) { const sym = parseAssignSym(code); if (sym && !m) outSym = sym; }
         }
         if (candidates.length === 0) continue;
-
         let chosen = candidates[0];
         if (outSym && candidates.length > 1) {
-          const bySym = new Map(
-            state.engine.sensitivity(card.id, outSym).filter((s) => s.inputCardId === card.id).map((s) => [s.inputSymbol, Math.abs(s.elasticity)]),
-          );
+          const bySym = new Map(state.engine.sensitivity(card.id, outSym).filter((s) => s.inputCardId === card.id).map((s) => [s.inputSymbol, Math.abs(s.elasticity)]));
           chosen = candidates.reduce((best, cur) => (bySym.get(cur.sym) ?? 0) > (bySym.get(best.sym) ?? 0) ? cur : best);
         }
-        const outLabel = outSym ?? chosen.sym;
-        const absBase = Math.abs(chosen.baseNum);
-        const span = absBase > 1e-30 ? absBase * 0.45 : 1;
-        const minX = chosen.baseNum > 0 ? Math.max(absBase * 0.05, chosen.baseNum - span) : chosen.baseNum - span;
-        const maxX = chosen.baseNum + span;
-        const sw = state.engine.sweep(card.id, chosen.sym, minX, maxX, 25);
-        const rawVal = sw.series[`${card.name} · ${outLabel}`] ?? sw.series[`${card.id}.${outLabel}`]
-          ?? Object.entries(sw.series).find(([k]) => k.endsWith(` · ${outLabel}`) || k.endsWith(`.${outLabel}`))?.[1]
-          ?? Object.values(sw.series)[0];
-        const ys = rawVal?.kind === "axisSeries" ? rawVal.values : null;
+        const outLabel = outSym ?? chosen.sym, absBase = Math.abs(chosen.baseNum), span = absBase > 1e-30 ? absBase * 0.45 : 1;
+        const minX = chosen.baseNum > 0 ? Math.max(absBase * 0.05, chosen.baseNum - span) : chosen.baseNum - span, maxX = chosen.baseNum + span;
+        let sw: SweepResult;
+        try { sw = state.engine.sweep(card.id, chosen.sym, minX, maxX, 28, chosen.unit && chosen.unit !== "1" ? chosen.unit : undefined); } catch { continue; }
+        const matchedVal = sw.series[`${card.name} · ${outLabel}`] ?? sw.series[`${card.id}.${outLabel}`]
+          ?? Object.entries(sw.series).find(([k]) => k.endsWith(` · ${outLabel}`) || k.endsWith(`.${outLabel}`))?.[1];
+        const rawVal = matchedVal ?? Object.values(sw.series)[0], ys = rawVal?.kind === "axisSeries" ? rawVal.values : null;
         if (!ys || ys.length < 2) continue;
-
-        const outVal = ce.symbols[outLabel]?.value;
-        const outputUnit = outVal && "unit" in outVal && typeof outVal.unit === "string"
-          ? outVal.unit : rawVal?.kind === "axisSeries" && rawVal.unit ? rawVal.unit : "";
-        state.cardPlots.set(card.id, {
-          inputCardId: card.id, inputSymbol: chosen.sym, inputUnit: sw.inputUnit || chosen.unit,
-          outputLabel: outLabel, outputUnit, xs: sw.xValues, ys, currentX: chosen.baseNum, minX, maxX, limitY, limitOp,
-        });
+        const outVal = ce.symbols[outLabel]?.value, seriesUnit = rawVal?.kind === "axisSeries" ? rawVal.unit : "";
+        const outputUnit = seriesUnit || (outVal && "unit" in outVal && typeof outVal.unit === "string" ? outVal.unit : "");
+        const outAbs = Boolean(outVal && "absolute" in outVal && outVal.absolute);
+        let limitY: number | undefined;
+        if (gateMatch && matchedVal) {
+          const pb = parseQtyText(gateMatch.boundFormatted), targetU = seriesUnit || (outAbs ? "°C" : "");
+          if (pb) {
+            if (!pb.unit && !targetU) limitY = pb.num;
+            else try { limitY = state.engine.convertQuantity(pb.num, pb.unit || "1", targetU, outAbs).value; } catch { /* incompatible */ }
+          }
+        }
+        state.cardPlots.set(card.id, { inputCardId: card.id, inputSymbol: chosen.sym, inputUnit: sw.inputUnit || chosen.unit || "1", outputLabel: outLabel, outputUnit, xs: sw.xValues, ys, currentX: chosen.baseNum, minX, maxX, limitY, limitOp });
       }
     },
     syncMediaImages() {
       for (const card of Object.values(state.doc.cards)) {
-        if (card.visual?.type === "media" && !state.imageCache.has(card.visual.asset)) {
-          const bytes = state.engine.getAsset(card.visual.asset);
-          if (!bytes) continue;
-          const img = new Image();
-          img.onload = () => state.scheduleDraw();
-          img.src = URL.createObjectURL(new Blob([bytes.slice()], { type: card.visual.mime }));
-          state.imageCache.set(card.visual.asset, img);
-        }
+        if (card.visual?.type !== "media" || state.imageCache.has(card.visual.asset)) continue;
+        const bytes = state.engine.getAsset(card.visual.asset);
+        if (!bytes) continue;
+        const img = new Image(); img.onload = () => state.scheduleDraw();
+        img.src = URL.createObjectURL(new Blob([bytes.slice()], { type: card.visual.mime }));
+        state.imageCache.set(card.visual.asset, img);
       }
     },
     syncViewCards() {
-      const activeIds = new Set<string>();
-      const rev = state.engine.revision();
-      const caseKey = state.snap.activeCases.join(",");
-      const dpr = window.devicePixelRatio || 1;
+      const activeIds = new Set<string>(), rev = state.engine.revision(), caseStack = activeCaseStack(state), caseKey = (caseStack ?? []).join(","), dpr = window.devicePixelRatio || 1;
       for (const card of Object.values(state.doc.cards)) {
         if (card.visual?.type !== "view" || card.visual.viewKind.kind !== "feasibleMap2D") continue;
         activeIds.add(card.id);
-        const vk = card.visual.viewKind;
-        const w = Math.max(80, Math.round(card.bounds.width - 12));
+        const vk = card.visual.viewKind, w = Math.max(80, Math.round(card.bounds.width - 12));
         const h = Math.max(60, Math.round(computeCardHeight(card, state.snap.cards[card.id], state.cardPlots.has(card.id)) - 42));
         const key = `${rev}:${caseKey}:${state.theme}:${vk.xCard}:${vk.xSymbol}:${vk.yCard}:${vk.ySymbol}:${w}x${h}`;
         if (state.viewMapCache.get(card.id)?.key === key) continue;
-        const res = state.engine.feasibleMap2D({
-          xCardId: vk.xCard || undefined, xSymbol: vk.xSymbol || undefined,
-          yCardId: vk.yCard || undefined, ySymbol: vk.ySymbol || undefined,
-          resolution: 21,
-          caseIds: state.snap.activeCases.length ? state.snap.activeCases : undefined,
-        });
+        const res = state.engine.feasibleMap2D({ xCardId: vk.xCard || undefined, xSymbol: vk.xSymbol || undefined, yCardId: vk.yCard || undefined, ySymbol: vk.ySymbol || undefined, resolution: 21, caseIds: caseStack });
         const offscreen = state.viewMapCache.get(card.id)?.offscreen ?? document.createElement("canvas");
-        offscreen.width = Math.round(w * dpr);
-        offscreen.height = Math.round(h * dpr);
+        offscreen.width = Math.round(w * dpr); offscreen.height = Math.round(h * dpr);
         const offCtx = offscreen.getContext("2d");
-        if (offCtx) {
-          offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          drawMap2DCanvas(offCtx, w, h, res, { doc: state.doc, snap: state.snap, theme: state.theme, showCrosshair: false });
-        }
+        if (offCtx) { offCtx.setTransform(dpr, 0, 0, dpr, 0, 0); drawMap2DCanvas(offCtx, w, h, res, { doc: state.doc, snap: state.snap, theme: state.theme, showCrosshair: false }); }
         state.viewMapCache.set(card.id, { key, res, offscreen });
       }
-      for (const id of state.viewMapCache.keys()) {
-        if (!activeIds.has(id)) {
-          state.viewMapCache.delete(id);
-          state.map2dCursors.delete(id);
-        }
-      }
+      for (const id of state.viewMapCache.keys()) if (!activeIds.has(id)) { state.viewMapCache.delete(id); state.map2dCursors.delete(id); }
     },
-    toggleCollapseParent(cardId) {
-      if (state.collapsedParents.has(cardId)) state.collapsedParents.delete(cardId);
-      else state.collapsedParents.add(cardId);
-      state.refresh();
-    },
+    toggleCollapseParent(cardId) { if (state.collapsedParents.has(cardId)) state.collapsedParents.delete(cardId); else state.collapsedParents.add(cardId); state.refresh(); },
     groupSelectionIntoChip(name) {
       const cards = selectedCards();
       if (cards.length < 2) return;
       const { minX, minY, maxX, maxY } = cardsBounds(cards);
       const tag = cards[0].tags[0] && cards.every((c) => c.tags[0] === cards[0].tags[0]) ? cards[0].tags[0] : "subsystem";
-      const chipName = name?.trim() || `${tag} chip`;
-      const cx = Math.round(((minX + maxX) / 2 - 140) / 20) * 20;
-      const cy = Math.round(((minY + maxY) / 2 - 60) / 20) * 20;
+      const chipName = name?.trim() || `${tag} chip`, cx = Math.round(((minX + maxX) / 2 - 140) / 20) * 20, cy = Math.round(((minY + maxY) / 2 - 60) / 20) * 20;
       const cmds: Command[] = [
         { op: "addCard", alias: "chip_parent", card: makeCard("", chipName, { x: cx, y: cy, width: 280, height: 112 }, null, { tags: [tag] }) },
         ...cards.map((c): Command => ({ op: "updateCard", cardId: c.id, patch: { parentId: "$chip_parent" } })),
       ];
       const parentId = state.commit(cmds, `Group ${cards.length} cards into ${chipName}`).aliases["chip_parent"];
-      if (parentId) {
-        state.collapsedParents.add(parentId);
-        state.selectCard(parentId);
-        state.showToast(`Grouped ${cards.length} cards into "${chipName}"`);
-      }
+      if (parentId) { state.collapsedParents.add(parentId); state.selectCard(parentId); state.showToast(`Grouped ${cards.length} cards into "${chipName}"`); }
     },
     listBlueprints() { return listBlueprints(); },
     saveSelectionAsBlueprint(name) {
       const cards = selectedCards();
       if (!cards.length) return null;
-      const minX = Math.min(...cards.map((c) => c.bounds.x)), minY = Math.min(...cards.map((c) => c.bounds.y));
-      const idToAlias = new Map<string, string>();
+      const minX = Math.min(...cards.map((c) => c.bounds.x)), minY = Math.min(...cards.map((c) => c.bounds.y)), idToAlias = new Map<string, string>();
       const bpCards = cards.map((c, i) => {
-        const alias = `c${i}`;
-        idToAlias.set(c.id, alias);
-        return {
-          alias, name: c.name, dx: Math.round(c.bounds.x - minX), dy: Math.round(c.bounds.y - minY),
-          width: Math.round(c.bounds.width), height: Math.round(c.bounds.height),
-          tags: [...c.tags], lines: [...(activeTabOf(c, state.snap.cards[c.id])?.lines ?? [])],
-        };
+        const alias = `c${i}`; idToAlias.set(c.id, alias);
+        return { alias, name: c.name, dx: Math.round(c.bounds.x - minX), dy: Math.round(c.bounds.y - minY), width: Math.round(c.bounds.width), height: Math.round(c.bounds.height), tags: [...c.tags], lines: [...(activeTabOf(c, state.snap.cards[c.id])?.lines ?? [])] };
       });
       const bpLinks: BlueprintTemplate["links"] = [];
       for (const l of Object.values(state.doc.links)) {
         const fromAlias = idToAlias.get(l.from.cardId), toAlias = idToAlias.get(l.to.cardId);
-        if (fromAlias && toAlias && l.from.anchor === "symbol" && l.to.anchor === "symbol") {
-          bpLinks.push({ fromAlias, fromSymbol: l.from.symbol, toAlias, toSymbol: l.to.symbol });
-        }
+        if (fromAlias && toAlias && l.from.anchor === "symbol" && l.to.anchor === "symbol") bpLinks.push({ fromAlias, fromSymbol: l.from.symbol, toAlias, toSymbol: l.to.symbol });
       }
       const bp: BlueprintTemplate = { id: `user-${Date.now().toString(36)}`, name: name.trim() || "Custom Blueprint", cards: bpCards, links: bpLinks };
       try { localStorage.setItem(BLUEPRINT_STORAGE_KEY, JSON.stringify([...readUserBlueprints(), bp])); } catch { /* ignore */ }
@@ -658,27 +691,18 @@ export function createAppState(
     stampBlueprintAt(bp, worldX, worldY) {
       const gx = Math.round(worldX / 20) * 20, gy = Math.round(worldY / 20) * 20;
       const cmds: Command[] = [
-        ...bp.cards.map((c): Command => ({
-          op: "addCard", alias: c.alias,
-          card: makeCard("", c.name, { x: gx + c.dx, y: gy + c.dy, width: c.width, height: c.height }, c.lines.length ? [...c.lines] : null, { tags: c.tags.length ? [...c.tags] : ["scratch"] }),
-        })),
-        ...bp.links.map((l): Command => ({
-          op: "addLink",
-          link: { id: "", from: { anchor: "symbol", cardId: `$${l.fromAlias}`, symbol: l.fromSymbol }, to: { anchor: "symbol", cardId: `$${l.toAlias}`, symbol: l.toSymbol }, kind: { type: "flow" }, muted: false },
-        })),
+        ...bp.cards.map((c): Command => ({ op: "addCard", alias: c.alias, card: makeCard("", c.name, { x: gx + c.dx, y: gy + c.dy, width: c.width, height: c.height }, c.lines.length ? [...c.lines] : null, { tags: c.tags.length ? [...c.tags] : ["scratch"] }) })),
+        ...bp.links.map((l): Command => ({ op: "addLink", link: { id: "", from: { anchor: "symbol", cardId: `$${l.fromAlias}`, symbol: l.fromSymbol }, to: { anchor: "symbol", cardId: `$${l.toAlias}`, symbol: l.toSymbol }, kind: { type: "flow" }, muted: false } })),
       ];
       const res = state.commit(cmds, `Stamp blueprint: ${bp.name}`);
-      state.activeBlueprint = null;
-      state.blueprintCursor = null;
-      state.selectedCardIds.clear();
+      state.activeBlueprint = null; state.blueprintCursor = null; state.selectedCardIds.clear();
       for (const c of bp.cards) if (res.aliases[c.alias]) state.selectedCardIds.add(res.aliases[c.alias]);
-      state.selectedLinkId = null;
-      state.selectionChangedAt = performance.now();
+      state.selectedLinkId = null; state.selectionChangedAt = performance.now();
       state.impact = state.selectedCardIds.size === 1 ? state.engine.impactGraph(Array.from(state.selectedCardIds)[0]) : null;
-      state.showToast(`Stamped "${bp.name}" (${bp.cards.length} cards)`);
-      state.scheduleDraw();
+      state.showToast(`Stamped "${bp.name}" (${bp.cards.length} cards)`); state.scheduleDraw();
     },
   };
 
+  window.addEventListener("beforeunload", (ev) => { if (state.isDirty && !state.daemonConnected) { writeAutosave(state); ev.preventDefault(); ev.returnValue = ""; } });
   return state;
 }

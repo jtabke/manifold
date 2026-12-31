@@ -3,7 +3,7 @@ import type {
   AdversarialStressResult, CalibrateResult, CalibrateTarget, Document, EvaluatedSnapshot,
   FeasibleMap2DResult, ParetoCandidate, ParetoResult, StressScenario, StressScenarioKind,
 } from "../engine/generated/index.ts";
-import { escapeHtml, makeCard, makeCase, uniqueCaseId, type AppState } from "../state.ts";
+import { activeCaseStack, escapeHtml, makeCard, makeCase, uniqueCaseId, type AppState } from "../state.ts";
 import { clamp, fmtDisplayValUnit, fmtNum, fmtValUnit } from "../viewport/mathFormat.ts";
 import { LITERAL_SCRUB_RE } from "../viewport/renderer.ts";
 import { MAP2D_PAD, drawMap2DCanvas, map2DOverlay } from "../viewport/viewCards.ts";
@@ -74,16 +74,13 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   const panel = document.getElementById("pareto-popover")!;
   let activeTab: ExploreTab = "pareto";
   let savedSnap: EvaluatedSnapshot | null = null;
-  let currentResult: ParetoResult | null = null, activeObjective: string | undefined;
+  let currentResult: ParetoResult | null = null, activeObjective: string | undefined, maximizeObjective = false;
   let selectedCandidate: ParetoCandidate | null = null, selectedScenario: StressScenario | null = null;
   let mapXKey: string | undefined, mapYKey: string | undefined;
   let mapPoint: { x: number; y: number; xi: number; yi: number } | null = null;
   let calTargets: CalibrateTarget[] = [], calSelectedKey: string | undefined, calResult: CalibrateResult | null = null;
 
-  const activeCases = (): string[] | undefined => {
-    const cases = (savedSnap ?? state.snap).activeCases;
-    return cases.length > 0 ? cases : undefined;
-  };
+  const activeCases = (): string[] | undefined => activeCaseStack(state);
   const joinBrief = (title: string, lines: Array<string | false | null | undefined>, goal: string): string =>
     [`# ${title} (${state.doc.id})`, ...lines.filter(Boolean), `\n## Goal\n${goal}`].join("\n");
 
@@ -182,7 +179,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     return joinBrief(
       "Manifold Trade-Space Brief",
       [
-        `Objective: minimize ${res.objectiveSymbol} (${res.objectiveUnit || "scalar"}) vs. maximize worst gate margin.`,
+        `Objective: ${maximizeObjective ? "maximize" : "minimize"} ${res.objectiveSymbol} (${res.objectiveUnit || "scalar"}) vs. maximize worst gate margin.`,
         `Baseline: ${res.baseline.objectiveFormatted}, ${res.baseline.passingGates}/${res.baseline.totalGates} gates, worst margin ${res.baseline.worstMarginPct}%.`,
         `\n## Failing Constraints\n${failing || "None"}`,
         `\n## Shadow-Price Drivers (Top Leverage)\n${drivers || "None"}`,
@@ -195,6 +192,10 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   function renderPareto(res: ParetoResult): void {
     if (Object.keys(state.doc.cards).length === 0) {
       renderShell("Pareto Trade Explorer", "No cards in workspace", `<div class="explore-empty">Add cards with equations and gates to explore the Pareto trade-space frontier.</div>`);
+      return;
+    }
+    if ((savedSnap ?? state.snap).totalGates === 0 && res.baseline.totalGates === 0) {
+      renderShell("Pareto Trade Explorer", "No requirement gates", `<div class="explore-empty">Add a requirement gate (e.g. T_j &lt;= 125 degC) to map feasibility margins.</div>`);
       return;
     }
     const pts = res.frontier, allPts = [res.baseline, ...pts];
@@ -210,10 +211,11 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     const sx = (v: number) => padL + ((v - minO) / Math.max(1e-30, maxO - minO)) * (W - padL - padR);
     const sy = (g: number) => H - padB - ((g - minG) / Math.max(1, maxG - minG)) * (H - padT - padB);
     const zeroY = sy(0), bx = sx(res.baseline.objectiveValue), by = sy(res.baseline.worstMarginPct);
-    const polyPts = pts.map((p) => `${sx(p.objectiveValue).toFixed(1)},${sy(p.worstMarginPct).toFixed(1)}`).join(" ");
+    const sortedByObj = [...pts].sort((a, b) => a.objectiveValue - b.objectiveValue);
+    const polyPts = sortedByObj.map((p) => `${sx(p.objectiveValue).toFixed(1)},${sy(p.worstMarginPct).toFixed(1)}`).join(" ");
     const unitSuffix = res.objectiveUnit && res.objectiveUnit !== "1" ? ` ${res.objectiveUnit}` : "";
-    let minLabel = pts[0]?.objectiveFormatted ?? res.baseline.objectiveFormatted;
-    let maxLabel = pts[pts.length - 1]?.objectiveFormatted ?? res.baseline.objectiveFormatted;
+    let minLabel = sortedByObj[0]?.objectiveFormatted ?? res.baseline.objectiveFormatted;
+    let maxLabel = sortedByObj[sortedByObj.length - 1]?.objectiveFormatted ?? res.baseline.objectiveFormatted;
     if (isDegenerate || minLabel === maxLabel) { minLabel = `${fmtNum(minO)}${unitSuffix}`; maxLabel = `${fmtNum(maxO)}${unitSuffix}`; }
 
     const archetypes = pts.filter((p) => p.archetype);
@@ -222,7 +224,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
 
     renderShell(
       "Pareto Trade Explorer",
-      `${res.evaluatedCount} configs · minimize <select id="pareto-obj" class="pareto-obj-select">${objOpts}</select>`,
+      `${res.evaluatedCount} configs · <button id="pareto-dir-toggle" class="hud-btn pareto-dir-btn" title="Toggle minimize / maximize objective">${maximizeObjective ? "Max" : "Min"}</button> <select id="pareto-obj" class="pareto-obj-select">${objOpts}</select>`,
       `<div class="pareto-chart-wrap">
         <svg class="pareto-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
           <rect x="${padL}" y="${padT}" width="${W - padL - padR}" height="${Math.max(0, zeroY - padT)}" fill="var(--pass-bg)" opacity="0.45"/>
@@ -254,6 +256,10 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       ${footerHtml("pareto", !selectedCandidate, "Copy structured mission brief for MCP agent")}`,
     );
 
+    panel.querySelector("#pareto-dir-toggle")?.addEventListener("click", () => {
+      maximizeObjective = !maximizeObjective;
+      clearPreview(); loadActiveTab();
+    });
     panel.querySelector("#pareto-obj")?.addEventListener("change", (ev) => {
       activeObjective = (ev.target as HTMLSelectElement).value;
       clearPreview(); loadActiveTab();
@@ -329,7 +335,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     const emptySub = res.availableKnobs.length < 2 ? "Need ≥ 2 tunable scalar knobs" : res.totalGates === 0 ? "Need ≥ 1 inequality gate" : "Unable to build 2D grid";
     const emptyMsg = res.availableKnobs.length < 2
       ? "Add at least two unlocked scalar parameters to map a 2D feasible region."
-      : "Add at least one inequality gate to map feasible margins.";
+      : "Add a requirement gate (e.g. T_j <= 125 degC) to map feasibility margins.";
 
     renderShell(
       "2D Feasible Region Map",
@@ -617,7 +623,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   function loadActiveTab(): void {
     const cases = activeCases();
     if (activeTab === "pareto") {
-      currentResult = state.engine.paretoExplore(cases, activeObjective);
+      currentResult = state.engine.paretoExplore(cases, activeObjective, maximizeObjective);
       state.shadowPrices = new Map(currentResult.shadowPrices.map((d) => [d.cardId, d.impactPct]));
       selectedCandidate = currentResult.frontier[0] ?? null;
       renderPareto(currentResult);
@@ -683,7 +689,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   state.onCloseExplore = close;
   state.onResetWorkspace = () => {
     calTargets = []; calResult = null; calSelectedKey = "";
-    mapXKey = ""; mapYKey = ""; activeObjective = undefined;
+    mapXKey = ""; mapYKey = ""; activeObjective = undefined; maximizeObjective = false;
     selectedCandidate = null; selectedScenario = null;
     clearPreview();
   };

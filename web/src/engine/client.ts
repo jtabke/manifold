@@ -7,10 +7,13 @@ import type {
 } from "./generated/index.ts";
 
 export interface FeasibleMap2DOptions {
-  xCardId?: string; xSymbol?: string; xMin?: number; xMax?: number;
-  yCardId?: string; ySymbol?: string; yMin?: number; yMax?: number;
+  xCardId?: string; xSymbol?: string; xMin?: number; xMax?: number; xUnit?: string;
+  yCardId?: string; ySymbol?: string; yMin?: number; yMax?: number; yUnit?: string;
   resolution?: number; caseIds?: string[];
 }
+export interface GoalSeekResponse extends GoalSeekResult { solutionUnit?: string; solutionInUnit?: number; solutionDisplay?: string; }
+export interface ConvertedQuantity { value: number; siValue: number; unit: string; formatted: string; autoFormatted: string; absolute: boolean; }
+export interface RegisteredPluginInfo { id: string; name: string; inputs: Array<{ name: string; unit: string }>; outputs: Array<{ name: string; unit: string }>; }
 export interface BackSolveOptions {
   gateCardId?: string; gateLineIndex?: number; targetMarginPct?: number; maxDeltaPct?: number; caseIds?: string[];
 }
@@ -52,6 +55,7 @@ export class EngineClient {
   revision(): number { return this.wasm.revision(); }
   document(): Document { return JSON.parse(this.wasm.documentJson()) as Document; }
   evaluateActive(caseIds?: string[]): EvaluatedSnapshot { return this.timedEval(() => this.wasm.evaluateActiveJson(optJson(caseIds))); }
+  evaluateSequenceStep(caseId: string, stepIndex: number): EvaluatedSnapshot { return this.timedEval(() => this.wasm.evaluateSequenceStepJson(caseId, stepIndex)); }
   compareCases(caseIds?: string[]): CompareMatrix { return JSON.parse(this.wasm.compareCasesJson(optJson(caseIds))) as CompareMatrix; }
   previewEvaluate(overrides: TransientOverride[], caseIds?: string[]): EvaluatedSnapshot {
     return this.timedEval(() => this.wasm.previewEvaluateJson(JSON.stringify(overrides), optJson(caseIds)));
@@ -69,17 +73,22 @@ export class EngineClient {
     return JSON.parse(this.wasm.queryRectJson(x, y, width, height)) as string[];
   }
   routeLinks(): RoutedLink[] { return JSON.parse(this.wasm.routeLinksJson()) as RoutedLink[]; }
-  sweep(cardId: string, symbol: string, min: number, max: number, steps: number): SweepResult {
-    return JSON.parse(this.wasm.sweepJson(cardId, symbol, min, max, steps)) as SweepResult;
+  sweep(cardId: string, sym: string, min: number, max: number, steps: number, unit?: string, logScale?: boolean): SweepResult {
+    return JSON.parse(this.wasm.sweepJson(cardId, sym, min, max, steps, unit, logScale)) as SweepResult;
   }
   sensitivity(cardId: string, symbol: string): SensitivityEntry[] {
     return JSON.parse(this.wasm.sensitivityJson(cardId, symbol)) as SensitivityEntry[];
   }
-  solveFor(gateCardId: string, gateLineIdx: number, inputCardId: string, inputSymbol: string, min: number, max: number): GoalSeekResult {
-    return JSON.parse(this.wasm.solveForJson(gateCardId, gateLineIdx, inputCardId, inputSymbol, min, max)) as GoalSeekResult;
+  solveFor(gateCardId: string, gateLineIdx: number, inputCardId: string, inputSym: string, min: number, max: number, unit?: string): GoalSeekResponse {
+    return JSON.parse(this.wasm.solveForJson(gateCardId, gateLineIdx, inputCardId, inputSym, min, max, unit)) as GoalSeekResponse;
   }
-  paretoExplore(caseIds?: string[], objectiveSymbol?: string): ParetoResult {
-    return JSON.parse(this.wasm.paretoExploreJson(optJson(caseIds), objectiveSymbol)) as ParetoResult;
+  convertQuantity(value: number, fromUnit: string, toUnit: string, absolute = false): ConvertedQuantity {
+    return JSON.parse(this.wasm.convertQuantityJson(value, fromUnit, toUnit, absolute)) as ConvertedQuantity;
+  }
+  formatInUnit(siValue: number, unit: string, absolute = false): string { return this.wasm.formatInUnit(siValue, unit, absolute); }
+  commonUnits(): string[] { return JSON.parse(this.wasm.commonUnitsJson()) as string[]; }
+  paretoExplore(caseIds?: string[], objectiveSymbol?: string, maximize?: boolean): ParetoResult {
+    return JSON.parse(this.wasm.paretoExploreJson(optJson(caseIds), objectiveSymbol, maximize)) as ParetoResult;
   }
   previewCaseOverlay(candidate: ParetoCandidate | CaseOverlayPreview): EvaluatedSnapshot {
     return JSON.parse(this.wasm.previewCaseOverlayJson(JSON.stringify(candidate))) as EvaluatedSnapshot;
@@ -110,5 +119,8 @@ export class EngineClient {
   putAsset(bytes: Uint8Array, mime: string, filename?: string): string { return this.wasm.putAsset(bytes, mime, filename); }
   getAsset(hash: string): Uint8Array | undefined { return this.wasm.getAsset(hash); }
   saveArchive(): Uint8Array { return this.wasm.saveArchive(); }
+  saveCanonicalJson(): string { return this.wasm.saveCanonicalJson(); }
+  exportMarkdown(caseId?: string): string { return this.wasm.exportMarkdown(caseId); }
+  exportCsv(caseId?: string): string { return this.wasm.exportCsv(caseId); }
   loadArchive(bytes: Uint8Array): void { this.wasm = WasmEngine.fromArchive(bytes); }
 }

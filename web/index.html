@@ -20,9 +20,9 @@
               <path d="M6.5 4H9.5M4 6.5V9C4 10.6 5.5 11.5 5.5 11.5M12 6.5V9C12 10.6 10.5 11.5 10.5 11.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
             </svg>
             <span class="brand-name">MANIFOLD</span>
-            <span id="doc-name" class="doc-chip">workspace</span>
             <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
+          <button id="doc-name" class="hud-btn doc-chip" title="Click to rename workspace">workspace</button>
           <span class="hud-sep"></span>
           <div id="case-pills" class="pill-row"></div>
           <button id="btn-case-more" class="hud-btn icon-btn hidden" title="All Cases & Sequences" aria-label="All Cases">
@@ -56,7 +56,7 @@
             </button>
           </div>
           <span class="hud-sep"></span>
-          <button id="btn-compare" class="hud-btn" title="Compare Cases Matrix (Shift+C)">
+          <button id="btn-compare" class="hud-btn" title="Compare Cases Matrix (C / Shift+C)">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M2 6H14M6.5 6V13.5" stroke="currentColor" stroke-width="1.4"/></svg>
             Compare
           </button>
@@ -75,8 +75,11 @@
         <button id="btn-actuator" class="menu-item">Load Actuator Drive (6 Cards)</button>
         <div class="menu-sep"></div>
         <button id="btn-save" class="menu-item"><span>Export <code>.manifold</code></span></button>
+        <button id="btn-save-json" class="menu-item"><span>Export <code>.manifold.json</code></span></button>
+        <button id="btn-export-md" class="menu-item"><span>Export Markdown</span></button>
+        <button id="btn-export-csv" class="menu-item"><span>Export CSV</span></button>
         <label class="menu-item file-btn">
-          <span>Open <code>.manifold</code>…</span><input id="input-open" type="file" accept=".manifold,.zip" hidden />
+          <span>Open <code>.manifold / .json</code>…</span><input id="input-open" type="file" accept=".manifold,.zip,.json" hidden />
         </label>
         <div class="menu-sep"></div>
         <div class="theme-section-label">Theme <kbd>T</kbd></div>
@@ -137,6 +140,7 @@
         <div class="rail-footer">
           <button id="btn-preview-proposal" class="hud-btn" title="Live-preview proposed values & gate flips on canvas">Preview</button>
           <button id="btn-focus-proposal" class="hud-btn" title="Frame all cards touched by this proposal">Focus</button>
+          <button id="btn-rebase-proposal" class="hud-btn hidden" title="Rebase stale proposal onto latest revision">Rebase</button>
           <button id="btn-apply-proposal" class="hud-btn primary-btn">Apply</button>
           <button id="btn-dismiss-proposal" class="hud-btn">Dismiss</button>
         </div>
@@ -204,6 +208,7 @@
       <footer id="hud-bottom">
         <div class="hud-foot-left">
           <button id="status-gates" class="status-pill" title="Click to jump to failing gate">0/0 gates</button>
+          <button id="status-errors" class="status-pill fail hidden" title="Click to jump to first error"></button>
           <button id="status-bottleneck" class="hud-btn bottleneck-btn hidden" title="Jump to tightest gate"></button>
           <span id="status-perf" class="status-muted">WASM ready</span>
           <span class="hud-sep"></span>
@@ -227,7 +232,7 @@
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3.5 2.5L12.5 7.5L8.2 8.8L6.5 13L3.5 2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
             <span class="tool-key">V</span>
           </button>
-          <button id="btn-spawn" data-tool="card" class="tool-btn" title="Add Card (Shift+A or double-click canvas)">
+          <button id="btn-spawn" data-tool="card" class="tool-btn" title="Add Card (A, Shift+A, or double-click canvas)">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="1.8" stroke="currentColor" stroke-width="1.4"/><path d="M8 6V10M6 8H10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
             <span class="tool-key">A</span>
           </button>
@@ -272,7 +277,7 @@
         <div class="help-title">Instrument Shortcuts</div>
         <div class="help-grid">
           <kbd>Dbl-Click</kbd><span>New card on canvas / edit equation</span>
-          <kbd>⌘K / /</kbd><span>Command, Jump &amp; Spawn Palette</span>
+          <kbd>A / ⌘K / /</kbd><span>Command, Jump &amp; Spawn Palette</span>
           <kbd>V / L / I / H</kbd><span>Select · Link · Ink · Hand tools</span>
           <kbd>Drag value</kbd><span>60fps scrub (Shift = fine)</span>
           <kbd>P</kbd><span>Toggle live Sweep Plot on card</span>
@@ -291,7 +296,15 @@
       <section id="compare-drawer" class="drawer hidden" aria-label="Compare Cases Matrix">
         <div class="drawer-header">
           <strong>Compare Cases &amp; Rollups</strong>
-          <button id="btn-close-compare" class="hud-btn">Close</button>
+          <div class="pill-row">
+            <div class="seg-group" title="Filter Compare Matrix rows">
+              <button id="compare-mode-changed" class="seg-btn active">Changed</button>
+              <button id="compare-mode-all" class="seg-btn">All</button>
+            </div>
+            <button id="btn-copy-md" class="hud-btn" title="Copy Markdown report">Copy MD</button>
+            <button id="btn-copy-csv" class="hud-btn" title="Copy CSV table">Copy CSV</button>
+            <button id="btn-close-compare" class="hud-btn">Close</button>
+          </div>
         </div>
         <div id="compare-table-wrap"></div>
       </section>

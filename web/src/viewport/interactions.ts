@@ -1,14 +1,15 @@
 import type { Card, Command, EvaluatedSnapshot, FeasibleMap2DResult, MarkupPoint, Rect } from "../engine/generated/index.ts";
 import {
   activeTabOf, addCardLine, addCardTab, cardsByTag, LENSES, makeCard,
-  muteCards, parseAssignSym, pointInRect, type AppState,
+  muteCards, parseAssignSym, pointInRect, upsertCaseDelta, type AppState,
 } from "../state.ts";
-import { ACTIONS } from "../ui/actions.ts";
+import { ACTIONS, runPluginCard } from "../ui/actions.ts";
 import { handleCanvasContextMenu } from "../ui/contextMenu.ts";
 import type { HudController } from "../ui/hud.ts";
 import { loadBenchTargets, parseBenchCsv } from "../ui/paretoExplorer.ts";
+import { parseAnyQuantity, type ScrubLiteral } from "./mathFormat.ts";
 import { PLOT_PAD_L, PLOT_PAD_R } from "./overlays.ts";
-import { axisSeriesToPlotData, computeCardHeight, LITERAL_SCRUB_RE, type DraftLinkState, type HitRegion } from "./renderer.ts";
+import { axisSeriesToPlotData, computeCardHeight, LITERAL_SCRUB_RE, parseScrubLiteral, type DraftLinkState, type HitRegion } from "./renderer.ts";
 import { MAP2D_PAD, map2DOverlay } from "./viewCards.ts";
 
 type DragMode =
@@ -16,31 +17,28 @@ type DragMode =
   | { kind: "pan"; startScreen: { x: number; y: number } }
   | { kind: "move" | "grab"; startWorld: { x: number; y: number }; origBounds: Map<string, Rect> }
   | { kind: "resize"; cardId: string; startWorld: { x: number; y: number }; orig: Rect }
-  | { kind: "marquee"; startWorld: { x: number; y: number } }
+  | { kind: "marquee" | "crop"; cardId?: string; startWorld: { x: number; y: number } }
   | { kind: "ink"; cardId: string; points: MarkupPoint[] }
-  | { kind: "crop"; cardId: string; startWorld: { x: number; y: number } }
   | { kind: "wire" }
   | { kind: "poke"; cardId: string }
   | { kind: "map2dScrub"; cardId: string; rect: Rect; res: FeasibleMap2DResult; x: number; y: number }
-  | {
-      kind: "plotScrub"; cardId: string; rect: Rect; isSweep: boolean;
-      currentX: number; minX: number; maxX: number;
-      inputSymbol: string; inputUnit: string; outputLabel: string; outputUnit: string;
-      xs: number[]; ys: number[];
-    }
-  | {
-      kind: "scrub"; startScreenX: number; cardId: string; tabId: string; lineIndex: number;
-      symbol: string; op: string; baseNum: number; tolOp: string; tolStr: string; unit: string; currentNum: number;
-    };
+  | { kind: "plotScrub"; cardId: string; rect: Rect; isSweep: boolean; currentX: number; minX: number; maxX: number; inputSymbol: string; inputUnit: string; outputLabel: string; outputUnit: string; xs: number[]; ys: number[] }
+  | { kind: "scrub"; startScreenX: number; cardId: string; tabId: string; lineIndex: number; lit: ScrubLiteral; currentNum: number };
 
 const CURSOR_BY_KIND: Partial<Record<string, string>> = {
   scrub: "ew-resize", plot: "ew-resize", map2d: "crosshair", outHandle: "crosshair", inHandle: "crosshair", resize: "nwse-resize",
   tab: "pointer", addTab: "pointer", addLine: "pointer", gate: "pointer", count: "pointer", link: "pointer", csvBadge: "pointer",
+  runPlugin: "pointer", sankeyUnit: "pointer", valueXray: "pointer", errorRow: "pointer",
 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-const formatRhs = (val: number, tolOp: string, tolStr: string, unit: string) =>
-  `${val}${tolOp ? ` ${tolOp} ${tolStr}` : ""}${unit && unit !== "1" ? ` ${unit}` : ""}`;
+const formatRhs = (val: number, tolOp: string, tolStr: string, unit: string, unitFirst = false) => {
+  const u = unit && unit !== "1" ? ` ${unit}` : "", t = tolOp ? ` ${tolOp} ${tolStr}` : "";
+  return unitFirst ? `${val}${u}${t}` : `${val}${t}${u}`;
+};
+const formatLitLine = (p: ScrubLiteral, val: number) =>
+  `${p.sym} ${p.op} ${formatRhs(val, p.tolOp, p.tolStr, p.unit, p.unitFirst)}${p.comment ? ` ${p.comment}` : ""}`;
+const IS_ERR_LINK = new Set(["error", "cycle", "unit-mismatch", "missing-source"]);
 
 export function initInteractions(state: AppState, hud: HudController): void {
   const { canvas } = state;
@@ -103,21 +101,88 @@ export function initInteractions(state: AppState, hud: HudController): void {
     return null;
   }
 
-  function commitLiteralOrOverride(cardId: string, tabId: string, lineIndex: number, sym: string, op: string, rhs: string): void {
-    const activeCase = state.getNonNominalCase();
-    if (activeCase) {
-      state.commit(
-        [{ op: "upsertCase", case: { ...activeCase, overrides: { ...activeCase.overrides, [`${cardId}.${sym}`]: rhs } } }],
-        `Override ${sym} in ${activeCase.name}`,
-      );
-      state.showToast(`Override ${sym} = ${rhs} in ${activeCase.name}`);
-      return;
+  function convertToLineUnit(val: number, fromUnit: string, toUnit: string, cardId: string, sym: string): number {
+    const f = fromUnit.trim() || "1", t = toUnit.trim() || "1";
+    if (f === t) return val;
+    const ev = state.snap.cards[cardId]?.symbols[sym]?.value;
+    const abs = Boolean(ev && "absolute" in ev && ev.absolute) || /^(?:°|deg)[CF]$/.test(f) || /^(?:°|deg)[CF]$/.test(t);
+    try { const conv = state.engine.convertQuantity(val, f, t, abs); if (Number.isFinite(conv.value)) return Number(conv.value.toPrecision(5)); }
+    catch { /* fall back */ }
+    return val;
+  }
+
+  function commitLiteralOrOverride(cardId: string, tabId: string, lineIndex: number, sym: string, op: string, rhs: string, comment = ""): void {
+    const ac = state.getNonNominalCase();
+    if (upsertCaseDelta(state, { overrides: { [`${cardId}.${sym}`]: rhs } }, `Override ${sym}`)) {
+      state.showToast(`Override ${sym} = ${rhs}${ac ? ` in ${ac.name}` : ""}`); return;
     }
     const tab = getTab(cardId, tabId);
     if (!tab) return;
     const nextLines = [...tab.lines];
-    nextLines[lineIndex] = `${sym} ${op} ${rhs}`;
+    nextLines[lineIndex] = `${sym} ${op} ${rhs}${comment ? ` ${comment}` : ""}`;
     state.commit([{ op: "patchTabLines", cardId, tabId, lines: nextLines }], `Scrub ${sym}`);
+  }
+
+  function openLineEditor(cardId: string, tabId: string, lineIndex: number, rect: Rect): void {
+    const card = state.doc.cards[cardId], tab = getTab(cardId, tabId);
+    if (!card || !tab) return;
+    const origLine = tab.lines[lineIndex] ?? "";
+    hud.openTransientInput(rect, origLine, (val) => {
+      const trimmed = val.trim(), origP = parseScrubLiteral(origLine), nextP = parseScrubLiteral(trimmed);
+      if (state.getNonNominalCase()?.kind.kind === "overlay" && origP && nextP && origP.sym === nextP.sym) {
+        commitLiteralOrOverride(card.id, tab.id, lineIndex, nextP.sym, nextP.op, formatRhs(nextP.num, nextP.tolOp, nextP.tolStr, nextP.unit, nextP.unitFirst), nextP.comment);
+        return;
+      }
+      const nextLines = [...tab.lines];
+      if (!trimmed) nextLines.splice(lineIndex, 1); else nextLines[lineIndex] = trimmed;
+      state.commit([{ op: "patchTabLines", cardId: card.id, tabId: tab.id, lines: nextLines }], `Edit line on ${card.name}`);
+    }, { autocomplete: true });
+  }
+
+  function cycleSankeyUnit(cardId: string): void {
+    const card = state.doc.cards[cardId];
+    if (!card) return;
+    const normU = (u?: string) => (u && u !== "1" ? parseAnyQuantity(`1 ${u}`)?.baseUnit ?? u : "");
+    const units = new Set<string>(), okIds = new Set(state.snap.links.filter((l) => l.status === "ok").map((l) => l.linkId));
+    for (const l of Object.values(state.doc.links)) {
+      if (l.muted || l.kind.type !== "flow" || !okIds.has(l.id) || l.from.anchor !== "symbol") continue;
+      const v = state.snap.cards[l.from.cardId]?.symbols[l.from.symbol]?.value;
+      const u = v && "unit" in v && typeof v.unit === "string" ? normU(v.unit) : "";
+      if (u) units.add(u);
+    }
+    if (units.size < 2) {
+      for (const c of Object.values(state.doc.cards)) {
+        if (c.muted || c.visual?.type === "view") continue;
+        for (const se of Object.values(state.snap.cards[c.id]?.symbols ?? {})) {
+          const u = "unit" in se.value && typeof se.value.unit === "string" ? normU(se.value.unit) : "";
+          if (u) units.add(u);
+        }
+      }
+    }
+    const list = Array.from(units).sort();
+    if (list.length < 2) { state.showToast("Sankey: only one unit dimension available"); return; }
+    const cur = typeof card.metadata?.unit === "string" ? normU(card.metadata.unit) : "";
+    const nextUnit = list[(Math.max(-1, list.indexOf(cur)) + 1) % list.length];
+    const incident = Object.values(state.doc.links).filter((l) => l.from.cardId === cardId || l.to.cardId === cardId);
+    state.commit([
+      { op: "deleteCards", cardIds: [cardId] },
+      { op: "addCard", card: { ...card, metadata: { ...(card.metadata ?? {}), unit: nextUnit } } },
+      ...incident.map((link) => ({ op: "addLink" as const, link })),
+    ], `Sankey unit → ${nextUnit}`);
+    state.showToast(`Sankey unit: ${nextUnit}`);
+  }
+
+  function pickWireTargetSymbol(targetId: string, dl: DraftLinkState): string {
+    if (dl.snappedTarget) return dl.snappedTarget.symbol;
+    const card = state.doc.cards[targetId], ce = state.snap.cards[targetId], tab = activeTabOf(card, ce);
+    const definedLhs = new Set<string>((tab?.lines ?? []).map(parseAssignSym).filter((s): s is string => Boolean(s)));
+    const bound = new Set<string>(ce?.boundSymbols ?? []), compat = new Set<string>(), prefix = `${targetId}:`;
+    for (const k of dl.compatibleKeys ?? []) if (k.startsWith(prefix)) compat.add(k.slice(prefix.length));
+    for (const r of state.hitRegions) if (r.kind === "inHandle" && r.cardId === targetId && r.symbol && !dl.incompatibleMap?.has(`${targetId}:${r.symbol}`)) compat.add(r.symbol);
+    const list = Array.from(compat), unboundRhs = list.filter((s) => !definedLhs.has(s) && !bound.has(s)), anyRhs = list.filter((s) => !definedLhs.has(s));
+    const pick = (pool: string[]) => pool.find((s) => s === dl.fromSymbol) ?? pool.find((s) => s.toLowerCase() === dl.fromSymbol.toLowerCase())
+      ?? (dl.sourceUnit ? pool.find((s) => card?.model?.symbols[s]?.unit === dl.sourceUnit) : undefined) ?? (pool.length === 1 ? pool[0] : undefined);
+    return pick(unboundRhs) ?? unboundRhs[0] ?? pick(anyRhs) ?? dl.fromSymbol;
   }
 
   function primaryOutputSymbol(cardId: string): string | null {
@@ -236,18 +301,15 @@ export function initInteractions(state: AppState, hud: HudController): void {
     const card = state.doc.cards[cardId], tab = getTab(cardId, tabId);
     if (!card || !tab) return;
     for (let i = 0; i < tab.lines.length; i++) {
-      const m = tab.lines[i].match(LITERAL_SCRUB_RE);
-      if (!m || card.model?.symbols[m[1]]?.lock === "sacred") continue;
-      const [, sym, op, numStr, tolOp, tolStr, unitStr] = m;
-      const base = Number(numStr), unit = (unitStr ?? "").trim() || "1";
-      const [lo, hi] = base > 0 ? [base * 0.1, base * 4.0] : base < 0 ? [base * 4.0, base * 0.1] : [-10, 10];
-      const res = state.engine.solveFor(cardId, lineIndex, cardId, sym, lo, hi);
-      if (res.converged && Number.isFinite(res.inputValue)) {
-        const nextLines = [...tab.lines];
-        const solved = Number(res.inputValue.toPrecision(4));
-        nextLines[i] = `${sym} ${op} ${formatRhs(solved, tolOp ?? "", tolStr ?? "", unit)}`;
-        state.commit([{ op: "patchTabLines", cardId, tabId, lines: nextLines }], `Goal-Seek ${sym}`);
-        state.showToast(`Goal-Seek solved ${sym} = ${solved}${unit === "1" ? "" : ` ${unit}`}`);
+      const p = parseScrubLiteral(tab.lines[i]);
+      if (!p || card.model?.symbols[p.sym]?.lock === "sacred") continue;
+      const [lo, hi] = p.num > 0 ? [p.num * 0.1, p.num * 4.0] : p.num < 0 ? [p.num * 4.0, p.num * 0.1] : [-10, 10];
+      const res = state.engine.solveFor(cardId, lineIndex, cardId, p.sym, lo, hi, p.unit && p.unit !== "1" ? p.unit : undefined);
+      const solvedRaw = res.solutionInUnit ?? res.inputValue;
+      if (res.converged && Number.isFinite(solvedRaw)) {
+        const solved = Number(solvedRaw.toPrecision(4));
+        commitLiteralOrOverride(cardId, tabId, i, p.sym, p.op, formatRhs(solved, p.tolOp, p.tolStr, p.unit, p.unitFirst), p.comment);
+        state.showToast(`Goal-Seek solved ${p.sym} = ${solved}${p.unit && p.unit !== "1" ? ` ${p.unit}` : ""}`);
         return;
       }
     }
@@ -288,15 +350,25 @@ export function initInteractions(state: AppState, hud: HudController): void {
       startWireDrag(r.cardId, r.symbol, { x: r.rect.x + 10, y: r.rect.y + 9 }, world);
       return true;
     }
+    if (r.kind === "runPlugin") { runPluginCard(state, r.cardId); return true; }
+    if (r.kind === "sankeyUnit") { cycleSankeyUnit(r.cardId); return true; }
+    if (r.kind === "valueXray" && r.symbol) {
+      const same = state.xrayTarget?.cardId === r.cardId && state.xrayTarget?.symbol === r.symbol;
+      state.xrayTarget = same ? null : { cardId: r.cardId, symbol: r.symbol, screenX: e.clientX, screenY: e.clientY };
+      state.scheduleDraw(); return true;
+    }
+    if (r.kind === "errorRow") {
+      if (r.lineIndex !== undefined && r.lineIndex >= 0) {
+        const tabId = r.tabId ?? activeTabOf(state.doc.cards[r.cardId], state.snap.cards[r.cardId])?.id;
+        if (tabId) openLineEditor(r.cardId, tabId, r.lineIndex, r.rect);
+      } else if (r.text) state.showToast(r.text, 4500);
+      return true;
+    }
     if (r.kind === "scrub" && r.tabId && r.lineIndex !== undefined && r.symbol) {
-      const m = getTab(r.cardId, r.tabId)?.lines[r.lineIndex]?.match(LITERAL_SCRUB_RE);
-      if (!m) return false;
-      const baseNum = Number(m[3]);
+      const lit = parseScrubLiteral(getTab(r.cardId, r.tabId)?.lines[r.lineIndex] ?? "");
+      if (!lit) return false;
       state.baselineSnap = state.snap; state.deltaFadeUntil = 0;
-      setMode({
-        kind: "scrub", startScreenX: e.clientX, cardId: r.cardId, tabId: r.tabId, lineIndex: r.lineIndex,
-        symbol: m[1], op: m[2], baseNum, tolOp: m[4] ?? "", tolStr: m[5] ?? "", unit: (m[6] ?? "").trim() || "1", currentNum: baseNum,
-      });
+      setMode({ kind: "scrub", startScreenX: e.clientX, cardId: r.cardId, tabId: r.tabId, lineIndex: r.lineIndex, lit, currentNum: lit.num });
       return true;
     }
     if (r.kind === "gate" && r.tabId && r.lineIndex !== undefined) {
@@ -306,21 +378,25 @@ export function initInteractions(state: AppState, hud: HudController): void {
       runUnitSafeGoalSeek(r.cardId, r.tabId, r.lineIndex);
       return true;
     }
-    if (r.kind === "tab" && r.tabId) { state.commit([{ op: "setActiveTab", cardId: r.cardId, tabId: r.tabId }]); return true; }
-    if ((r.kind as string) === "csvBadge") { hud.openCsvEditor(r.cardId); return true; }
-    if (r.kind === "addTab") { addCardTab(state, r.cardId); return true; }
-    if (r.kind === "addLine" && r.tabId) {
-      hud.openTransientInput(r.rect, "", (val) => addCardLine(state, r.cardId, r.tabId!, val), { autocomplete: true });
+    if (r.kind === "tab" && r.tabId) {
+      if (!upsertCaseDelta(state, { tabSelections: { [r.cardId]: r.tabId } }, `Select tab on ${state.doc.cards[r.cardId]?.name ?? r.cardId}`)) {
+        state.commit([{ op: "setActiveTab", cardId: r.cardId, tabId: r.tabId }]);
+      }
       return true;
     }
+    if ((r.kind as string) === "csvBadge") { hud.openCsvEditor(r.cardId); return true; }
+    if (r.kind === "addTab") { addCardTab(state, r.cardId); return true; }
+    if (r.kind === "addLine" && r.tabId) { hud.openTransientInput(r.rect, "", (val) => addCardLine(state, r.cardId, r.tabId!, val), { autocomplete: true }); return true; }
     if (r.kind === "count") {
       const card = state.doc.cards[r.cardId];
       if (card) {
         if (e.shiftKey) {
-          const cur = card.activeCount ?? card.count;
+          const ac = state.getNonNominalCase();
+          const cur = (ac?.kind.kind === "overlay" ? ac.activeCounts[card.id] : undefined) ?? card.activeCount ?? card.count;
           const next = cur > 0 ? Math.max(0, cur - 1) : card.count;
-          state.commit([{ op: "setCount", cardId: card.id, count: card.count, activeCount: next }], `N-1 ${card.name} (${next}/${card.count}×)`);
-          state.showToast(`${card.name}: ${next}/${card.count}× active`);
+          const routed = upsertCaseDelta(state, { activeCounts: { [card.id]: next } }, `N-1 ${card.name} (${next}/${card.count}×)`);
+          if (!routed) state.commit([{ op: "setCount", cardId: card.id, count: card.count, activeCount: next }], `N-1 ${card.name} (${next}/${card.count}×)`);
+          state.showToast(`${card.name}: ${next}/${card.count}× active${routed && ac ? ` in ${ac.name}` : ""}`);
         } else if (e.altKey) {
           const nextCount = card.count + 1;
           const nextActive = card.activeCount !== undefined && card.activeCount !== null ? card.activeCount + 1 : nextCount;
@@ -431,8 +507,8 @@ export function initInteractions(state: AppState, hud: HudController): void {
       const topId = hits[0];
       state.selectedLinkId = null;
       if (state.inkMode || state.activeTool === "ink") {
-        const b = state.doc.cards[topId].bounds;
-        setMode({ kind: "ink", cardId: topId, points: [{ u: (world.x - b.x) / b.width, v: (world.y - b.y) / b.height }] });
+        const card = state.doc.cards[topId], b = card.bounds, h = Math.max(1, cardHeight(card));
+        setMode({ kind: "ink", cardId: topId, points: [{ u: (world.x - b.x) / b.width, v: (world.y - b.y) / h }] });
         return;
       }
       if (!e.shiftKey && !state.selectedCardIds.has(topId)) state.selectedCardIds.clear();
@@ -442,6 +518,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       setMode({ kind: "move", startWorld: world, origBounds: snapshotBounds(state.selectedCardIds) });
     } else {
       state.selectedCardIds.clear(); state.selectedLinkId = null; state.selectedBundleLinkIds = null; state.impact = null;
+      state.xrayTarget = null;
       state.selectionChangedAt = 0;
       state.marquee = { x: world.x, y: world.y, width: 0, height: 0 };
       setMode({ kind: "marquee", startWorld: world });
@@ -469,6 +546,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       let cursor = state.cropCardId || state.activeTool === "ink" || state.activeTool === "link"
         ? "crosshair" : state.activeTool === "pan" ? "grab" : "default";
       let nextSubHover: string | null = null, nextBundleHover: string | null = null;
+      let nextErr: { text: string; screenX: number; screenY: number } | null = null;
       const r = topHitRegion(world.x, world.y);
       if (r) {
         if (r.kind === "bundle" && r.bundleKey) { nextBundleHover = r.bundleKey; cursor = "pointer"; }
@@ -478,9 +556,18 @@ export function initInteractions(state: AppState, hud: HudController): void {
           if (r.kind === "title" && r.subsystemTag) nextSubHover = r.subsystemTag;
           cursor = CURSOR_BY_KIND[r.kind] ?? cursor;
         }
+        if (r.kind === "errorRow") {
+          const text = r.text ?? state.snap.cards[r.cardId]?.errors[r.lineIndex ?? -1] ?? "";
+          if (text) nextErr = { text, screenX: e.clientX, screenY: e.clientY };
+        } else if (r.kind === "link" && r.linkId) {
+          const le = state.snap.links.find((l) => l.linkId === r.linkId);
+          if (le && IS_ERR_LINK.has(le.status)) nextErr = { text: le.message || `Link ${le.status}`, screenX: e.clientX, screenY: e.clientY };
+        }
       }
-      if (nextSubHover !== state.hoveredSubsystemTag || nextBundleHover !== state.hoveredBundleKey) {
-        state.hoveredSubsystemTag = nextSubHover; state.hoveredBundleKey = nextBundleHover; state.scheduleDraw();
+      const errChanged = (nextErr?.text ?? null) !== (state.hoveredError?.text ?? null)
+        || (nextErr !== null && (Math.abs(nextErr.screenX - (state.hoveredError?.screenX ?? 0)) > 2 || Math.abs(nextErr.screenY - (state.hoveredError?.screenY ?? 0)) > 2));
+      if (nextSubHover !== state.hoveredSubsystemTag || nextBundleHover !== state.hoveredBundleKey || errChanged) {
+        state.hoveredSubsystemTag = nextSubHover; state.hoveredBundleKey = nextBundleHover; state.hoveredError = nextErr; state.scheduleDraw();
       }
       canvas.style.cursor = cursor;
 
@@ -511,10 +598,10 @@ export function initInteractions(state: AppState, hud: HudController): void {
       applyPlotScrub(mode, world.x);
       return;
     } else if (mode.kind === "scrub") {
-      const scale = Math.abs(mode.baseNum) > 1e-30 ? Math.abs(mode.baseNum) : 1;
-      mode.currentNum = Number((mode.baseNum + (e.clientX - mode.startScreenX) * (e.shiftKey ? 0.002 : 0.01) * scale).toPrecision(4));
-      state.scrubLabel = `${mode.symbol} = ${mode.currentNum} ${mode.unit === "1" ? "" : mode.unit}`.trim();
-      state.snap = state.engine.previewEvaluate([{ cardId: mode.cardId, symbol: mode.symbol, value: mode.currentNum, unit: mode.unit }]);
+      const { lit } = mode, scale = Math.abs(lit.num) > 1e-30 ? Math.abs(lit.num) : 1;
+      mode.currentNum = Number((lit.num + (e.clientX - mode.startScreenX) * (e.shiftKey ? 0.002 : 0.01) * scale).toPrecision(4));
+      state.scrubLabel = `${lit.sym} = ${mode.currentNum} ${lit.unit && lit.unit !== "1" ? lit.unit : ""}`.trim();
+      state.snap = state.engine.previewEvaluate([{ cardId: mode.cardId, symbol: lit.sym, value: mode.currentNum, unit: lit.unit || "1" }]);
       hud.renderHud();
     } else if (mode.kind === "wire" && state.draftLink) {
       state.draftLink.cursorWorld = world;
@@ -560,83 +647,78 @@ export function initInteractions(state: AppState, hud: HudController): void {
     } else if (mode.kind === "marquee" && state.marquee) {
       state.marquee.width = world.x - state.marquee.x;
       state.marquee.height = world.y - state.marquee.y;
-    } else if (mode.kind === "crop") {
+    } else if (mode.kind === "crop" && mode.cardId) {
       const ir = cropImgRect(mode.cardId);
       if (!ir) return;
       const cx = clamp(world.x, ir.x, ir.x + ir.width), cy = clamp(world.y, ir.y, ir.y + ir.height);
       state.cropDragRect = { x: Math.min(mode.startWorld.x, cx), y: Math.min(mode.startWorld.y, cy), width: Math.abs(cx - mode.startWorld.x), height: Math.abs(cy - mode.startWorld.y) };
     } else if (mode.kind === "ink") {
-      const b = state.doc.cards[mode.cardId].bounds;
-      mode.points.push({ u: (world.x - b.x) / b.width, v: (world.y - b.y) / b.height });
-      state.doc.cards[mode.cardId].markup = [
-        ...state.doc.cards[mode.cardId].markup.filter((s) => s.id !== "__draft__"),
-        { id: "__draft__", color: "#dc2626", width: 2.2, points: mode.points },
-      ];
-    } else {
-      return;
-    }
+      const card = state.doc.cards[mode.cardId], b = card.bounds, h = Math.max(1, cardHeight(card));
+      mode.points.push({ u: (world.x - b.x) / b.width, v: (world.y - b.y) / h });
+      card.markup = [...card.markup.filter((s) => s.id !== "__draft__"), { id: "__draft__", color: "#dc2626", width: 2.2, points: mode.points }];
+    } else return;
     state.scheduleDraw();
   });
+
+  canvas.addEventListener("pointerleave", () => { if (state.hoveredError) { state.hoveredError = null; state.scheduleDraw(); } });
 
   canvas.addEventListener("pointerup", (e) => {
     if (mode.kind === "grab") return;
     if (mode.kind === "map2dScrub") {
-      const preBaseline = state.baselineSnap;
-      const { cardId, res, x, y } = mode;
+      const preBaseline = state.baselineSnap, { cardId, res, x, y } = mode;
       state.map2dCursors.delete(cardId);
       let committed = false;
+      const axes = [[res.xCardId, res.xSymbol, x, res.xUnit], [res.yCardId, res.ySymbol, y, res.yUnit]] as const;
       const activeCase = state.getNonNominalCase();
-      if (activeCase) {
-        const ov = map2DOverlay(res, x, y);
-        state.commit(
-          [{ op: "upsertCase", case: { ...activeCase, overrides: { ...activeCase.overrides, ...ov.overrides } } }],
-          `Scrub ${res.xSymbol}, ${res.ySymbol} in ${activeCase.name}`,
-        );
+      if (activeCase?.kind.kind === "overlay") {
+        const nextOv: Record<string, string> = {};
+        for (const [cid, sym, val, srcU] of axes) {
+          const tab = activeTabOf(state.doc.cards[cid], preBaseline?.cards[cid] ?? state.snap.cards[cid]);
+          const p = tab?.lines.map(parseScrubLiteral).find((l) => l?.sym === sym);
+          nextOv[`${cid}.${sym}`] = p
+            ? formatRhs(convertToLineUnit(val, srcU, p.unit, cid, sym), p.tolOp, p.tolStr, p.unit, p.unitFirst)
+            : formatRhs(val, "", "", srcU || "1");
+        }
+        upsertCaseDelta(state, { overrides: nextOv }, `Scrub ${res.xSymbol}, ${res.ySymbol} in ${activeCase.name}`);
         committed = true;
       } else {
         const patched = new Map<string, { cardId: string; tabId: string; lines: string[] }>();
-        for (const [cid, sym, val, unit] of [
-          [res.xCardId, res.xSymbol, x, res.xUnit],
-          [res.yCardId, res.ySymbol, y, res.yUnit],
-        ] as const) {
+        for (const [cid, sym, val, srcU] of axes) {
           const tab = activeTabOf(state.doc.cards[cid], preBaseline?.cards[cid] ?? state.snap.cards[cid]);
           if (!tab) continue;
-          const key = `${cid}::${tab.id}`;
-          const entry = patched.get(key) ?? { cardId: cid, tabId: tab.id, lines: [...tab.lines] };
-          const idx = entry.lines.findIndex((l) => l.match(LITERAL_SCRUB_RE)?.[1] === sym);
+          const key = `${cid}::${tab.id}`, entry = patched.get(key) ?? { cardId: cid, tabId: tab.id, lines: [...tab.lines] };
+          const idx = entry.lines.findIndex((l) => parseScrubLiteral(l)?.sym === sym);
           if (idx < 0) continue;
-          const m = entry.lines[idx].match(LITERAL_SCRUB_RE)!;
-          entry.lines[idx] = `${sym} ${m[2]} ${formatRhs(val, m[4] ?? "", m[5] ?? "", unit || (m[6] ?? "").trim() || "1")}`;
+          const p = parseScrubLiteral(entry.lines[idx])!;
+          entry.lines[idx] = formatLitLine(p, convertToLineUnit(val, srcU, p.unit, cid, sym));
           patched.set(key, entry);
         }
         const cmds: Command[] = [...patched.values()].map((p) => ({ op: "patchTabLines", ...p }));
-        if (cmds.length > 0) {
-          state.commit(cmds, `Scrub ${res.xSymbol}, ${res.ySymbol}`);
-          committed = true;
-        }
+        if (cmds.length > 0) { state.commit(cmds, `Scrub ${res.xSymbol}, ${res.ySymbol}`); committed = true; }
       }
       finishScrub(committed, preBaseline);
     } else if (mode.kind === "plotScrub" || mode.kind === "scrub") {
       const preBaseline = state.baselineSnap;
       let committed = false;
       if (mode.kind === "plotScrub" && mode.isSweep) {
-        const pm = mode;
-        const tab = activeTabOf(state.doc.cards[pm.cardId], state.snap.cards[pm.cardId]);
-        const idx = tab?.lines.findIndex((l) => l.match(LITERAL_SCRUB_RE)?.[1] === pm.inputSymbol) ?? -1;
+        const pm = mode, tab = activeTabOf(state.doc.cards[pm.cardId], state.snap.cards[pm.cardId]);
+        const idx = tab?.lines.findIndex((l) => parseScrubLiteral(l)?.sym === pm.inputSymbol) ?? -1;
         if (tab && idx >= 0) {
-          const m = tab.lines[idx].match(LITERAL_SCRUB_RE)!;
-          commitLiteralOrOverride(pm.cardId, tab.id, idx, pm.inputSymbol, m[2], formatRhs(pm.currentX, m[4] ?? "", m[5] ?? "", pm.inputUnit));
+          const p = parseScrubLiteral(tab.lines[idx])!;
+          const convVal = convertToLineUnit(pm.currentX, pm.inputUnit, p.unit, pm.cardId, pm.inputSymbol);
+          commitLiteralOrOverride(pm.cardId, tab.id, idx, pm.inputSymbol, p.op, formatRhs(convVal, p.tolOp, p.tolStr, p.unit, p.unitFirst), p.comment);
           committed = true;
         }
-      } else if (mode.kind === "scrub" && mode.currentNum !== mode.baseNum) {
-        commitLiteralOrOverride(mode.cardId, mode.tabId, mode.lineIndex, mode.symbol, mode.op, formatRhs(mode.currentNum, mode.tolOp, mode.tolStr, mode.unit));
+      } else if (mode.kind === "scrub" && mode.currentNum !== mode.lit.num) {
+        const { lit } = mode;
+        commitLiteralOrOverride(mode.cardId, mode.tabId, mode.lineIndex, lit.sym, lit.op, formatRhs(mode.currentNum, lit.tolOp, lit.tolStr, lit.unit, lit.unitFirst), lit.comment);
         committed = true;
       }
       finishScrub(committed, preBaseline);
     } else if (mode.kind === "wire" && state.draftLink) {
       const dl = state.draftLink;
       const targetId = dl.snappedTarget?.cardId ?? state.engine.hitTest(dl.cursorWorld.x, dl.cursorWorld.y).find((id) => id !== dl.fromCardId);
-      const targetSym = dl.snappedTarget?.symbol ?? dl.fromSymbol;
+      const targetSym = targetId ? pickWireTargetSymbol(targetId, dl) : dl.fromSymbol;
       state.draftLink = null;
       setMode({ kind: "none" });
       if (targetId) {
@@ -648,7 +730,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
           link: { id: "", kind, muted: false, waypoints: [], from: { anchor: "symbol", cardId: dl.fromCardId, symbol: dl.fromSymbol }, to: { anchor: "symbol", cardId: targetId, symbol: targetSym } },
         }], `${e.shiftKey ? "Provenance" : "Link"} ${dl.fromSymbol} -> ${targetSym}`);
       } else state.scheduleDraw();
-    } else if (mode.kind === "crop") {
+    } else if (mode.kind === "crop" && mode.cardId) {
       const c = state.doc.cards[mode.cardId], ir = cropImgRect(mode.cardId), r = state.cropDragRect;
       state.cropCardId = null; state.cropDragRect = null; setMode({ kind: "none" });
       if (c && ir && r && r.width >= 4 && r.height >= 4) {
@@ -722,22 +804,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
         return;
       }
       if (r.kind === "line" && r.tabId && r.lineIndex !== undefined) {
-        const card = state.doc.cards[r.cardId], tab = getTab(r.cardId, r.tabId);
-        if (card && tab) {
-          const origLine = tab.lines[r.lineIndex] ?? "";
-          hud.openTransientInput(r.rect, origLine, (val) => {
-            const trimmed = val.trim();
-            const origMatch = origLine.match(LITERAL_SCRUB_RE), nextMatch = trimmed.match(LITERAL_SCRUB_RE);
-            if (state.getNonNominalCase() && origMatch && nextMatch && origMatch[1] === nextMatch[1]) {
-              commitLiteralOrOverride(card.id, tab.id, r.lineIndex!, nextMatch[1], nextMatch[2], trimmed.slice(trimmed.indexOf("=") + 1).trim());
-              return;
-            }
-            const nextLines = [...tab.lines];
-            if (!trimmed) nextLines.splice(r.lineIndex!, 1);
-            else nextLines[r.lineIndex!] = trimmed;
-            state.commit([{ op: "patchTabLines", cardId: card.id, tabId: tab.id, lines: nextLines }], `Edit line on ${card.name}`);
-          }, { autocomplete: true });
-        }
+        openLineEditor(r.cardId, r.tabId, r.lineIndex, r.rect);
         return;
       }
     }
@@ -823,6 +890,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
   };
 
   const SIMPLE_KEYS: Record<string, (e: KeyboardEvent) => void> = {
+    a: (e) => { e.preventDefault(); hud.openPalette(); },
     v: () => { state.activeTool = "select"; state.inkMode = false; hud.renderHud(); },
     l: () => { state.activeTool = "link"; state.inkMode = false; hud.renderHud(); },
     h: () => { state.activeTool = "pan"; state.inkMode = false; hud.renderHud(); },
@@ -864,6 +932,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       } else if (state.backSolvePreview) { e.preventDefault(); state.cancelBackSolvePreview(); }
       else if (mode.kind !== "none") { e.preventDefault(); cancelActiveDrag(); }
       else if (csvPop) { e.preventDefault(); csvPop.remove(); }
+      else if (state.xrayTarget) { e.preventDefault(); state.xrayTarget = null; state.scheduleDraw(); }
       else if (anyPopoverOpen) state.closeAllPopovers();
       else if (document.body.classList.contains("presentation-mode")) {
         e.preventDefault(); document.body.classList.remove("presentation-mode"); state.showToast("Exited Review Mode", 1600);
@@ -876,7 +945,9 @@ export function initInteractions(state: AppState, hud: HudController): void {
       const card = state.doc.cards[cardId], tab = card?.model?.tabs[Number(e.key) - 1];
       if (card && tab && (state.snap.cards[cardId]?.activeTab ?? card.model?.activeTab) !== tab.id) {
         e.preventDefault();
-        state.commit([{ op: "setActiveTab", cardId, tabId: tab.id }], `Switch ${card.name} to ${tab.name}`);
+        if (!upsertCaseDelta(state, { tabSelections: { [cardId]: tab.id } }, `Switch ${card.name} to ${tab.name}`)) {
+          state.commit([{ op: "setActiveTab", cardId, tabId: tab.id }], `Switch ${card.name} to ${tab.name}`);
+        }
         state.showToast(`${card.name} → ${tab.name}`);
         return;
       }

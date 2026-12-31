@@ -5,8 +5,8 @@ import "./style.css";
 import { EngineClient } from "./engine/client.ts";
 import type { Point2D, Rect } from "./engine/generated/index.ts";
 import { seedFullOutpost, seedLunarBase } from "./engine/lunarStarter.ts";
-import { createAppState, LENSES } from "./state.ts";
-import { initDaemonSync } from "./ui/daemonSync.ts";
+import { createAppState, LENSES, restoreAutosaveIfPresent } from "./state.ts";
+import { initDaemonSync, rebaseCurrentProposal } from "./ui/daemonSync.ts";
 import { initHud, type HudController } from "./ui/hud.ts";
 import { initParetoExplorer } from "./ui/paretoExplorer.ts";
 import { initInteractions } from "./viewport/interactions.ts";
@@ -186,8 +186,13 @@ async function boot(): Promise<void> {
   hud = initHud(state);
   const pareto = initParetoExplorer(state, hud);
   document.getElementById("btn-explore")!.onclick = () => pareto.toggle();
+  document.getElementById("status-errors")!.onclick = () => hud.jumpToFirstError();
   initInteractions(state, hud);
-  initDaemonSync(state);
+  const hasDaemon = new URLSearchParams(window.location.search).has("daemon");
+  if (hasDaemon) initDaemonSync(state);
+  else if (restoreAutosaveIfPresent(state)) state.showToast("Restored autosaved workspace");
+  const btnRebase = document.getElementById("btn-rebase-proposal");
+  if (btnRebase && !btnRebase.onclick) btnRebase.onclick = () => { void rebaseCurrentProposal(state); };
   state.setTheme(state.theme, true);
   if (document.fonts) {
     const specs = ['500 12px "Inter Variable"', '600 12px "Inter Variable"', '400 11px "JetBrains Mono Variable"', '500 11px "JetBrains Mono Variable"', '600 11px "JetBrains Mono Variable"', 'italic 400 11px "JetBrains Mono Variable"'];
