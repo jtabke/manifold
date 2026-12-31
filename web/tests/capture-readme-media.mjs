@@ -110,6 +110,21 @@ class FrameRecorder {
   }
 }
 
+async function ensureFontsReady(page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.allSettled([
+      document.fonts.load('600 13px "Inter Variable"'),
+      document.fonts.load('500 11px "Inter Variable"'),
+      document.fonts.load('600 12px "JetBrains Mono Variable"'),
+      document.fonts.load('400 12px "JetBrains Mono Variable"'),
+    ]);
+    await document.fonts.ready;
+    window.__MANIFOLD__?.refreshFromEngine();
+  });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}
+
 async function getCardScreenRect(page, cardId) {
   return page.evaluate((id) => {
     const doc = window.__MANIFOLD__.engine.document();
@@ -190,37 +205,17 @@ try {
     });
     await page.goto(viteUrl, { waitUntil: "networkidle" });
     await page.waitForFunction(() => Boolean(window.__MANIFOLD__));
+    await ensureFontsReady(page);
 
     // Load Actuator Drive (6 Cards) — fills ~75% of canvas cleanly with live ± uncertainties,
-    // inline CSV catalog, and real engineering tension (1/2 gates: thermal FAIL, gearbox PASS)
+    // inline CSV catalog, and real engineering tension (2/3 gates: thermal FAIL, inverter & gearbox PASS)
     await page.click("#btn-menu");
     await page.click("#btn-actuator");
     await page.waitForFunction(
       () => document.getElementById("doc-name")?.textContent === "actuator-drive",
     );
-    await page.waitForTimeout(200);
-
-    // Give thermal card breathing room above gearbox before opening its live sweep plot
-    await page.evaluate(() => {
-      const eng = window.__MANIFOLD__.engine;
-      const doc = eng.document();
-      eng.dispatch({
-        expectedRevision: eng.revision(),
-        summary: "Space thermal card for sweep plot",
-        commands: [
-          {
-            op: "moveCards",
-            moves: [
-              { cardId: "thermal", x: doc.cards.thermal.bounds.x, y: doc.cards.thermal.bounds.y - 45 },
-              { cardId: "gearbox", x: doc.cards.gearbox.bounds.x, y: doc.cards.gearbox.bounds.y + 45 },
-            ],
-          },
-        ],
-      });
-      window.__MANIFOLD__.refreshFromEngine();
-    });
     await page.keyboard.press("f");
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(150);
 
     // Select thermal card by clicking its header (y + 14, NOT the tab strip at y + 40!)
     // and open live sweep plot so the dashed 125°C gate line is visible
@@ -258,6 +253,7 @@ try {
     });
     await page.goto(viteUrl, { waitUntil: "networkidle" });
     await page.waitForFunction(() => Boolean(window.__MANIFOLD__));
+    await ensureFontsReady(page);
 
     // Load Full Outpost (22 Cards)
     await page.click("#btn-menu");
@@ -393,6 +389,7 @@ try {
     });
     await page.goto(viteUrl, { waitUntil: "networkidle" });
     await page.waitForFunction(() => Boolean(window.__MANIFOLD__));
+    await ensureFontsReady(page);
     await page.waitForFunction(
       () => document.getElementById("status-gates")?.textContent === "2/2 gates",
     );
@@ -408,7 +405,7 @@ try {
     );
     await rec.snap(page, 10);
 
-    // 3. Open 3-Tab Explore Drawer — Tab 1: Frontier (~1.2s)
+    // 3. Open 4-Tab Explore Drawer — Tab 1: Frontier (~1.2s)
     await page.click("#btn-explore");
     await page.waitForFunction(
       () => !document.getElementById("pareto-popover")?.classList.contains("hidden"),
@@ -511,6 +508,7 @@ try {
     });
     await page.goto(viteUrl, { waitUntil: "networkidle" });
     await page.waitForFunction(() => Boolean(window.__MANIFOLD__));
+    await ensureFontsReady(page);
 
     // Load Actuator Drive (6 Cards)
     await page.click("#btn-menu");
@@ -518,31 +516,13 @@ try {
     await page.waitForFunction(
       () => document.getElementById("doc-name")?.textContent === "actuator-drive",
     );
-    await page.waitForTimeout(180);
-
-    // Space thermal & gearbox cleanly so sweep plot has zero overlap
-    await page.evaluate(() => {
-      const eng = window.__MANIFOLD__.engine;
-      const doc = eng.document();
-      eng.dispatch({
-        expectedRevision: eng.revision(),
-        summary: "Space thermal card for sweep plot",
-        commands: [
-          {
-            op: "moveCards",
-            moves: [
-              { cardId: "thermal", x: doc.cards.thermal.bounds.x, y: doc.cards.thermal.bounds.y - 45 },
-              { cardId: "gearbox", x: doc.cards.gearbox.bounds.x, y: doc.cards.gearbox.bounds.y + 45 },
-            ],
-          },
-        ],
-      });
-      window.__MANIFOLD__.refreshFromEngine();
-    });
+    await page.waitForFunction(
+      () => document.getElementById("status-gates")?.textContent === "2/3 gates",
+    );
     await page.keyboard.press("f");
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(150);
 
-    // Hold baseline STD-FET (FAIL)
+    // Hold baseline STD-FET (FAIL: 2/3 gates)
     await rec.snap(page, 8);
 
     // Select thermal card by clicking its header (y + 14) and open live sweep plot (P)
@@ -561,24 +541,24 @@ try {
     await page.waitForTimeout(150);
     await rec.snap(page, 10);
 
-    // Switch Case -> PRO-GaN Upgrade (PASS)
+    // Switch Case -> PRO-GaN Upgrade (PASS: 3/3 gates)
     await page.click('button[data-case-id="pro-gan"]');
     await page.waitForFunction(
-      () => document.getElementById("status-gates")?.textContent === "2/2 gates",
+      () => document.getElementById("status-gates")?.textContent === "3/3 gates",
     );
     await rec.snap(page, 10);
 
-    // Switch Case -> ULTRA-SiC Peak (PASS)
+    // Switch Case -> ULTRA-SiC Peak (PASS: 3/3 gates)
     await page.click('button[data-case-id="ultra-sic"]');
     await page.waitForFunction(
-      () => document.getElementById("status-gates")?.textContent === "2/2 gates",
+      () => document.getElementById("status-gates")?.textContent === "3/3 gates",
     );
     await rec.snap(page, 10);
 
     // Switch back to STD-FET (Baseline) and smoothly drag-scrub the sweep plot on thermal card
     await page.click('button[data-case-id="nominal"]');
     await page.waitForFunction(
-      () => document.getElementById("status-gates")?.textContent === "1/2 gates",
+      () => document.getElementById("status-gates")?.textContent === "2/3 gates",
     );
     await rec.snap(page, 6);
 
@@ -664,6 +644,7 @@ try {
       const coengUrl = `${viteUrl}?daemon=${encodeURIComponent(daemonUrl)}&token=${encodeURIComponent(daemonToken)}`;
       await page.goto(coengUrl, { waitUntil: "networkidle" });
       await page.waitForFunction(() => Boolean(window.__MANIFOLD__));
+      await ensureFontsReady(page);
       await page.waitForFunction(
         () => !document.getElementById("daemon-beacon")?.classList.contains("hidden"),
         { timeout: 10000 },

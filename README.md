@@ -5,46 +5,65 @@
 <h1 align="center">Manifold</h1>
 <p align="center"><strong>A bicycle for the engineering mind.</strong></p>
 
-Hardware trade studies usually fracture across three places that drift out of sync by Friday: brittle Excel sheets with hidden unit bugs, disconnected Python scripts, and static block diagrams pasted into slide decks.
+Hardware design breaks across four disconnected tools that drift out of sync by Friday: sizing lives in fragile spreadsheets, physics in ad-hoc scripts, architecture in static diagrams, and design reviews in stale slide decks.
 
-**Manifold** replaces all three with one live, unit-checked, uncertainty-propagating spatial workspace. Wire physical equations, part catalogs, and out-of-process Python/SciPy solvers directly on an infinite canvas, compare operating corners and fault cases side by side, and co-engineer live with AI agents over MCP—reviewing every proposed edit as an interactive visual diff before it touches your design.
+**Manifold** unifies all four into one live, unit-checked, 64-draw uncertainty-propagating spatial workspace—keeping equations, architecture, 2D trade maps, stress tests, bench calibration, and AI co-engineering in lockstep at `< 1 ms` WASM speed.
 
 ![Manifold Studio Slate Spatial Engineering Canvas](docs/images/hero-canvas.png)
 
 ---
 
+## Why Engineers Switch
+
+| Today (Excel + Python + Visio + Slides) | With Manifold |
+| --- | --- |
+| **Guess inputs & re-run scripts** to hunt for a feasible operating point | **Navigate the entire 2D design space** live with `0%` constraint walls, Pareto frontiers, and multi-knob back-solving |
+| **Discover stack-up & fault failures on the bench** when tolerances align | **Auto-hunt worst-case tolerances & `N-1` faults** via 64-draw correlated `±` propagation and ranked adversarial stress tests |
+| **Rebuild diagrams & slide decks before every review** while files drift | **One click from live workspace to Git PR diffs & offline HTML reviews**—with AI agents proposing visual diffs you approve before they land |
+
+---
+
 ## Three Primitives, Zero Tool Silos
 
-Every Manifold workspace composes from **three primitives**:
+Every Manifold workspace composes from **three irreducible primitives**:
 
-1. **`Card`** — A live engineering sheet holding equations (`P = 10 ± 0.5 kW`), requirement gates (`T_j <= 125 degC`), alternate design tabs, redundancy counts (`N-1` active units), inline CSV part tables, or external solver outputs—layered across non-destructive `Base`, `Ink`, and `Live` planes.
+1. **`Card`** — A live engineering sheet holding equations (`P = 10 ± 0.5 kW`), requirement gates (`T_j <= 125 degC`), alternate design tabs, redundancy counts (`N-1`), inline CSV part tables, or external solver outputs—layered across non-destructive `Base`, `Ink`, and `Live` planes.
 2. **`Link`** — A typed signal or provenance wire connecting cards, symbols, or regions—carrying scalars, correlated `±` distributions, sweep/transient curves, or many-to-one bus rollups (`Sum`, `Max`, `Min`).
 3. **`Case`** — A flat, inspectable overlay unifying operating corners, design options, agent proposals, and ordered mission-phase sequences (`Draft`, `Proposed`, `Adopted`, `Archived`).
-
-Write uncertainties directly inline with `±` (for example `R_th = 1.2 ± 0.15 K/W`, `R_ds = 25 mOhm ± 10%`). Manifold propagates correlated `±` uncertainty across the full dependency graph—including coupled feedback loops—so shared noise cancels properly (`x - x == 0`) while requirement gates continuously report live pass/fail probabilities.
 
 ---
 
 ## Capabilities
 
-- **3-Level Semantic Zoom & Auto-Organize:** Zoom smoothly from live equation sheets down to subsystem architecture blocks with automatic unit-checked budget rollups, bundled signal highways, drag-to-rearrange layout, load shedding (`M`), and `Alt+Hold` `N-1` fault probes. Press `Shift+L` (**Organize**) to lay out cards and subsystems left-to-right by signal flow.
+### Zoom from equations to system architecture—and untangle layouts in one keystroke
+
+Collapse subsystems into rolled-up chips (`Card.parent_id`), route orthogonal signal buses cleanly left-to-right, and switch into distraction-free review mode without ever redrawing a block diagram. Probe `N-1` faults or shed loads interactively on the live schematic while every downstream gate updates in real time.
 
 ![3-Level Semantic Zoom and Auto-Organize](docs/images/semantic-zoom-organize.gif)
 
-- **Live Cases, 3-Tab Design Space Explorer & Mission Sequences:** Compare nominal, eclipse, fault, and playable mission-phase `Sequence` timelines (`28-Day Cycle`) directly on the canvas, or right-click any failing gate for guided multi-knob back-solving. Open **Explore** to inspect the multi-objective **Frontier**, drag a live crosshair across the continuous **2D Feasible Map** with its `0%` margin boundary, and probe ranked **Adversarial Stress Test** corners (`WCCA`, `N-1`, single-point faults)—previewing every point live on the canvas and adopting it as a `Case` in one click.
+### Explore the entire feasible trade space instead of tuning one knob at a time
 
-![Live Case Overlays and 3-Tab Design Space Explorer](docs/images/live-cases-and-pareto.gif)
+Compare nominal, fault, and playable mission-phase `Sequence` cases side by side, or right-click any failing gate for guided multi-knob back-solving. Drag a live crosshair across the **2D Feasible Map** (with labeled `0%` constraint walls and a `3σ` tolerance box), inspect the **Pareto Frontier**, rank **Adversarial Stress Test** corners (`WCCA`, `N-1`, `SPOF`), or fit parameters to measured hardware data with **Calibrate to Bench**—adopting any point as a `Case` in one click.
 
-- **Catalogs, Correlated Uncertainty & Live Transient Curves:** Query inline CSV part catalogs via `lookup()` and `interp()`, propagate correlated `±` tolerances through thermal and electrical stacks, plot live sweep and transient curves with limit lines (`min()`, `max()`, `mean()`, `at()` wired straight into gates), and render solver-generated SVG/PNG schematics on any card's `Base` plane.
+![Live Case Overlays and 4-Tab Design Space Explorer](docs/images/live-cases-and-pareto.gif)
+
+### Propagate correlated `±` tolerances, part catalogs, and transient curves in `< 1 ms`
+
+Write inline tolerances (`R_th = 1.2 ± 0.15 K/W`, `R_ds = 25 mOhm ± 10%`) and query inline CSV catalogs via `lookup()` and `interp()`—Manifold propagates 64-draw correlated Latin Hypercube Sampling (`3σ` / `P05` / `P95`) through coupled Anderson-accelerated feedback loops so shared noise cancels properly (`x - x == 0`). Wire live sweep and transient curves (`min()`, `max()`, `mean()`, `at()`) straight into requirement gates and render solver-generated SVG/PNG schematics directly on any card.
 
 ![Inline CSV Catalog, Correlated Uncertainty Equations, and Live Transient Curve](docs/images/malleable-primitives-live.gif)
 
-- **Live Human + Agent Co-Engineering:** Connect any MCP-capable agent to `manifoldd` and review its edits in the browser's **Proposal Diff** rail (`Preview`, `Focus`, `Apply`, `Dismiss`) with structural diffs, `before → after` value shifts, and gate transitions—protected by per-session Bearer auth, localhost-only CORS, and atomic disk persistence.
+### Co-engineer live with AI agents—with human-in-the-loop visual diffs
+
+Connect any MCP-capable agent to `manifoldd` and review every proposed equation, link, or trade option in the browser's **Proposal Diff** rail (`Preview`, `Focus`, `Apply`, `Dismiss`) before it touches your design. Every proposal surfaces structural diffs, `before → after` value shifts, and gate transitions—guarded by per-session Bearer auth, localhost-only CORS, and atomic disk persistence.
 
 ![Live Agent Proposal Diff Review with Canvas Preview and One-Click Apply](docs/images/agent-coengineering-live.gif)
 
-- **Readable Engineering Typography & Themes:** Ships with `Studio Slate` plus 6 WCAG AA light/dark themes, native math subscripts/superscripts (`Q_reject` → `Qᵣₑⱼₑ𝒸ₜ`, `m²`), and crisp monochrome instrument chrome.
-- **Out-of-Process Compute Plugins:** Attach allowlisted local Python, SciPy, FEA, or CAD solvers to any card tab with automatic upstream input resolution, SI unit verification, and content-hash caching.
+### Also Built In
+
+- **Fast Drafting & Traceability:** Inline equation/unit autocomplete, `SymbolMeta` & inline CSV quick-editors, stampable `$alias` blueprints, datasheet region cropping (`VisualLayer::Crop`) with `Provenance` stale-link badges, and quick keyboard controls (`Shift+L` Organize, `Shift+F` Review Mode, `M` load-shed, `Alt+Hold` `N-1` fault probe).
+- **Git-Native Persistence & Offline HTML Reports:** Open and save diff-friendly canonical `.manifold.json` workspaces transparently alongside portable `.manifold` ZIP archives, and export 100% offline interactive HTML design review reports (with inline SVG topology and a live `Case` switcher) alongside JSON, Markdown, and CSV tables.
+- **Readable Engineering Typography & Compute Plugins:** Ships with `Studio Slate` plus 6 WCAG AA light/dark themes, native math subscripts/superscripts (`Q_reject` → `Qᵣₑⱼₑ𝒸ₜ`, `m²`), and allowlisted local Python, SciPy, FEA, or CAD solvers with automatic upstream input resolution, SI unit verification, and content-hash caching.
 
 ---
 
@@ -88,11 +107,13 @@ make dev
   --plugins plugins/registry.json
 ```
 
-### Export Design Review Reports & BOM Tables
+### Git-Native Workspaces & Shareable Design Reports
 
-Generate shareable Markdown design review reports or CSV budget/BOM tables directly from any `.manifold` archive (optionally scoped to a specific `--case` or written to `--out`):
+Every CLI command works transparently on both portable `.manifold` ZIP archives and Git-friendly canonical `.manifold.json` files. Export 100% offline interactive HTML design review reports (with inline SVG topology and a live `Case` switcher), canonical JSON, Markdown reviews, or CSV budget/BOM tables (optionally scoped to a specific `--case`):
 
 ```sh
+./target/debug/manifold export workspace.manifold --format html --out design-review.html
+./target/debug/manifold export workspace.manifold --format json --out workspace.manifold.json
 ./target/debug/manifold export workspace.manifold --format md --out design-review.md
 ./target/debug/manifold export workspace.manifold --format csv --out budget-table.csv
 ```
@@ -143,10 +164,10 @@ Manifold's core engine is written in **Rust** and compiles to both **WebAssembly
 | `crates/manifold-units` | 8-component SI dimensional algebra, affine `°C`/`°F` vs `K`, compound unit parser/formatter |
 | `crates/manifold-math` | Expression AST, scientific built-ins, inequality gates, correlated `±` ensemble evaluation |
 | `crates/manifold-protocol` | Canonical `Card + Link + Case` + `CommandBatch` schema (`ts-rs` → `web/src/engine/generated/`) |
-| `crates/manifold-graph` | Atomic `CommandBatch` engine, `Arc`-shared Undo/Redo, Sugiyama auto-layout, `impact_graph`, `.manifold` ZIP I/O |
-| `crates/manifold-eval` | Topological DAG + Tarjan SCC solver, `Sequence` integrator, `prepare_edit`, `explore` (`sweep`, `sensitivity`, `solve_for`, `pareto`) |
-| `crates/manifold-spatial` | R-tree hit testing, marquee queries, and link routing |
-| `crates/manifold-wasm` | `wasm-bindgen` bridge (~0.2 ms scalar / ~1.0 ms 16-draw ensemble eval) |
+| `crates/manifold-graph` | Atomic `CommandBatch` engine, `Arc`-shared Undo/Redo, Sugiyama auto-layout, `impact_graph`, `.manifold` ZIP & canonical `.manifold.json` I/O |
+| `crates/manifold-eval` | Topological DAG + Anderson-accelerated Tarjan SCC solver, `Sequence` integrator, `prepare_edit`, `explore` (`sweep`, `sensitivity`, `solve_for`, `pareto`, `calibrate`) |
+| `crates/manifold-spatial` | R-tree hit testing, marquee queries, and rounded-orthogonal link routing |
+| `crates/manifold-wasm` | `wasm-bindgen` bridge (~0.2 ms scalar / `< 1 ms` 64-draw LHS ensemble eval) |
 | `crates/manifold-cli` | Unified `manifold` binary: `init`, `inspect`, `export`, `prepare`, `apply`, `serve` (`manifoldd`), `mcp`, `plugin` |
 | `web/` | Thin immediate-mode Canvas2D spatial UI (`<= 8,000 LOC` budget, zero math/solver logic in TS) |
 | `plugins/` | Zero-dependency `@block(...)` Python JSON-RPC 2.0 SDK, `registry.json`, and `thermal_transient.py` / `cantilever_beam.py` / `lunar_radiator.py` examples |

@@ -12,183 +12,70 @@ export interface ActionDef {
   run: (state: AppState, hud: HudController) => void;
 }
 
-/**
- * Single declarative Action Registry shared by the `⌘K` Command Palette and Context Menus.
- */
+/** Single declarative Action Registry shared by the `⌘K` Command Palette and Context Menus. */
+const startBlueprintStamp = (state: AppState, bp: ReturnType<AppState["listBlueprints"]>[number]) => {
+  state.activeBlueprint = bp;
+  state.blueprintCursor = state.screenToWorld(state.lastMouseScreen.x, state.lastMouseScreen.y);
+  state.showToast("Click canvas to stamp blueprint · Esc to cancel", 3600);
+  state.scheduleDraw();
+};
+
+const act = (
+  id: string,
+  label: string,
+  run: ActionDef["run"],
+  opts?: Pick<ActionDef, "shortcut" | "keywords" | "when">,
+): ActionDef => ({ id, label, run, ...opts });
+
+const togglePanel = (id: string, onOpen: () => void) => {
+  const panel = document.getElementById(id)!;
+  panel.classList.toggle("hidden");
+  if (!panel.classList.contains("hidden")) onOpen();
+};
+
 export const ACTIONS: ActionDef[] = [
-  {
-    id: "fit-all",
-    label: "Fit All Cards to View",
-    shortcut: "F",
-    keywords: "zoom frame camera center",
-    run: (state) => state.fitCameraToCards(),
-  },
-  {
-    id: "reset-zoom",
-    label: "Reset Zoom to 100%",
-    keywords: "camera zoom",
-    run: (state, hud) => {
-      state.camera.zoom = 1;
-      hud.renderHud();
-      state.scheduleDraw();
-    },
-  },
-  {
-    id: "toggle-outliner",
-    label: "Toggle System Outliner",
-    shortcut: "Alt+O",
-    keywords: "tree sidebar list cards cases",
-    run: (_state, hud) => {
-      const rail = document.getElementById("outliner-rail")!;
-      rail.classList.toggle("hidden");
-      if (!rail.classList.contains("hidden")) hud.renderOutliner();
-    },
-  },
-  {
-    id: "toggle-presentation",
-    label: "Toggle Review / Presentation Mode",
-    shortcut: "Shift+F",
-    keywords: "review presentation pdr cdr clean fullscreen hide hud",
-    run: (state) => {
-      const on = document.body.classList.toggle("presentation-mode");
-      if (on) {
-        state.closeAllPopovers();
-        state.showToast("Review Mode — press Shift+F or Esc to exit", 3200);
-      } else {
-        state.showToast("Exited Review Mode", 1600);
-      }
-    },
-  },
-  {
-    id: "toggle-compare",
-    label: "Toggle Compare Cases Matrix",
-    shortcut: "C",
-    keywords: "table matrix rollup compare budget",
-    run: (_state, hud) => {
-      const drawer = document.getElementById("compare-drawer")!;
-      drawer.classList.toggle("hidden");
-      if (!drawer.classList.contains("hidden")) hud.renderCompareTable();
-    },
-  },
-  {
-    id: "explore-pareto",
-    label: "Explore: Pareto Frontier",
-    keywords: "pareto trade frontier optimize explore",
-    run: () => openExploreDrawer("pareto"),
-  },
-  {
-    id: "explore-map2d",
-    label: "Explore: 2D Feasible Map",
-    keywords: "2d map feasible region contour envelope explore",
-    run: () => openExploreDrawer("map2d"),
-  },
-  {
-    id: "explore-stress",
-    label: "Explore: Adversarial Stress Test",
-    keywords: "stress adversarial wcca n-1 spof break fault explore",
-    run: () => openExploreDrawer("stress"),
-  },
-  {
-    id: "auto-organize",
-    label: "Auto-Organize Layout by Signal Flow",
-    shortcut: "Shift+L",
-    keywords: "layout tidy clean arrange sort align desktop subsystem",
-    run: (state) => {
-      state.organizeLayout();
-    },
-  },
-  {
-    id: "toggle-minimap",
-    label: "Toggle Canvas Minimap",
-    keywords: "overview map radar navigation",
-    run: (state, hud) => {
-      state.showMinimap = !state.showMinimap;
-      hud.renderHud();
-      state.scheduleDraw();
-    },
-  },
-  {
-    id: "cycle-theme",
-    label: "Cycle Studio Theme",
-    shortcut: "T",
-    keywords: "appearance mode dark light slate palette color",
-    run: (state, hud) => {
-      state.setTheme(cycleTheme(state.theme));
-      hud.renderHud();
-    },
-  },
-  ...THEME_LIST.map((t) => ({
-    id: `theme-${t.id}`,
-    label: `Theme: ${t.name}`,
-    keywords: `appearance color palette ${t.polarity} ${t.id}`,
-    run: (state: AppState, hud: HudController) => {
-      state.setTheme(t.id);
-      hud.renderHud();
-    },
-  })),
-  {
-    id: "cycle-lens",
-    label: "Cycle Viewport Shading Lens",
-    shortcut: "Z",
-    keywords: "schematic margin provenance time",
-    run: (state, hud) => {
-      state.lensIdx = (state.lensIdx + 1) % LENSES.length;
-      hud.renderHud();
-      state.scheduleDraw();
-    },
-  },
-  {
-    id: "toggle-plot",
-    label: "Toggle Sweep Plot on Selected Card",
-    shortcut: "P",
-    keywords: "chart graph curve trade",
-    when: (state) => state.selectedCardIds.size === 1,
-    run: (state) => {
-      const id = Array.from(state.selectedCardIds)[0];
-      if (!id) return;
-      if (state.plotEnabledCards.has(id)) state.plotEnabledCards.delete(id);
-      else state.plotEnabledCards.add(id);
-      state.recomputeCardPlots();
-      state.scheduleDraw();
-    },
-  },
-  {
-    id: "duplicate-selected",
-    label: "Duplicate Selected Card(s)",
-    shortcut: "⌘D",
-    keywords: "copy clone",
-    when: (state) => state.selectedCardIds.size > 0,
-    run: (_state, hud) => hud.duplicateSelectedCards(),
-  },
-  {
-    id: "undo",
-    label: "Undo Last Change",
-    shortcut: "⌘Z",
-    when: (state) => state.engine.canUndo(),
-    run: (state) => {
-      if (state.undo()) state.refresh();
-    },
-  },
-  {
-    id: "redo",
-    label: "Redo Change",
-    shortcut: "⇧⌘Z",
-    when: (state) => state.engine.canRedo(),
-    run: (state) => {
-      if (state.redo()) state.refresh();
-    },
-  },
+  act("fit-all", "Fit All Cards to View", (s) => s.fitCameraToCards(), { shortcut: "F", keywords: "zoom frame camera center" }),
+  act("reset-zoom", "Reset Zoom to 100%", (s, h) => { s.camera.zoom = 1; h.renderHud(); s.scheduleDraw(); }, { keywords: "camera zoom" }),
+  act("toggle-outliner", "Toggle System Outliner", (_s, h) => togglePanel("outliner-rail", h.renderOutliner), { shortcut: "Alt+O", keywords: "tree sidebar list cards cases" }),
+  act("toggle-presentation", "Toggle Review / Presentation Mode", (s) => {
+    const on = document.body.classList.toggle("presentation-mode");
+    if (on) s.closeAllPopovers();
+    s.showToast(on ? "Review Mode — press Shift+F or Esc to exit" : "Exited Review Mode", on ? 3200 : 1600);
+  }, { shortcut: "Shift+F", keywords: "review presentation pdr cdr clean fullscreen hide hud" }),
+  act("toggle-compare", "Toggle Compare Cases Matrix", (_s, h) => togglePanel("compare-drawer", h.renderCompareTable), { shortcut: "C", keywords: "table matrix rollup compare budget" }),
+  act("explore-pareto", "Explore: Pareto Frontier", () => openExploreDrawer("pareto"), { keywords: "pareto trade frontier optimize explore" }),
+  act("explore-map2d", "Explore: 2D Feasible Map", () => openExploreDrawer("map2d"), { keywords: "2d map feasible region contour envelope explore" }),
+  act("explore-stress", "Explore: Adversarial Stress Test", () => openExploreDrawer("stress"), { keywords: "stress adversarial wcca n-1 spof break fault explore" }),
+  act("explore-calibrate", "Explore: Calibrate to Bench", () => openExploreDrawer("calibrate"), { keywords: "calibrate bench telemetry fit residual levenberg marquardt explore" }),
+  act("auto-organize", "Auto-Organize Layout by Signal Flow", (s) => s.organizeLayout(), { shortcut: "Shift+L", keywords: "layout tidy clean arrange sort align desktop subsystem" }),
+  act("toggle-minimap", "Toggle Canvas Minimap", (s, h) => { s.showMinimap = !s.showMinimap; h.renderHud(); s.scheduleDraw(); }, { keywords: "overview map radar navigation" }),
+  act("cycle-theme", "Cycle Studio Theme", (s, h) => { s.setTheme(cycleTheme(s.theme)); h.renderHud(); }, { shortcut: "T", keywords: "appearance mode dark light slate palette color" }),
+  ...THEME_LIST.map((t) =>
+    act(`theme-${t.id}`, `Theme: ${t.name}`, (s, h) => { s.setTheme(t.id); h.renderHud(); }, { keywords: `appearance color palette ${t.polarity} ${t.id}` }),
+  ),
+  act("cycle-lens", "Cycle Viewport Shading Lens", (s, h) => { s.lensIdx = (s.lensIdx + 1) % LENSES.length; h.renderHud(); s.scheduleDraw(); }, { shortcut: "Z", keywords: "schematic margin provenance time" }),
+  act("toggle-plot", "Toggle Sweep Plot on Selected Card", (s) => {
+    const id = Array.from(s.selectedCardIds)[0];
+    if (id) s.toggleCardPlot(id);
+  }, { shortcut: "P", keywords: "chart graph curve trade", when: (s) => s.selectedCardIds.size === 1 }),
+  act("duplicate-selected", "Duplicate Selected Card(s)", (_s, h) => h.duplicateSelectedCards(), { shortcut: "⌘D", keywords: "copy clone", when: (s) => s.selectedCardIds.size > 0 }),
+  act("stamp-blueprint", "Stamp Blueprint", (s) => {
+    const bps = s.listBlueprints();
+    if (bps.length) startBlueprintStamp(s, bps[bps.length - 1]);
+  }, { shortcut: "Shift+B", keywords: "blueprint template stamp module pattern" }),
+  act("undo", "Undo Last Change", (s) => { if (s.undo()) s.refresh(); }, { shortcut: "⌘Z", when: (s) => s.engine.canUndo() }),
+  act("redo", "Redo Change", (s) => { if (s.redo()) s.refresh(); }, { shortcut: "⇧⌘Z", when: (s) => s.engine.canRedo() }),
 ];
 
 export function matchActions(query: string, state: AppState): ActionDef[] {
   const q = query.trim().toLowerCase();
-  return ACTIONS.filter((a) => {
+  const bpActions = state.listBlueprints().map((bp) =>
+    act(`stamp-bp-${bp.id}`, `Stamp Blueprint: ${bp.name}`, (s) => startBlueprintStamp(s, bp), {
+      keywords: `blueprint template stamp ${bp.name.toLowerCase()}`,
+    }),
+  );
+  return [...ACTIONS, ...bpActions].filter((a) => {
     if (a.when && !a.when(state)) return false;
-    if (!q) return true;
-    return (
-      a.label.toLowerCase().includes(q) ||
-      (a.keywords?.toLowerCase().includes(q) ?? false) ||
-      a.id.includes(q)
-    );
+    return !q || a.label.toLowerCase().includes(q) || (a.keywords?.toLowerCase().includes(q) ?? false) || a.id.includes(q);
   });
 }

@@ -57,26 +57,39 @@ const actionItem = (id: string, state: AppState, hud: HudController, label?: str
   return item(label ?? act.label, () => act.run(state, hud), act.shortcut ? { shortcut: act.shortcut } : undefined);
 };
 
+const metaSubmenu = <T>(
+  title: string,
+  options: readonly [T, string][],
+  active: T,
+  onPick: (v: T, lbl: string) => void,
+): ContextMenuItem =>
+  item(title, undefined, {
+    submenu: options.map(([v, lbl]) => item(`${active === v ? "✓ " : ""}${lbl}`, () => onPick(v, lbl))),
+  });
+
+const backSolveAllItem = (state: AppState): ContextMenuItem =>
+  item("Back-Solve All Failing Gates…", () => {
+    if (!state.previewBackSolve()) state.showToast("Back-Solve: all gates passing or no tunable knobs found");
+  });
+
 const ICON_PLOT = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 13.5H13.5M3.5 11L6.5 7.5L9.5 9L13 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ICON_MUTE = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 2.5L13.5 13.5M6.5 4.2A5.5 5.5 0 0 1 13.5 8c-.6 1.2-1.5 2.1-2.5 2.7M9.5 11.8A5.5 5.5 0 0 1 2.5 8c.6-1.2 1.5-2.1 2.5-2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
 const ICON_DUP = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" stroke="currentColor" stroke-width="1.4"/></svg>`;
 const ICON_DEL = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 4.5H13M6 4.5V3h4v1.5M5 4.5L5.5 13h5L11 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-let activeKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+const ROLLUP_OPTS: readonly [RollupKind | null, string][] = [[null, "None"], ["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
+const SCALE_OPTS: readonly [MultiplicityScale, string][] = [["none", "None"], ["installedCount", "Installed Count"], ["activeCount", "Active Count"]];
+const BUS_OPTS: readonly [RollupKind, string][] = [["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
 
+let activeKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 function detachMenuKeys(): void {
   if (!activeKeyHandler) return;
   window.removeEventListener("keydown", activeKeyHandler, true);
   activeKeyHandler = null;
 }
 
-function buildMenuContainer(
-  container: HTMLElement,
-  entries: ContextMenuEntry[],
-  closeMenu: () => void,
-): HTMLButtonElement[] {
+function buildMenuContainer(container: HTMLElement, entries: ContextMenuEntry[], closeMenu: () => void): HTMLButtonElement[] {
   const focusables: HTMLButtonElement[] = [];
-
   for (const entry of entries) {
     if (entry === "sep") { container.appendChild(el("div", "menu-sep")); continue; }
     if (entry.kind === "header") { container.appendChild(el("div", "ctx-header", entry.text)); continue; }
@@ -98,23 +111,20 @@ function buildMenuContainer(
     const leftPrefix = entry.swatches
       ? `<span class="theme-swatch-row">${entry.swatches.map((c) => `<span class="theme-swatch-dot" style="background:${c}"></span>`).join("")}</span>`
       : entry.dotColor ? `<span class="case-dot" style="background:${entry.dotColor}"></span>` : "";
-    const rightSuffix = entry.submenu
-      ? `<span class="ctx-arrow">▸</span>`
+    const rightSuffix = entry.submenu ? `<span class="ctx-arrow">▸</span>`
       : entry.checked ? `<span class="ctx-check">✓</span>`
       : entry.shortcut ? `<span class="menu-shortcut">${escapeHtml(entry.shortcut)}</span>` : "";
     btn.innerHTML = `<span class="ctx-label">${leftPrefix}${escapeHtml(entry.label)}</span>${rightSuffix}`;
     rowWrap.appendChild(btn);
 
     if (entry.submenu) {
-      const subEl = document.createElement("div");
-      subEl.className = "popover context-menu ctx-submenu hidden";
+      const subEl = el("div", "popover context-menu ctx-submenu hidden");
       buildMenuContainer(subEl, entry.submenu, closeMenu);
       rowWrap.appendChild(subEl);
       const openSub = () => {
         container.querySelectorAll(".ctx-submenu").forEach((s) => { if (s !== subEl) s.classList.add("hidden"); });
         subEl.classList.remove("hidden");
-        const pr = rowWrap.getBoundingClientRect();
-        const sr = subEl.getBoundingClientRect();
+        const pr = rowWrap.getBoundingClientRect(), sr = subEl.getBoundingClientRect();
         subEl.style.left = pr.right + sr.width + 10 > window.innerWidth ? `${-sr.width - 4}px` : `${pr.width + 4}px`;
         subEl.style.top = `${Math.min(0, window.innerHeight - pr.top - sr.height - 10)}px`;
       };
@@ -124,19 +134,13 @@ function buildMenuContainer(
       btn.onmouseenter = () => container.querySelectorAll(".ctx-submenu").forEach((s) => s.classList.add("hidden"));
       btn.onclick = () => { closeMenu(); entry.onClick?.(); };
     }
-
     focusables.push(btn);
     container.appendChild(rowWrap);
   }
   return focusables;
 }
 
-export function showContextMenu(
-  state: AppState,
-  screenX: number,
-  screenY: number,
-  entries: ContextMenuEntry[],
-): void {
+export function showContextMenu(state: AppState, screenX: number, screenY: number, entries: ContextMenuEntry[]): void {
   const menu = document.getElementById("context-menu")!;
   detachMenuKeys();
   state.closeAllPopovers();
@@ -149,10 +153,7 @@ export function showContextMenu(
   menu.style.top = `${Math.max(8, Math.min(screenY, window.innerHeight - rect.height - 10))}px`;
 
   let focusIdx = -1;
-  const setFocus = (idx: number) => {
-    focusables.forEach((b, i) => b.classList.toggle("focused", i === idx));
-    focusIdx = idx;
-  };
+  const setFocus = (idx: number) => { focusables.forEach((b, i) => b.classList.toggle("focused", i === idx)); focusIdx = idx; };
   activeKeyHandler = (e: KeyboardEvent) => {
     if (menu.classList.contains("hidden")) { detachMenuKeys(); return; }
     if (e.key === "Escape") { e.preventDefault(); closeMenu(); }
@@ -195,10 +196,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
         "sep",
       ];
       if (failingCard) {
-        entries.push(item(`Inspect Failing (${shortModuleName(failingCard.name)})`, () => {
-          state.selectCard(failingCard.id, true);
-          hud.renderHud();
-        }));
+        entries.push(item(`Inspect Failing (${shortModuleName(failingCard.name)})`, () => { state.selectCard(failingCard.id, true); hud.renderHud(); }));
       }
       if (outgoingLinks.length > 0) {
         const outMuted = outgoingLinks.every((l) => l.muted);
@@ -212,8 +210,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
       entries.push(
         item("Fork Case from Current State", () => {
           const id = uniqueCaseId(state.doc, "case");
-          const num = id.slice(5);
-          const name = `${tag.toUpperCase()} Trade ${num}`;
+          const name = `${tag.toUpperCase()} Trade ${id.slice(5)}`;
           state.commit([{ op: "upsertCase", case: makeCase(id, name) }, { op: "setActiveCases", caseIds: [id] }], `Fork Case ${tag.toUpperCase()} Trade`);
           state.showToast(`Forked Case: ${name}`);
         }),
@@ -278,7 +275,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
     const gateHit = state.hitRegions.find(
       (r) => r.cardId === cardId && r.kind === "gate" && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect),
     );
-    if (gateHit && gateHit.lineIndex !== undefined) {
+    if (gateHit?.lineIndex !== undefined) {
       entries.push(
         hdr("GATE"),
         item("Back-Solve Gate (Multi-Knob)", () => {
@@ -312,8 +309,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
         if (sym && card.model) {
           const activeCase = state.getNonNominalCase();
           if (activeCase) {
-            const ovKey = `${cardId}.${sym}`;
-            const curOv = activeCase.overrides[ovKey];
+            const ovKey = `${cardId}.${sym}`, curOv = activeCase.overrides[ovKey];
             const eqIdx = rawLine.indexOf("=");
             const defaultRhs = curOv ?? (eqIdx >= 0 ? rawLine.slice(eqIdx + 1).trim() : "");
             entries.push(item(`Override in ${activeCase.name}…`, () => {
@@ -326,8 +322,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
             }));
             if (curOv !== undefined) {
               entries.push(item(`Clear Override (${activeCase.name})`, () => {
-                const nextOv = { ...activeCase.overrides };
-                delete nextOv[ovKey];
+                const nextOv = { ...activeCase.overrides }; delete nextOv[ovKey];
                 state.commit([{ op: "upsertCase", case: { ...activeCase, overrides: nextOv } }], `Clear ${sym} override in ${activeCase.name}`);
               }));
             }
@@ -337,22 +332,10 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
           const patchMeta = (patch: Partial<SymbolMeta>, desc: string) =>
             state.commit([{ op: "setSymbolMeta", cardId, symbol: sym, meta: { ...baseMeta, ...patch } }], `${desc} ${sym}`);
           const isSacred = meta?.lock === "sacred";
-          const curRollup = meta?.rollup ?? null;
-          const curScale = meta?.scaleBy ?? "none";
-          const curBusOp = meta?.busOp ?? "sum";
-          const rollupOpts: [RollupKind | null, string][] = [[null, "None"], ["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
-          const scaleOpts: [MultiplicityScale, string][] = [["none", "None"], ["installedCount", "Installed Count"], ["activeCount", "Active Count"]];
-          const busOpts: [RollupKind, string][] = [["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
           entries.push(
-            item("Rollup", undefined, {
-              submenu: rollupOpts.map(([v, lbl]) => item(`${curRollup === v ? "✓ " : ""}${lbl}`, () => patchMeta({ rollup: v }, `Set rollup ${lbl}`))),
-            }),
-            item("Scale By", undefined, {
-              submenu: scaleOpts.map(([v, lbl]) => item(`${curScale === v ? "✓ " : ""}${lbl}`, () => patchMeta({ scaleBy: v }, `Set scaleBy ${lbl}`))),
-            }),
-            item("Bus Op", undefined, {
-              submenu: busOpts.map(([v, lbl]) => item(`${curBusOp === v ? "✓ " : ""}${lbl}`, () => patchMeta({ busOp: v }, `Set busOp ${lbl}`))),
-            }),
+            metaSubmenu("Rollup", ROLLUP_OPTS, meta?.rollup ?? null, (v, lbl) => patchMeta({ rollup: v }, `Set rollup ${lbl}`)),
+            metaSubmenu("Scale By", SCALE_OPTS, meta?.scaleBy ?? "none", (v, lbl) => patchMeta({ scaleBy: v }, `Set scaleBy ${lbl}`)),
+            metaSubmenu("Bus Op", BUS_OPTS, meta?.busOp ?? "sum", (v, lbl) => patchMeta({ busOp: v }, `Set busOp ${lbl}`)),
             item(isSacred ? `Unlock ${sym}` : `Lock ${sym} as Sacred`, () => {
               patchMeta({ lock: isSacred ? "tunable" : "sacred" }, isSacred ? "Unlock" : "Lock");
             }, { shortcut: "🔒" }),
@@ -360,8 +343,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
         }
         entries.push(
           item("Delete Equation", () => {
-            const next = [...tab.lines];
-            next.splice(lineHit.lineIndex!, 1);
+            const next = [...tab.lines]; next.splice(lineHit.lineIndex!, 1);
             state.commit([{ op: "patchTabLines", cardId, tabId: tab.id, lines: next }], `Delete line on ${card.name}`);
           }, { danger: true }),
           "sep",
@@ -371,6 +353,46 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
 
     const multiCount = state.selectedCardIds.size;
     entries.push(hdr(multiCount > 1 ? `${multiCount} CARDS SELECTED` : `CARD · ${card.name}`));
+
+    if (multiCount > 1) {
+      entries.push(item("Group into Subsystem Chip", () => state.groupSelectionIntoChip()));
+      if (multiCount === 2) {
+        const [aId, bId] = Array.from(state.selectedCardIds);
+        entries.push(item("Pin Provenance to Selected", () => {
+          state.commit([{
+            op: "addLink",
+            link: {
+              id: "", muted: false, waypoints: [],
+              from: { anchor: "card", cardId: aId }, to: { anchor: "card", cardId: bId },
+              kind: { type: "provenance", pinnedRevision: state.doc.revision, intent: "Cited from source" },
+            },
+          }], "Pin Provenance link");
+          state.showToast("Pinned provenance link between selected cards");
+        }));
+      }
+    } else {
+      if (Object.values(state.doc.cards).some((c) => c.parentId === cardId)) {
+        entries.push(item(
+          state.collapsedParents.has(cardId) ? "Expand Subsystem" : "Collapse Subsystem",
+          () => state.toggleCollapseParent(cardId),
+          { shortcut: "2× Click" },
+        ));
+      }
+      if (card.visual?.type === "media") {
+        entries.push(item("Crop Datasheet Region…", () => {
+          state.cropCardId = cardId; state.cropDragRect = null;
+          state.showToast("Drag a crop box on the image · Esc to cancel", 3600);
+          state.scheduleDraw();
+        }));
+      }
+      entries.push(item("Pin Provenance Link (Shift+Drag)", () => {
+        state.activeTool = "link"; state.inkMode = false; hud.renderHud();
+        state.showToast("Hold Shift while dragging a wire to create a Provenance link", 3200);
+      }));
+    }
+    entries.push(item("Save Selection as Blueprint…", () => {
+      hud.openTransientInput(titleRect, multiCount > 1 ? "" : card.name, (val) => { if (val.trim()) state.saveSelectionAsBlueprint(val.trim()); });
+    }));
 
     const activeTab = activeTabOf(card);
     if (activeTab?.fidelity.kind === "plugin") {
@@ -382,9 +404,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
     if (activeTab) {
       entries.push(item("Add Equation…", () => {
         const y = card.bounds.y + (card.model!.tabs.length > 1 ? 64 : 40) + activeTab.lines.length * 25;
-        hud.openTransientInput({ x: card.bounds.x + 8, y, width: card.bounds.width - 16, height: 22 }, "", (val) => {
-          addCardLine(state, cardId, activeTab.id, val);
-        }, { autocomplete: true });
+        hud.openTransientInput({ x: card.bounds.x + 8, y, width: card.bounds.width - 16, height: 22 }, "", (val) => addCardLine(state, cardId, activeTab.id, val), { autocomplete: true });
       }));
     }
     const attachPluginTab = (pluginId: string) => {
@@ -425,15 +445,10 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
       item("Subsystem Tag", undefined, { submenu: tagSubmenu }),
       item("Explore", undefined, {
         submenu: [
-          item("Back-Solve All Failing Gates…", () => {
-            if (!state.previewBackSolve()) state.showToast("Back-Solve: all gates passing or no tunable knobs found");
-          }),
+          backSolveAllItem(state),
           item(state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot" : "Show Sweep Plot", () => state.toggleCardPlot(cardId), { shortcut: "P" }),
           item("Frame Card", () => state.fitCameraToCards([cardId]), { shortcut: "F" }),
-          item("Compare Cases", () => {
-            document.getElementById("compare-drawer")!.classList.remove("hidden");
-            hud.renderCompareTable();
-          }, { shortcut: "C" }),
+          item("Compare Cases", () => { document.getElementById("compare-drawer")!.classList.remove("hidden"); hud.renderCompareTable(); }, { shortcut: "C" }),
         ],
       }),
     );
@@ -451,10 +466,17 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
       const newId = Object.keys(state.doc.cards).find((id) => !beforeIds.has(id));
       if (newId) state.selectCard(newId);
     }, { shortcut: "2× Click" }),
-    item("Command & Jump Palette…", () => hud.openPalette(), { shortcut: "⌘K" }),
-    item("Back-Solve All Failing Gates…", () => {
-      if (!state.previewBackSolve()) state.showToast("Back-Solve: all gates passing or no tunable knobs found");
+    item("Stamp Blueprint", undefined, {
+      submenu: state.listBlueprints().map((bp) =>
+        item(`${bp.name} (${bp.cards.length})`, () => {
+          state.activeBlueprint = bp; state.blueprintCursor = world;
+          state.showToast("Click canvas to stamp blueprint · Esc to cancel", 3600);
+          state.scheduleDraw();
+        }),
+      ),
     }),
+    item("Command & Jump Palette…", () => hud.openPalette(), { shortcut: "⌘K" }),
+    backSolveAllItem(state),
     "sep",
     item("Viewport", undefined, {
       submenu: [

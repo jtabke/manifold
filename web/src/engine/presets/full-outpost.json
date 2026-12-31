@@ -1,0 +1,2112 @@
+[
+  {
+    "op": "addCard",
+    "card": {
+      "id": "pwr-fsp",
+      "name": "Kilopower FSP (4×)",
+      "revision": 0,
+      "bounds": {
+        "x": 40,
+        "y": 60,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power"
+      ],
+      "muted": false,
+      "count": 4,
+      "model": {
+        "tabs": [
+          {
+            "id": "pwr-fsp-t1",
+            "name": "10 kWe Unit",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "P_out = 10 ± 0.4 kW",
+              "Q_core = 30 kW",
+              "mass = 1500 kg"
+            ]
+          }
+        ],
+        "activeTab": "pwr-fsp-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "installedCount",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "P_out": {
+            "unit": "kW",
+            "scaleBy": "activeCount",
+            "lock": "tunable"
+          },
+          "Q_core": {
+            "unit": "kW",
+            "scaleBy": "activeCount",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "pwr-vsat",
+      "name": "Vertical Solar Towers (2×)",
+      "revision": 0,
+      "bounds": {
+        "x": 40,
+        "y": 245,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power"
+      ],
+      "muted": false,
+      "count": 2,
+      "model": {
+        "tabs": [
+          {
+            "id": "pwr-vsat-t1",
+            "name": "VSAT 12 kW",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "sun_frac = 1",
+              "P_out = 12 kW * sun_frac",
+              "mass = 420 kg"
+            ]
+          }
+        ],
+        "activeTab": "pwr-vsat-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "installedCount",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "P_out": {
+            "unit": "kW",
+            "scaleBy": "activeCount",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "pwr-batt",
+      "name": "Regenerative Fuel Cell",
+      "revision": 0,
+      "bounds": {
+        "x": 40,
+        "y": 430,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "pwr-batt-t1",
+            "name": "RFC Bank",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "P_discharge = 8 kW",
+              "E_store = 2400 kWh",
+              "mass = 980 kg"
+            ]
+          }
+        ],
+        "activeTab": "pwr-batt-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "pwr-pmad",
+      "name": "120 VDC Main PMAD Bus",
+      "revision": 0,
+      "bounds": {
+        "x": 400,
+        "y": 150,
+        "width": 310,
+        "height": 176
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "pwr-pmad-t1",
+            "name": "Bus Balance",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "eta_bus = 0.94 ± 0.015",
+              "P_avail = P_gen * eta_bus",
+              "Q_loss = P_gen * (1 - eta_bus)",
+              "mass = 320 kg",
+              "P_avail >= 48 kW"
+            ]
+          }
+        ],
+        "activeTab": "pwr-pmad-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "P_gen": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "sacred",
+            "busOp": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "pwr-pdu",
+      "name": "28 VDC Avionics PDU",
+      "revision": 0,
+      "bounds": {
+        "x": 400,
+        "y": 365,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "pwr-pdu-t1",
+            "name": "Step-Down",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "P_av = 0.14 * P_in",
+              "Q_pdu = 0.08 * P_av",
+              "mass = 115 kg",
+              "P_av >= 5.5 kW"
+            ]
+          }
+        ],
+        "activeTab": "pwr-pdu-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "P_in": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "hab-shell",
+      "name": "Pressurized Habitat Core",
+      "revision": 0,
+      "bounds": {
+        "x": 840,
+        "y": 40,
+        "width": 300,
+        "height": 172
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "eclss"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "hab-shell-t1",
+            "name": "4-Crew Module",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "crew = 4",
+              "P_hab = 0.28 * P_in",
+              "Q_met = crew * 0.14 kW",
+              "mass = 4200 kg",
+              "P_hab >= 12 kW"
+            ]
+          }
+        ],
+        "activeTab": "hab-shell-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "P_in": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "hab-o2",
+      "name": "OGS Water Electrolysis",
+      "revision": 0,
+      "bounds": {
+        "x": 1200,
+        "y": 40,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "eclss"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "hab-o2-t1",
+            "name": "O2 Loop",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "O2_gen = 0.84 kg * crew",
+              "P_ogs = 2.6 kW",
+              "mass = 340 kg",
+              "O2_gen >= 3.2 kg"
+            ]
+          }
+        ],
+        "activeTab": "hab-o2-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "crew": {
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "hab-co2",
+      "name": "CDRA CO2 Scrubber",
+      "revision": 0,
+      "bounds": {
+        "x": 840,
+        "y": 235,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "eclss"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "hab-co2-t1",
+            "name": "4-Bed Zeolite",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "CO2_rem = 1.05 kg * crew",
+              "Q_cdra = 1.8 kW",
+              "mass = 260 kg",
+              "CO2_rem >= 4.0 kg"
+            ]
+          }
+        ],
+        "activeTab": "hab-co2-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "crew": {
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "hab-water",
+      "name": "WPA Water Recovery",
+      "revision": 0,
+      "bounds": {
+        "x": 1200,
+        "y": 235,
+        "width": 300,
+        "height": 172
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "eclss"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "hab-water-t1",
+            "name": "94% Closure",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "eta_rec = 0.94",
+              "H2O_net = 4.5 kg * crew * eta_rec",
+              "Q_wpa = 0.9 kW",
+              "mass = 310 kg",
+              "H2O_net >= 16 kg"
+            ]
+          }
+        ],
+        "activeTab": "hab-water-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "crew": {
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "hab-airlock",
+      "name": "EVA Dust-Tolerant Airlock",
+      "revision": 0,
+      "bounds": {
+        "x": 1020,
+        "y": 425,
+        "width": 300,
+        "height": 172
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "eclss"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "hab-airlock-t1",
+            "name": "Suitport",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "P_eva = 1.4 kW",
+              "Q_eva = 0.6 kW",
+              "O2_loss = 0.035 * O2_supply",
+              "mass = 680 kg",
+              "O2_loss <= 0.25 kg"
+            ]
+          }
+        ],
+        "activeTab": "hab-airlock-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "O2_supply": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "thm-loop",
+      "name": "Dual-Loop Ammonia ATCS",
+      "revision": 0,
+      "bounds": {
+        "x": 1650,
+        "y": 60,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "thermal"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "thm-loop-t1",
+            "name": "Heat Bus",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "T_loop = 285 K",
+              "P_pump = 1.2 kW",
+              "mass = 410 kg",
+              "Q_total <= 55 kW"
+            ]
+          }
+        ],
+        "activeTab": "thm-loop-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "Q_total": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "sacred",
+            "busOp": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "thm-hx",
+      "name": "Interloop Heat Exchanger",
+      "revision": 0,
+      "bounds": {
+        "x": 1650,
+        "y": 255,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "thermal"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "thm-hx-t1",
+            "name": "Plate-Fin",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "eps_hx = 0.88",
+              "Q_xfer = Q_in * eps_hx",
+              "dT_hx = 8 K",
+              "mass = 195 kg"
+            ]
+          }
+        ],
+        "activeTab": "thm-hx-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "Q_in": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "thm-rad",
+      "name": "Deployable Radiator Wings (2×)",
+      "revision": 0,
+      "bounds": {
+        "x": 2010,
+        "y": 90,
+        "width": 344,
+        "height": 224
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "thermal"
+      ],
+      "muted": false,
+      "count": 2,
+      "model": {
+        "tabs": [
+          {
+            "id": "thm-rad-t1",
+            "name": "330 K Emissive",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "T_rad = 330 K",
+              "T_sink = 120 K",
+              "eps = 0.88 ± 0.03",
+              "q_flux = eps * 5.670374e-8 W/(m^2*K^4) * (T_rad^4 - T_sink^4)",
+              "A_req = Q_rej / q_flux",
+              "mass = A_req * 6.5 kg/m^2",
+              "A_req <= 62 m^2"
+            ]
+          }
+        ],
+        "activeTab": "thm-rad-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "Q_rej": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "T_rad": {
+            "unit": "K",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "thm-mli",
+      "name": "Cryo MLI & Sunshield",
+      "revision": 0,
+      "bounds": {
+        "x": 2010,
+        "y": 350,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "thermal"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "thm-mli-t1",
+            "name": "40-Layer",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "Q_leak = 0.65 kW",
+              "mass = 185 kg",
+              "Q_leak <= 1.0 kW"
+            ]
+          }
+        ],
+        "activeTab": "thm-mli-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "isru-exc",
+      "name": "Regolith Excavator Rover (2×)",
+      "revision": 0,
+      "bounds": {
+        "x": 840,
+        "y": 690,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "isru"
+      ],
+      "muted": false,
+      "count": 2,
+      "model": {
+        "tabs": [
+          {
+            "id": "isru-exc-t1",
+            "name": "Bucket Drum",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "m_reg = 120 kg",
+              "P_exc = 3.2 kW",
+              "mass = 460 kg",
+              "m_reg >= 100 kg"
+            ]
+          }
+        ],
+        "activeTab": "isru-exc-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "installedCount",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "m_reg": {
+            "unit": "kg",
+            "scaleBy": "activeCount",
+            "lock": "tunable"
+          },
+          "P_exc": {
+            "unit": "kW",
+            "scaleBy": "activeCount",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "isru-kiln",
+      "name": "Carbothermal Reduction Kiln",
+      "revision": 0,
+      "bounds": {
+        "x": 1200,
+        "y": 690,
+        "width": 300,
+        "height": 172
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "isru"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "isru-kiln-t1",
+            "name": "1650 C Reactor",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "yield_o2 = 0.14",
+              "m_o2 = m_in * yield_o2",
+              "Q_kiln = 14 kW",
+              "mass = 780 kg",
+              "m_o2 >= 30 kg"
+            ]
+          }
+        ],
+        "activeTab": "isru-kiln-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "m_in": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "P_bus": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "isru-liq",
+      "name": "LOX Cryocooler & Liquefier",
+      "revision": 0,
+      "bounds": {
+        "x": 840,
+        "y": 895,
+        "width": 300,
+        "height": 186
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "isru"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "isru-liq-t1",
+            "name": "90 K Pulse-Tube",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "eta_liq = 0.96",
+              "m_lox = m_gas * eta_liq",
+              "P_cryo = 6.5 kW",
+              "Q_cryo = 7.8 kW",
+              "T_lox = 90 K",
+              "mass = 520 kg"
+            ]
+          }
+        ],
+        "activeTab": "isru-liq-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "m_gas": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "isru-tank",
+      "name": "Zero-Boiloff LOX Depot",
+      "revision": 0,
+      "bounds": {
+        "x": 1200,
+        "y": 895,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "isru"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "isru-tank-t1",
+            "name": "20 t Tank",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "boiloff = 0.04 kg",
+              "m_stored = m_o2 - boiloff",
+              "mass = 1150 kg",
+              "m_stored >= 28 kg"
+            ]
+          }
+        ],
+        "activeTab": "isru-tank-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "m_o2": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "com-ka",
+      "name": "Ka-Band High-Gain Dish",
+      "revision": 0,
+      "bounds": {
+        "x": 1650,
+        "y": 690,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "comms"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "com-ka-t1",
+            "name": "Direct-to-Earth",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "P_tx = 0.25 kW",
+              "rate_dl = 150",
+              "mass = 68 kg",
+              "rate_dl >= 100"
+            ]
+          }
+        ],
+        "activeTab": "com-ka-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "P_bus": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "com-relay",
+      "name": "LunarNet Optical Relay",
+      "revision": 0,
+      "bounds": {
+        "x": 2010,
+        "y": 690,
+        "width": 300,
+        "height": 172
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "comms"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "com-relay-t1",
+            "name": "1550 nm Laser",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "P_opt = 0.18 kW",
+              "rate_opt = 620",
+              "rate_total = rate_opt + rate_dte",
+              "mass = 52 kg",
+              "rate_opt >= 500"
+            ]
+          }
+        ],
+        "activeTab": "com-relay-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "rate_dte": {
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "com-gnc",
+      "name": "PNT Timing & Beacon Array",
+      "revision": 0,
+      "bounds": {
+        "x": 1650,
+        "y": 880,
+        "width": 292,
+        "height": 150
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "comms"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "com-gnc-t1",
+            "name": "CSAC Clock",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "P_pnt = 0.32 kW",
+              "pos_err = 1.8 m",
+              "mass = 38 kg",
+              "pos_err <= 5 m"
+            ]
+          }
+        ],
+        "activeTab": "com-gnc-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "P_bus": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "com-fsw",
+      "name": "Fault-Tolerant Flight Comp",
+      "revision": 0,
+      "bounds": {
+        "x": 2010,
+        "y": 880,
+        "width": 300,
+        "height": 172
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "comms"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "com-fsw-t1",
+            "name": "TMR Rad-Hard",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "P_fsw = 0.45 kW",
+              "Q_av = P_fsw",
+              "cpu_margin = 42",
+              "mass = 45 kg",
+              "cpu_margin >= 30"
+            ]
+          }
+        ],
+        "activeTab": "com-fsw-t1",
+        "symbols": {
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "P_bus": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-1",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-fsp",
+        "symbol": "P_out"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "pwr-pmad",
+        "symbol": "P_gen"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-2",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-vsat",
+        "symbol": "P_out"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "pwr-pmad",
+        "symbol": "P_gen"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-3",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-batt",
+        "symbol": "P_discharge"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "pwr-pmad",
+        "symbol": "P_gen"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-4",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-pmad",
+        "symbol": "P_avail"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "pwr-pdu",
+        "symbol": "P_in"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-5",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-pmad",
+        "symbol": "P_avail"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "hab-shell",
+        "symbol": "P_in"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-6",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-pmad",
+        "symbol": "P_avail"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "isru-kiln",
+        "symbol": "P_bus"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-7",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-pmad",
+        "symbol": "Q_loss"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-8",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-pdu",
+        "symbol": "Q_pdu"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-9",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-pdu",
+        "symbol": "P_av"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "com-ka",
+        "symbol": "P_bus"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-10",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-pdu",
+        "symbol": "P_av"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "com-gnc",
+        "symbol": "P_bus"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-11",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "pwr-pdu",
+        "symbol": "P_av"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "com-fsw",
+        "symbol": "P_bus"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-12",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "hab-shell",
+        "symbol": "crew"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "hab-o2",
+        "symbol": "crew"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-13",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "hab-shell",
+        "symbol": "crew"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "hab-co2",
+        "symbol": "crew"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-14",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "hab-shell",
+        "symbol": "crew"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "hab-water",
+        "symbol": "crew"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-15",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "hab-o2",
+        "symbol": "O2_gen"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "hab-airlock",
+        "symbol": "O2_supply"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-16",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "hab-shell",
+        "symbol": "Q_met"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-17",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "hab-co2",
+        "symbol": "Q_cdra"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-18",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "hab-water",
+        "symbol": "Q_wpa"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-19",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "hab-airlock",
+        "symbol": "Q_eva"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-20",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-hx",
+        "symbol": "Q_in"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-21",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "thm-hx",
+        "symbol": "Q_xfer"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-rad",
+        "symbol": "Q_rej"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-22",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "thm-mli",
+        "symbol": "Q_leak"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-23",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "isru-exc",
+        "symbol": "m_reg"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "isru-kiln",
+        "symbol": "m_in"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-24",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "isru-kiln",
+        "symbol": "m_o2"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "isru-liq",
+        "symbol": "m_gas"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-25",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "isru-liq",
+        "symbol": "m_lox"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "isru-tank",
+        "symbol": "m_o2"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-26",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "isru-kiln",
+        "symbol": "Q_kiln"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-27",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "isru-liq",
+        "symbol": "Q_cryo"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-28",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "com-fsw",
+        "symbol": "Q_av"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thm-loop",
+        "symbol": "Q_total"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "ol-29",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "com-ka",
+        "symbol": "rate_dl"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "com-relay",
+        "symbol": "rate_dte"
+      }
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "nominal",
+      "name": "Nominal Day",
+      "status": "adopted",
+      "kind": {
+        "kind": "overlay"
+      },
+      "overrides": {},
+      "tabSelections": {},
+      "mutedCards": [],
+      "activeCounts": {},
+      "addedCards": [],
+      "addedLinks": []
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "night-eclipse",
+      "name": "336h Eclipse + FSP N-1",
+      "status": "draft",
+      "kind": {
+        "kind": "overlay"
+      },
+      "overrides": {
+        "pwr-vsat.sun_frac": "0",
+        "thm-rad.T_rad": "295 K"
+      },
+      "tabSelections": {},
+      "mutedCards": [],
+      "activeCounts": {
+        "pwr-fsp": 3,
+        "isru-exc": 1
+      },
+      "addedCards": [],
+      "addedLinks": []
+    }
+  }
+]

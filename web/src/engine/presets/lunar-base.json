@@ -1,0 +1,551 @@
+[
+  {
+    "op": "addCard",
+    "card": {
+      "id": "fsp",
+      "name": "Kilopower FSP (4×)",
+      "revision": 0,
+      "bounds": {
+        "x": 70,
+        "y": 110,
+        "width": 292,
+        "height": 132
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power",
+        "phase-1"
+      ],
+      "muted": false,
+      "count": 4,
+      "model": {
+        "tabs": [
+          {
+            "id": "fsp-10",
+            "name": "10 kWe Baseline",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "P_out = 10 ± 0.5 kW",
+              "mass = 1500 kg"
+            ]
+          },
+          {
+            "id": "fsp-12",
+            "name": "12 kWe Uprated",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "P_out = 12 ± 0.4 kW",
+              "mass = 1650 kg"
+            ]
+          }
+        ],
+        "activeTab": "fsp-10",
+        "symbols": {
+          "P_out": {
+            "unit": "kW",
+            "scaleBy": "activeCount",
+            "lock": "tunable"
+          },
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "installedCount",
+            "lock": "tunable",
+            "rollup": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "solar",
+      "name": "Vertical Solar Array",
+      "revision": 0,
+      "bounds": {
+        "x": 70,
+        "y": 296,
+        "width": 292,
+        "height": 164
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power",
+        "phase-1"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "vsa-15",
+            "name": "VSAT 15 kW",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "sun_frac = 1",
+              "P_peak = 15 ± 0.6 kW",
+              "P_out = P_peak * sun_frac",
+              "mass = 450 kg"
+            ]
+          },
+          {
+            "id": "vsa-22",
+            "name": "VSAT 22 kW Wing",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "sun_frac = 1",
+              "P_peak = 22 ± 0.8 kW",
+              "P_out = P_peak * sun_frac",
+              "mass = 640 kg"
+            ]
+          }
+        ],
+        "activeTab": "vsa-15",
+        "symbols": {
+          "P_out": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "bus",
+      "name": "120 VDC Power Bus",
+      "revision": 0,
+      "bounds": {
+        "x": 465,
+        "y": 156,
+        "width": 320,
+        "height": 196
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power",
+        "habitat"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "bus-v1",
+            "name": "Bus Balance",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "eta_bus = 0.94 ± 0.015",
+              "P_load = 31 kW",
+              "P_avail = P_bus * eta_bus",
+              "Q_reject = 0.35 * P_bus",
+              "P_net = P_avail - P_load",
+              "P_avail >= P_load"
+            ]
+          }
+        ],
+        "activeTab": "bus-v1",
+        "symbols": {
+          "P_bus": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "sacred",
+            "busOp": "sum"
+          },
+          "eta_bus": {
+            "scaleBy": "none",
+            "lock": "sacred"
+          },
+          "P_load": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "P_net": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "radiator",
+      "name": "Thermal Radiator",
+      "revision": 0,
+      "bounds": {
+        "x": 880,
+        "y": 136,
+        "width": 344,
+        "height": 232
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "thermal",
+        "phase-1"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "rad-v1",
+            "name": "Deployable Wing",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "T_rad = 330 K",
+              "T_sink = 120 K",
+              "eps = 0.88 ± 0.03",
+              "q_flux = eps * 5.670374e-8 W/(m^2*K^4) * (T_rad^4 - T_sink^4)",
+              "A_rad = Q_reject / q_flux",
+              "mass = A_rad * 7.5 kg/m^2",
+              "A_rad <= 55 m^2"
+            ]
+          },
+          {
+            "id": "rad-cc",
+            "name": "Carbon-Carbon 370 K",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "T_rad = 370 K",
+              "T_sink = 120 K",
+              "eps = 0.90 ± 0.02",
+              "q_flux = eps * 5.670374e-8 W/(m^2*K^4) * (T_rad^4 - T_sink^4)",
+              "A_rad = Q_reject / q_flux",
+              "mass = A_rad * 14.5 kg/m^2",
+              "A_rad <= 55 m^2"
+            ]
+          },
+          {
+            "id": "rad-lite",
+            "name": "Ultralight 310 K",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "T_rad = 310 K",
+              "T_sink = 120 K",
+              "eps = 0.85 ± 0.03",
+              "q_flux = eps * 5.670374e-8 W/(m^2*K^4) * (T_rad^4 - T_sink^4)",
+              "A_rad = Q_reject / q_flux",
+              "mass = A_rad * 4.8 kg/m^2",
+              "A_rad <= 55 m^2"
+            ]
+          }
+        ],
+        "activeTab": "rad-v1",
+        "symbols": {
+          "Q_reject": {
+            "unit": "kW",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "T_rad": {
+            "unit": "K",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "eps": {
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "mass": {
+            "unit": "kg",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "l1",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "fsp",
+        "symbol": "P_out"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "bus",
+        "symbol": "P_bus"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "l2",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "solar",
+        "symbol": "P_out"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "bus",
+        "symbol": "P_bus"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "l3",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "bus",
+        "symbol": "Q_reject"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "radiator",
+        "symbol": "Q_reject"
+      }
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "nominal",
+      "name": "Nominal",
+      "status": "adopted",
+      "kind": {
+        "kind": "overlay"
+      },
+      "overrides": {},
+      "tabSelections": {},
+      "mutedCards": [],
+      "activeCounts": {},
+      "addedCards": [],
+      "addedLinks": []
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "night-n1",
+      "name": "336h Night + Reactor-Out",
+      "status": "draft",
+      "kind": {
+        "kind": "overlay"
+      },
+      "overrides": {
+        "solar.sun_frac": "0"
+      },
+      "tabSelections": {},
+      "mutedCards": [],
+      "activeCounts": {
+        "fsp": 3
+      },
+      "addedCards": [],
+      "addedLinks": []
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "uprated-night",
+      "name": "Uprated 12kWe (Night N-1)",
+      "status": "proposed",
+      "author": "agent",
+      "kind": {
+        "kind": "overlay"
+      },
+      "overrides": {
+        "solar.sun_frac": "0"
+      },
+      "tabSelections": {
+        "fsp": "fsp-12"
+      },
+      "mutedCards": [],
+      "activeCounts": {
+        "fsp": 3
+      },
+      "addedCards": [],
+      "addedLinks": []
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "lunar-cycle",
+      "name": "28-Day Cycle",
+      "status": "draft",
+      "kind": {
+        "kind": "sequence",
+        "steps": [
+          {
+            "caseId": "phase-dawn",
+            "durationS": 259200,
+            "label": "Dawn Warmup"
+          },
+          {
+            "caseId": "nominal",
+            "durationS": 950400,
+            "label": "Midday Peak"
+          },
+          {
+            "caseId": "phase-eclipse",
+            "durationS": 864000,
+            "label": "Eclipse Nominal"
+          },
+          {
+            "caseId": "night-n1",
+            "durationS": 345600,
+            "label": "Eclipse N-1 Fault"
+          }
+        ]
+      },
+      "overrides": {},
+      "tabSelections": {},
+      "mutedCards": [],
+      "activeCounts": {},
+      "addedCards": [],
+      "addedLinks": []
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "phase-dawn",
+      "name": "Dawn Warmup",
+      "status": "draft",
+      "kind": {
+        "kind": "overlay"
+      },
+      "overrides": {
+        "solar.sun_frac": "0.5",
+        "bus.P_load": "24 kW"
+      },
+      "tabSelections": {},
+      "mutedCards": [],
+      "activeCounts": {},
+      "addedCards": [],
+      "addedLinks": []
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "phase-eclipse",
+      "name": "Eclipse Nominal",
+      "status": "draft",
+      "kind": {
+        "kind": "overlay"
+      },
+      "overrides": {
+        "solar.sun_frac": "0"
+      },
+      "tabSelections": {},
+      "mutedCards": [],
+      "activeCounts": {},
+      "addedCards": [],
+      "addedLinks": []
+    }
+  }
+]

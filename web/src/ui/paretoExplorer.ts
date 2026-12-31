@@ -1,6 +1,8 @@
 import type { CaseOverlayPreview } from "../engine/client.ts";
 import type {
   AdversarialStressResult,
+  CalibrateResult,
+  CalibrateTarget,
   EvaluatedSnapshot,
   FeasibleMap2DResult,
   ParetoCandidate,
@@ -10,9 +12,10 @@ import type {
 } from "../engine/generated/index.ts";
 import { escapeHtml, makeCase, uniqueCaseId, type AppState } from "../state.ts";
 import { formatScaledUnit, parseAnyQuantity } from "../viewport/mathFormat.ts";
+import { LITERAL_SCRUB_RE } from "../viewport/renderer.ts";
 import type { HudController } from "./hud.ts";
 
-export type ExploreTab = "pareto" | "map2d" | "stress";
+export type ExploreTab = "pareto" | "map2d" | "stress" | "calibrate";
 
 export interface ParetoController {
   open: (tab?: ExploreTab) => void;
@@ -22,9 +25,7 @@ export interface ParetoController {
 }
 
 let activeExplorer: ParetoController | null = null;
-export function openExploreDrawer(tab: ExploreTab = "pareto"): void {
-  activeExplorer?.open(tab);
-}
+export function openExploreDrawer(tab: ExploreTab = "pareto"): void { activeExplorer?.open(tab); }
 
 const STRESS_BADGE: Record<StressScenarioKind, { text: string; cls: string }> = {
   toleranceCorner: { text: "WCCA", cls: "wcca" },
@@ -33,6 +34,8 @@ const STRESS_BADGE: Record<StressScenarioKind, { text: string; cls: string }> = 
   combinedExtreme: { text: "EXTREME", cls: "extreme" },
 };
 
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+const shortName = (name: string): string => name.split(" ").slice(0, 2).join(" ");
 const fmtNum = (v: number, sig = 3): string => (Number.isFinite(v) ? Number(v.toPrecision(sig)).toString() : "0");
 const fmtPct = (v: number): string => (Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${Math.round(v)}%` : "—");
 const fmtValUnit = (v: number, u: string, sig = 3): string => (u && u !== "1" ? `${fmtNum(v, sig)} ${u}` : fmtNum(v, sig));
@@ -46,7 +49,7 @@ const fmtDisplayValUnit = (v: number, u: string): string => {
   const parsed = /^[A-Za-z]+$/.test(u) ? parseAnyQuantity(`${v} ${u}`) : null;
   return parsed ? formatScaledUnit(parsed.value, parsed.baseUnit) : `${fmtCompact(v)} ${u}`;
 };
-const lerp = (a: number, b: number, t: number): number => Math.round(a + (b - a) * Math.max(0, Math.min(1, t)));
+const lerp = (a: number, b: number, t: number): number => Math.round(a + (b - a) * clamp(t, 0, 1));
 const rgbLerp = (c1: [number, number, number], c2: [number, number, number], t: number): string =>
   `rgb(${lerp(c1[0], c2[0], t)},${lerp(c1[1], c2[1], t)},${lerp(c1[2], c2[2], t)})`;
 const marginRgb = (m: number): string =>
@@ -55,6 +58,8 @@ const marginRgb = (m: number): string =>
   : m <= 5 ? rgbLerp([217, 138, 20], [114, 184, 74], m / 5)
   : m < 10 ? rgbLerp([114, 184, 74], [20, 160, 92], (m - 5) / 5)
   : "rgb(16,148,86)";
+const selectOpts = (items: Array<[string, string]>, selected: string): string =>
+  items.map(([v, lbl]) => `<option value="${escapeHtml(v)}"${v === selected ? " selected" : ""}>${escapeHtml(lbl)}</option>`).join("");
 
 export function initParetoExplorer(state: AppState, hud: HudController): ParetoController {
   const panel = document.getElementById("pareto-popover")!;
@@ -69,11 +74,16 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   let mapPoint: { x: number; y: number; xi: number; yi: number } | null = null;
   let stressResult: AdversarialStressResult | null = null;
   let selectedScenario: StressScenario | null = null;
+  let calTargets: CalibrateTarget[] = [];
+  let calSelectedKey: string | undefined;
+  let calResult: CalibrateResult | null = null;
 
   const activeCases = (): string[] | undefined => {
     const cases = (savedSnap ?? state.snap).activeCases;
     return cases.length > 0 ? cases : undefined;
   };
+  const joinBrief = (title: string, lines: Array<string | false | null | undefined>, goal: string): string =>
+    [`# ${title} (${state.doc.id})`, ...lines.filter(Boolean), `\n## Goal\n${goal}`].join("\n");
 
   function clearPreview(): void {
     state.previewMutedCards = null;
@@ -121,8 +131,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     onSelect: (item: T, rerender: boolean) => void,
   ): void {
     panel.querySelectorAll<HTMLElement>(selector).forEach((el) => {
-      const idx = Number(el.getAttribute(attr));
-      const item = items[idx];
+      const idx = Number(el.getAttribute(attr)), item = items[idx];
       if (!item) return;
       el.addEventListener("mouseenter", () => {
         onSelect(item, false);
@@ -143,7 +152,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
           <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
       </div>
-      <div class="seg-group explore-tabs" role="tablist">${tabBtn("pareto", "Frontier")}${tabBtn("map2d", "2D Map")}${tabBtn("stress", "Stress")}</div>
+      <div class="seg-group explore-tabs" role="tablist">${tabBtn("pareto", "Frontier")}${tabBtn("map2d", "2D Map")}${tabBtn("stress", "Stress")}${tabBtn("calibrate", "Calibrate")}</div>
       ${bodyHtml}`;
     panel.querySelector("#pareto-close")?.addEventListener("click", close);
     panel.querySelectorAll<HTMLButtonElement>(".explore-tabs [data-tab]").forEach((btn) => {
@@ -163,30 +172,26 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     const drivers = res.shadowPrices.map((d) => `- ${d.cardName}.${d.symbol} (${d.impactPct}% leverage on ${d.bindingGate})`).join("\n");
     const frontier = res.frontier.slice(0, 5)
       .map((c) => `- [${c.archetype ?? "Point"}] ${c.summary}: ${res.objectiveSymbol}=${c.objectiveFormatted}, ${c.passingGates}/${c.totalGates} gates, worst margin ${c.worstMarginPct}%`).join("\n");
-    return [
-      `# Manifold Trade-Space Brief (${state.doc.id})`,
-      `Objective: minimize ${res.objectiveSymbol} (${res.objectiveUnit || "scalar"}) vs. maximize worst gate margin.`,
-      `Baseline: ${res.baseline.objectiveFormatted}, ${res.baseline.passingGates}/${res.baseline.totalGates} gates, worst margin ${res.baseline.worstMarginPct}%.`,
-      `\n## Failing Constraints\n${failing || "None"}`,
-      `\n## Shadow-Price Drivers (Top Leverage)\n${drivers || "None"}`,
-      `\n## Current Pareto Frontier (${res.evaluatedCount} evaluated)\n${frontier}`,
-      `\n## Goal\nUse \`manifold mcp\` (\`explore { action: "pareto" }\` and \`prepare_edit\`) to propose a frontier-breaking topology or Case overlay that improves margin without exceeding the ${res.objectiveSymbol} budget.`,
-    ].join("\n");
+    return joinBrief(
+      "Manifold Trade-Space Brief",
+      [
+        `Objective: minimize ${res.objectiveSymbol} (${res.objectiveUnit || "scalar"}) vs. maximize worst gate margin.`,
+        `Baseline: ${res.baseline.objectiveFormatted}, ${res.baseline.passingGates}/${res.baseline.totalGates} gates, worst margin ${res.baseline.worstMarginPct}%.`,
+        `\n## Failing Constraints\n${failing || "None"}`,
+        `\n## Shadow-Price Drivers (Top Leverage)\n${drivers || "None"}`,
+        `\n## Current Pareto Frontier (${res.evaluatedCount} evaluated)\n${frontier}`,
+      ],
+      `Use \`manifold mcp\` (\`explore { action: "pareto" }\` and \`prepare_edit\`) to propose a frontier-breaking topology or Case overlay that improves margin without exceeding the ${res.objectiveSymbol} budget.`,
+    );
   }
 
   function renderPareto(res: ParetoResult): void {
     if (Object.keys(state.doc.cards).length === 0) {
-      renderShell(
-        "Pareto Trade Explorer",
-        "No cards in workspace",
-        `<div class="explore-empty">Add cards with equations and gates to explore the Pareto trade-space frontier.</div>`,
-      );
+      renderShell("Pareto Trade Explorer", "No cards in workspace", `<div class="explore-empty">Add cards with equations and gates to explore the Pareto trade-space frontier.</div>`);
       return;
     }
-    const pts = res.frontier;
-    const allPts = [res.baseline, ...pts];
-    const objs = allPts.map((p) => p.objectiveValue);
-    const margins = allPts.map((p) => p.worstMarginPct);
+    const pts = res.frontier, allPts = [res.baseline, ...pts];
+    const objs = allPts.map((p) => p.objectiveValue), margins = allPts.map((p) => p.worstMarginPct);
     const minRaw = Math.min(...objs), maxRaw = Math.max(...objs);
     const scaleO = Math.max(Math.abs(minRaw), Math.abs(maxRaw), 1e-30);
     const isDegenerate = Math.abs(maxRaw - minRaw) <= scaleO * 1e-9;
@@ -197,9 +202,8 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     const W = 288, H = 122, padL = 32, padR = 12, padT = 10, padB = 22;
     const sx = (v: number) => padL + ((v - minO) / Math.max(1e-30, maxO - minO)) * (W - padL - padR);
     const sy = (g: number) => H - padB - ((g - minG) / Math.max(1, maxG - minG)) * (H - padT - padB);
-    const zeroY = sy(0);
+    const zeroY = sy(0), bx = sx(res.baseline.objectiveValue), by = sy(res.baseline.worstMarginPct);
     const polyPts = pts.map((p) => `${sx(p.objectiveValue).toFixed(1)},${sy(p.worstMarginPct).toFixed(1)}`).join(" ");
-    const bx = sx(res.baseline.objectiveValue), by = sy(res.baseline.worstMarginPct);
     const unitSuffix = res.objectiveUnit && res.objectiveUnit !== "1" ? ` ${res.objectiveUnit}` : "";
     let minLabel = pts[0]?.objectiveFormatted ?? res.baseline.objectiveFormatted;
     let maxLabel = pts[pts.length - 1]?.objectiveFormatted ?? res.baseline.objectiveFormatted;
@@ -207,8 +211,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
 
     const archetypes = pts.filter((p) => p.archetype);
     const displayCards = archetypes.length > 0 ? archetypes : pts.slice(0, 3);
-    const objOpts = res.availableObjectives
-      .map((sym) => `<option value="${escapeHtml(sym)}"${sym === res.objectiveSymbol ? " selected" : ""}>${escapeHtml(sym)}</option>`).join("");
+    const objOpts = selectOpts(res.availableObjectives.map((sym) => [sym, sym]), res.objectiveSymbol);
 
     renderShell(
       "Pareto Trade Explorer",
@@ -227,29 +230,26 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
           <path d="M${bx.toFixed(1)} ${(by - 4.5).toFixed(1)} L${(bx + 4.5).toFixed(1)} ${by.toFixed(1)} L${bx.toFixed(1)} ${(by + 4.5).toFixed(1)} L${(bx - 4.5).toFixed(1)} ${by.toFixed(1)} Z" fill="var(--fail)" stroke="var(--surface-solid)" stroke-width="1"/>
           ${pts.map((p, i) => {
             const isSel = selectedCandidate?.id === p.id;
-            const fill = p.passingGates === p.totalGates ? "var(--pass)" : "var(--accent)";
-            return `<circle class="pareto-dot${isSel ? " active" : ""}" data-idx="${i}" cx="${sx(p.objectiveValue).toFixed(1)}" cy="${sy(p.worstMarginPct).toFixed(1)}" r="${isSel ? 5.5 : 4}" fill="${fill}" stroke="var(--surface-solid)" stroke-width="1.4"/>`;
+            return `<circle class="pareto-dot${isSel ? " active" : ""}" data-idx="${i}" cx="${sx(p.objectiveValue).toFixed(1)}" cy="${sy(p.worstMarginPct).toFixed(1)}" r="${isSel ? 5.5 : 4}" fill="${p.passingGates === p.totalGates ? "var(--pass)" : "var(--accent)"}" stroke="var(--surface-solid)" stroke-width="1.4"/>`;
           }).join("")}
         </svg>
       </div>
       <div class="pareto-archetypes">
         ${displayCards.map((c) => {
-          const idx = pts.indexOf(c);
           const isSel = selectedCandidate?.id === c.id;
-          return `<button class="pareto-card${isSel ? " active" : ""}" data-idx="${idx}">
+          return `<button class="pareto-card${isSel ? " active" : ""}" data-idx="${pts.indexOf(c)}">
             <div class="pareto-card-top"><span class="pareto-arch">${escapeHtml(c.archetype ?? "Frontier")}</span><span class="pareto-gates ${c.passingGates === c.totalGates ? "pass" : "fail"}">${c.passingGates}/${c.totalGates} · ${fmtPct(c.worstMarginPct)}</span></div>
             <div class="pareto-card-bot"><span class="pareto-desc">${escapeHtml(c.summary)}</span><span class="pareto-mass">${escapeHtml(c.objectiveFormatted)}</span></div>
           </button>`;
         }).join("")}
       </div>
-      ${res.shadowPrices.length > 0 ? `<div class="pareto-drivers"><div class="theme-section-label">Shadow-Price Leverage</div>${res.shadowPrices.slice(0, 3).map((d) => `<div class="pareto-driver-row"><span>${escapeHtml(d.cardName.split(" ").slice(0, 2).join(" "))} · <code>${escapeHtml(d.symbol)}</code></span><span class="pareto-driver-pct">${d.impactPct.toFixed(0)}%</span></div>`).join("")}</div>` : ""}
+      ${res.shadowPrices.length > 0 ? `<div class="pareto-drivers"><div class="theme-section-label">Shadow-Price Leverage</div>${res.shadowPrices.slice(0, 3).map((d) => `<div class="pareto-driver-row"><span>${escapeHtml(shortName(d.cardName))} · <code>${escapeHtml(d.symbol)}</code></span><span class="pareto-driver-pct">${d.impactPct.toFixed(0)}%</span></div>`).join("")}</div>` : ""}
       ${footerHtml("pareto", !selectedCandidate, "Copy structured mission brief for MCP agent")}`,
     );
 
     panel.querySelector("#pareto-obj")?.addEventListener("change", (ev) => {
       activeObjective = (ev.target as HTMLSelectElement).value;
-      clearPreview();
-      loadActiveTab();
+      clearPreview(); loadActiveTab();
     });
     const adoptBtn = bindExploreFooter(
       "pareto",
@@ -261,8 +261,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       () => copyBrief(buildParetoBrief(res), "Agent Trade Brief"),
     );
     bindCardList(".pareto-dot, .pareto-card", "data-idx", pts, adoptBtn, (cand, rerender) => {
-      selectedCandidate = cand;
-      previewOverlay(cand);
+      selectedCandidate = cand; previewOverlay(cand);
       if (rerender) renderPareto(res);
     });
   }
@@ -278,18 +277,38 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   }
 
   function buildMap2DBrief(res: FeasibleMap2DResult): string {
-    const feasible = res.passingGates.filter((p) => p === res.totalGates).length;
-    const total = res.passingGates.length || 1;
+    const feasible = res.passingGates.filter((p) => p === res.totalGates).length, total = res.passingGates.length || 1;
     const cellIdx = mapPoint ? mapPoint.yi * res.resolution + mapPoint.xi : -1;
     const gate = cellIdx >= 0 && res.bindingGateIndex[cellIdx] >= 0 ? res.gates[res.bindingGateIndex[cellIdx]] : null;
-    return [
-      `# Manifold 2D Feasible Region Brief (${state.doc.id})`,
-      `X: ${res.xCardName}.${res.xSymbol} [${fmtValUnit(res.xValues[0] ?? 0, res.xUnit)} .. ${fmtValUnit(res.xValues[res.xValues.length - 1] ?? 0, res.xUnit)}] (current ${fmtValUnit(res.xCurrent, res.xUnit)})`,
-      `Y: ${res.yCardName}.${res.ySymbol} [${fmtValUnit(res.yValues[0] ?? 0, res.yUnit)} .. ${fmtValUnit(res.yValues[res.yValues.length - 1] ?? 0, res.yUnit)}] (current ${fmtValUnit(res.yCurrent, res.yUnit)})`,
-      `Feasible: ${feasible}/${total} cells (${Math.round((feasible / total) * 100)}%) passing all ${res.totalGates} gates.`,
-      mapPoint ? `Point: ${res.xSymbol}=${fmtValUnit(mapPoint.x, res.xUnit)}, ${res.ySymbol}=${fmtValUnit(mapPoint.y, res.yUnit)} -> worst margin ${fmtPct(res.worstMarginPct[cellIdx] ?? 0)}${gate ? ` (binding: ${gate.cardName} · ${gate.raw})` : ""}.` : "",
-      `\n## Goal\nUse \`manifold mcp\` (\`explore { action: "feasible_map_2d" }\` and \`prepare_edit\`) to widen the feasible envelope or shift the operating point into positive margin.`,
-    ].filter(Boolean).join("\n");
+    return joinBrief(
+      "Manifold 2D Feasible Region Brief",
+      [
+        `X: ${res.xCardName}.${res.xSymbol} [${fmtValUnit(res.xValues[0] ?? 0, res.xUnit)} .. ${fmtValUnit(res.xValues[res.xValues.length - 1] ?? 0, res.xUnit)}] (current ${fmtValUnit(res.xCurrent, res.xUnit)})`,
+        `Y: ${res.yCardName}.${res.ySymbol} [${fmtValUnit(res.yValues[0] ?? 0, res.yUnit)} .. ${fmtValUnit(res.yValues[res.yValues.length - 1] ?? 0, res.yUnit)}] (current ${fmtValUnit(res.yCurrent, res.yUnit)})`,
+        `Feasible: ${feasible}/${total} cells (${Math.round((feasible / total) * 100)}%) passing all ${res.totalGates} gates.`,
+        mapPoint && `Point: ${res.xSymbol}=${fmtValUnit(mapPoint.x, res.xUnit)}, ${res.ySymbol}=${fmtValUnit(mapPoint.y, res.yUnit)} -> worst margin ${fmtPct(res.worstMarginPct[cellIdx] ?? 0)}${gate ? ` (binding: ${gate.cardName} · ${gate.raw})` : ""}.`,
+      ],
+      `Use \`manifold mcp\` (\`explore { action: "feasible_map_2d" }\` and \`prepare_edit\`) to widen the feasible envelope or shift the operating point into positive margin.`,
+    );
+  }
+
+  function ensembleAxisBand(cardId: string, sym: string): [number, number] | null {
+    const snap0 = savedSnap ?? state.snap;
+    const val = snap0.cards[cardId]?.symbols[sym]?.value;
+    if (!val || val.kind !== "ensemble" || !Number.isFinite(val.min) || !Number.isFinite(val.max) || val.max <= val.min) return null;
+    const card = state.doc.cards[cardId];
+    const scaleBy = card?.model?.symbols[sym]?.scaleBy ?? "none";
+    let div = 1;
+    if (scaleBy === "installedCount") div = Math.max(1, card?.count ?? 1);
+    else if (scaleBy === "activeCount") {
+      let ac = card?.activeCount ?? card?.count ?? 1;
+      for (const cid of snap0.activeCases) {
+        const ov = state.doc.cases.find((k) => k.id === cid)?.activeCounts[cardId];
+        if (ov !== undefined) ac = ov;
+      }
+      div = Math.max(1, ac);
+    }
+    return [val.min / div, val.max / div];
   }
 
   function drawMap2DCanvas(canvas: HTMLCanvasElement, res: FeasibleMap2DResult): void {
@@ -324,30 +343,23 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     for (let yi = 0; yi < n; yi++) {
       const yTop = padT + (n - 1 - yi) * ch;
       for (let xi = 0; xi < n; xi++) {
-        const idxA = yi * n + xi;
-        const pass = (res.worstMarginPct[idxA] ?? 0) >= 0;
-        if (xi + 1 < n) {
-          const idxB = idxA + 1;
-          if (((res.worstMarginPct[idxB] ?? 0) >= 0) !== pass) {
-            const ex = padL + (xi + 1) * cw;
-            ctx.moveTo(ex, yTop); ctx.lineTo(ex, yTop + ch);
-            addWall(pass ? idxB : idxA, ex, yTop + ch * 0.5);
-          }
+        const idxA = yi * n + xi, pass = (res.worstMarginPct[idxA] ?? 0) >= 0;
+        if (xi + 1 < n && ((res.worstMarginPct[idxA + 1] ?? 0) >= 0) !== pass) {
+          const ex = padL + (xi + 1) * cw;
+          ctx.moveTo(ex, yTop); ctx.lineTo(ex, yTop + ch);
+          addWall(pass ? idxA + 1 : idxA, ex, yTop + ch * 0.5);
         }
-        if (yi + 1 < n) {
-          const idxB = (yi + 1) * n + xi;
-          if (((res.worstMarginPct[idxB] ?? 0) >= 0) !== pass) {
-            const ex = padL + xi * cw;
-            ctx.moveTo(ex, yTop); ctx.lineTo(ex + cw, yTop);
-            addWall(pass ? idxB : idxA, ex + cw * 0.5, yTop);
-          }
+        if (yi + 1 < n && ((res.worstMarginPct[(yi + 1) * n + xi] ?? 0) >= 0) !== pass) {
+          const ex = padL + xi * cw;
+          ctx.moveTo(ex, yTop); ctx.lineTo(ex + cw, yTop);
+          addWall(pass ? (yi + 1) * n + xi : idxA, ex + cw * 0.5, yTop);
         }
       }
     }
     ctx.stroke();
 
     const style = getComputedStyle(document.documentElement);
-    const monoFont = style.getPropertyValue("--font-mono").trim() || "monospace";
+    const monoFont = style.getPropertyValue("--font-mono").trim() || '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
     ctx.strokeStyle = style.getPropertyValue("--border").trim() || "rgba(148,163,184,0.35)"; ctx.lineWidth = 1;
     ctx.strokeRect(padL + 0.5, padT + 0.5, pw - 1, ph - 1);
 
@@ -370,26 +382,23 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     if (topWalls.length > 0) {
       const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
       ctx.save();
-      ctx.font = `600 10px ${monoFont}`;
-      ctx.textBaseline = "middle"; ctx.textAlign = "left";
+      ctx.font = `600 10px ${monoFont}`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
       for (const [gi, acc] of topWalls) {
         const raw = res.gates[gi].raw.trim();
         const lbl = raw.length > 16 ? `${raw.slice(0, 15)}…` : raw;
         const bw = ctx.measureText(lbl).width + 8, bh = 14;
-        const bx = Math.max(padL + 3, Math.min(padL + pw - bw - 3, acc.sx / acc.count - bw * 0.5));
-        let by = Math.max(padT + 3, Math.min(padT + ph - bh - 3, acc.sy / acc.count - bh * 0.5));
+        const bx = clamp(acc.sx / acc.count - bw * 0.5, padL + 3, padL + pw - bw - 3);
+        let by = clamp(acc.sy / acc.count - bh * 0.5, padT + 3, padT + ph - bh - 3);
         const collides = (y0: number) => placed.some((p) => bx < p.x + p.w + 2 && bx + bw + 2 > p.x && y0 < p.y + p.h + 2 && y0 + bh + 2 > p.y);
         if (collides(by)) {
-          const down = Math.min(padT + ph - bh - 3, by + bh + 3);
-          const up = Math.max(padT + 3, by - bh - 3);
+          const down = Math.min(padT + ph - bh - 3, by + bh + 3), up = Math.max(padT + 3, by - bh - 3);
           by = !collides(down) ? down : !collides(up) ? up : by;
         }
         if (collides(by)) continue;
         placed.push({ x: bx, y: by, w: bw, h: bh });
         ctx.fillStyle = "rgba(15,23,42,0.86)"; ctx.strokeStyle = "rgba(255,255,255,0.28)"; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 3); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = "#f8fafc";
-        ctx.fillText(lbl, bx + 4, by + bh * 0.5 + 0.5);
+        ctx.fillStyle = "#f8fafc"; ctx.fillText(lbl, bx + 4, by + bh * 0.5 + 0.5);
       }
       ctx.restore();
     }
@@ -397,34 +406,15 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     const cx0 = toPxX(res.xCurrent), cy0 = toPxY(res.yCurrent);
     ctx.save();
     // ± Tolerance Box around operating point when X or Y carries Ensemble uncertainty
-    const snap0 = savedSnap ?? state.snap;
-    const axisBand = (cardId: string, sym: string): [number, number] | null => {
-      const val = snap0.cards[cardId]?.symbols[sym]?.value;
-      if (!val || val.kind !== "ensemble" || !Number.isFinite(val.min) || !Number.isFinite(val.max) || val.max <= val.min) return null;
-      const card = state.doc.cards[cardId];
-      const scaleBy = card?.model?.symbols[sym]?.scaleBy ?? "none";
-      let div = 1;
-      if (scaleBy === "installedCount") div = Math.max(1, card?.count ?? 1);
-      else if (scaleBy === "activeCount") {
-        let ac = card?.activeCount ?? card?.count ?? 1;
-        for (const cid of snap0.activeCases) {
-          const ov = state.doc.cases.find((k) => k.id === cid)?.activeCounts[cardId];
-          if (ov !== undefined) ac = ov;
-        }
-        div = Math.max(1, ac);
-      }
-      return [val.min / div, val.max / div];
-    };
-    const xBand = axisBand(res.xCardId, res.xSymbol), yBand = axisBand(res.yCardId, res.ySymbol);
+    const xBand = ensembleAxisBand(res.xCardId, res.xSymbol), yBand = ensembleAxisBand(res.yCardId, res.ySymbol);
     if (xBand || yBand) {
-      const rx0 = Math.max(padL, Math.min(padL + pw, xBand ? toPxX(xBand[0]) : cx0 - 4));
-      const rx1 = Math.max(padL, Math.min(padL + pw, xBand ? toPxX(xBand[1]) : cx0 + 4));
-      const ry0 = Math.max(padT, Math.min(padT + ph, yBand ? toPxY(yBand[1]) : cy0 - 4));
-      const ry1 = Math.max(padT, Math.min(padT + ph, yBand ? toPxY(yBand[0]) : cy0 + 4));
-      ctx.fillStyle = "rgba(245,158,11,0.14)";
-      ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.4; ctx.setLineDash([3, 2]);
-      ctx.fillRect(rx0, ry0, Math.max(2, rx1 - rx0), Math.max(2, ry1 - ry0));
-      ctx.strokeRect(rx0, ry0, Math.max(2, rx1 - rx0), Math.max(2, ry1 - ry0));
+      const rx0 = clamp(xBand ? toPxX(xBand[0]) : cx0 - 4, padL, padL + pw);
+      const rx1 = clamp(xBand ? toPxX(xBand[1]) : cx0 + 4, padL, padL + pw);
+      const ry0 = clamp(yBand ? toPxY(yBand[1]) : cy0 - 4, padT, padT + ph);
+      const ry1 = clamp(yBand ? toPxY(yBand[0]) : cy0 + 4, padT, padT + ph);
+      const rw = Math.max(2, rx1 - rx0), rh = Math.max(2, ry1 - ry0);
+      ctx.fillStyle = "rgba(245,158,11,0.14)"; ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.4; ctx.setLineDash([3, 2]);
+      ctx.fillRect(rx0, ry0, rw, rh); ctx.strokeRect(rx0, ry0, rw, rh);
       ctx.setLineDash([]);
     }
 
@@ -446,11 +436,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     const feasible = res.passingGates.filter((p) => p === res.totalGates).length;
     const pct = res.passingGates.length ? Math.round((feasible / res.passingGates.length) * 100) : 0;
     const curXKey = `${res.xCardId}::${res.xSymbol}`, curYKey = `${res.yCardId}::${res.ySymbol}`;
-    const knobOpts = (sel: string) =>
-      res.availableKnobs.map((k) => {
-        const val = `${k.cardId}::${k.symbol}`;
-        return `<option value="${escapeHtml(val)}"${val === sel ? " selected" : ""}>${escapeHtml(`${k.symbol} · ${k.cardName.split(" ").slice(0, 2).join(" ")}`)}</option>`;
-      }).join("");
+    const knobEntries: Array<[string, string]> = res.availableKnobs.map((k) => [`${k.cardId}::${k.symbol}`, `${k.symbol} · ${shortName(k.cardName)}`]);
     const hasGrid = res.resolution > 0 && res.worstMarginPct.length === res.resolution * res.resolution && res.totalGates > 0;
     const emptySub = res.availableKnobs.length < 2 ? "Need ≥ 2 tunable scalar knobs" : res.totalGates === 0 ? "Need ≥ 1 inequality gate" : "Unable to build 2D grid";
     const emptyMsg = res.availableKnobs.length < 2
@@ -462,8 +448,8 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       hasGrid ? `${res.resolution}×${res.resolution} grid · ${pct}% feasible · 0% iso-contour` : emptySub,
       hasGrid
         ? `<div class="map2d-controls">
-            <label class="map2d-axis-pick"><span>X</span><select id="map2d-x" class="pareto-obj-select">${knobOpts(curXKey)}</select></label>
-            <label class="map2d-axis-pick"><span>Y</span><select id="map2d-y" class="pareto-obj-select">${knobOpts(curYKey)}</select></label>
+            <label class="map2d-axis-pick"><span>X</span><select id="map2d-x" class="pareto-obj-select">${selectOpts(knobEntries, curXKey)}</select></label>
+            <label class="map2d-axis-pick"><span>Y</span><select id="map2d-y" class="pareto-obj-select">${selectOpts(knobEntries, curYKey)}</select></label>
           </div>
           <div class="pareto-chart-wrap"><canvas id="map2d-canvas" class="map2d-canvas" width="296" height="170"></canvas></div>
           <div id="map2d-readout" class="map2d-readout"></div>
@@ -476,19 +462,15 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     const readout = panel.querySelector<HTMLElement>("#map2d-readout")!;
     const adoptBtn = bindExploreFooter(
       "map2d",
-      () => {
-        if (!mapPoint) return;
-        const ov = map2DOverlay(res, mapPoint.x, mapPoint.y);
-        adoptOverlay(`Map: ${ov.summary}`, "map2d", ov);
-      },
+      () => { if (!mapPoint) return; const ov = map2DOverlay(res, mapPoint.x, mapPoint.y); adoptOverlay(`Map: ${ov.summary}`, "map2d", ov); },
       () => copyBrief(buildMap2DBrief(res), "2D Map Agent Brief"),
     );
 
     const updateReadout = () => {
       const n = res.resolution;
       const xVal = mapPoint ? mapPoint.x : res.xCurrent, yVal = mapPoint ? mapPoint.y : res.yCurrent;
-      const xi = mapPoint ? mapPoint.xi : Math.max(0, Math.min(n - 1, Math.round(((xVal - res.xValues[0]) / Math.max(1e-30, res.xValues[n - 1] - res.xValues[0])) * (n - 1))));
-      const yi = mapPoint ? mapPoint.yi : Math.max(0, Math.min(n - 1, Math.round(((yVal - res.yValues[0]) / Math.max(1e-30, res.yValues[n - 1] - res.yValues[0])) * (n - 1))));
+      const xi = mapPoint ? mapPoint.xi : clamp(Math.round(((xVal - res.xValues[0]) / Math.max(1e-30, res.xValues[n - 1] - res.xValues[0])) * (n - 1)), 0, n - 1);
+      const yi = mapPoint ? mapPoint.yi : clamp(Math.round(((yVal - res.yValues[0]) / Math.max(1e-30, res.yValues[n - 1] - res.yValues[0])) * (n - 1)), 0, n - 1);
       const idx = yi * n + xi, m = res.worstMarginPct[idx] ?? 0, gIdx = res.bindingGateIndex[idx] ?? -1;
       const gate = gIdx >= 0 ? res.gates[gIdx] : null;
       readout.innerHTML = `<div class="map2d-readout-row"><span>${escapeHtml(res.xSymbol)}=<b>${escapeHtml(fmtDisplayValUnit(xVal, res.xUnit))}</b> · ${escapeHtml(res.ySymbol)}=<b>${escapeHtml(fmtDisplayValUnit(yVal, res.yUnit))}</b></span><span class="pareto-gates ${m >= 0 ? "pass" : "fail"}">${fmtPct(m)}</span></div><div class="map2d-binding">${gate ? `Binding: ${escapeHtml(gate.cardName)} · ${escapeHtml(gate.raw)}` : "Drag map to morph design live"}</div>`;
@@ -497,10 +479,9 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     updateReadout();
 
     const pickFromEvent = (ev: PointerEvent) => {
-      const rect = canvas.getBoundingClientRect();
-      const tx = Math.max(0, Math.min(1, (((ev.clientX - rect.left) / Math.max(1, rect.width)) * 296 - 34) / 254));
-      const ty = Math.max(0, Math.min(1, 1 - (((ev.clientY - rect.top) / Math.max(1, rect.height)) * 170 - 8) / 140));
-      const n = res.resolution;
+      const rect = canvas.getBoundingClientRect(), n = res.resolution;
+      const tx = clamp((((ev.clientX - rect.left) / Math.max(1, rect.width)) * 296 - 34) / 254, 0, 1);
+      const ty = clamp(1 - (((ev.clientY - rect.top) / Math.max(1, rect.height)) * 170 - 8) / 140, 0, 1);
       const x = (res.xValues[0] ?? 0) + tx * ((res.xValues[n - 1] ?? 1) - (res.xValues[0] ?? 0));
       const y = (res.yValues[0] ?? 0) + ty * ((res.yValues[n - 1] ?? 1) - (res.yValues[0] ?? 0));
       mapPoint = { x, y, xi: Math.round(tx * (n - 1)), yi: Math.round(ty * (n - 1)) };
@@ -535,20 +516,21 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     const rows = res.scenarios.slice(0, 5)
       .map((s) => `- [${STRESS_BADGE[s.kind].text}] ${s.label}: ${fmtPct(s.worstMarginBeforePct)} -> ${fmtPct(s.worstMarginAfterPct)} (${s.afterPassingGates}/${s.totalGates} gates${s.addedErrors ? `, +${s.addedErrors} err` : ""}) · ${s.culprits.slice(0, 3).join("; ")}`)
       .join("\n");
-    return [
-      `# Manifold Adversarial Stress Brief (${state.doc.id})`,
-      `Baseline: ${res.baselinePassingGates}/${res.totalGates} gates, worst margin ${fmtPct(res.baselineWorstMarginPct)}.`,
-      sel ? `\n## Selected Corner\n[${STRESS_BADGE[sel.kind].text}] ${sel.label}: ${fmtPct(sel.worstMarginBeforePct)} -> ${fmtPct(sel.worstMarginAfterPct)} (${sel.afterPassingGates}/${sel.totalGates} gates${sel.addedErrors ? `, +${sel.addedErrors} errors` : ""})\n${sel.culprits.map((c) => `- ${c}`).join("\n")}` : "",
-      `\n## Top Ranked Stress Scenarios\n${rows || "None"}`,
-      `\n## Goal\nUse \`manifold mcp\` (\`explore { action: "adversarial_stress" }\` and \`prepare_edit\`) to harden the design against the selected adversarial corner without regressing nominal margins.`,
-    ].filter(Boolean).join("\n");
+    return joinBrief(
+      "Manifold Adversarial Stress Brief",
+      [
+        `Baseline: ${res.baselinePassingGates}/${res.totalGates} gates, worst margin ${fmtPct(res.baselineWorstMarginPct)}.`,
+        sel && `\n## Selected Corner\n[${STRESS_BADGE[sel.kind].text}] ${sel.label}: ${fmtPct(sel.worstMarginBeforePct)} -> ${fmtPct(sel.worstMarginAfterPct)} (${sel.afterPassingGates}/${sel.totalGates} gates${sel.addedErrors ? `, +${sel.addedErrors} errors` : ""})\n${sel.culprits.map((c) => `- ${c}`).join("\n")}`,
+        `\n## Top Ranked Stress Scenarios\n${rows || "None"}`,
+      ],
+      `Use \`manifold mcp\` (\`explore { action: "adversarial_stress" }\` and \`prepare_edit\`) to harden the design against the selected adversarial corner without regressing nominal margins.`,
+    );
   }
 
   function renderStress(res: AdversarialStressResult): void {
     const listHtml = res.scenarios.length
       ? `<div class="stress-list">${res.scenarios.map((s, i) => {
-          const badge = STRESS_BADGE[s.kind];
-          const isSel = selectedScenario?.id === s.id;
+          const badge = STRESS_BADGE[s.kind], isSel = selectedScenario?.id === s.id;
           const failCls = s.afterPassingGates < s.totalGates || s.addedErrors > 0 ? "fail" : "pass";
           const afterMargin = s.totalGates === 0 && s.addedErrors > 0 ? "ERR" : fmtPct(s.worstMarginAfterPct);
           const culprits = s.culprits.slice(0, 3).map((c) => `<span class="stress-culprit">${escapeHtml(c)}</span>`).join("");
@@ -568,17 +550,128 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
 
     const adoptBtn = bindExploreFooter(
       "stress",
-      () => {
-        if (!selectedScenario) return;
-        adoptOverlay(`${STRESS_BADGE[selectedScenario.kind].text}: ${selectedScenario.label}`, "stress", scenarioOverlay(selectedScenario));
-      },
+      () => { if (selectedScenario) adoptOverlay(`${STRESS_BADGE[selectedScenario.kind].text}: ${selectedScenario.label}`, "stress", scenarioOverlay(selectedScenario)); },
       () => copyBrief(buildStressBrief(res), "Stress Agent Brief"),
     );
     bindCardList(".stress-card", "data-sidx", res.scenarios, adoptBtn, (scen, rerender) => {
-      selectedScenario = scen;
-      previewOverlay(scenarioOverlay(scen));
+      selectedScenario = scen; previewOverlay(scenarioOverlay(scen));
       if (rerender) renderStress(res);
     });
+  }
+
+  // ── TAB 4: BENCH CALIBRATION ─────────────────────────────────────────────
+
+  interface CalOutputOpt { cardId: string; cardName: string; symbol: string; formatted: string; }
+
+  function listCalibrateOutputs(): CalOutputOpt[] {
+    const snap0 = savedSnap ?? state.snap, derived: CalOutputOpt[] = [], fallback: CalOutputOpt[] = [];
+    for (const ce of Object.values(snap0.cards)) {
+      const card = state.doc.cards[ce.cardId];
+      if (!card || card.muted || !card.model) continue;
+      const tab = card.model.tabs.find((t) => t.id === (ce.activeTab ?? card.model?.activeTab)) ?? card.model.tabs[0];
+      const literalSyms = new Set((tab?.lines ?? []).map((l) => l.match(LITERAL_SCRUB_RE)?.[1]).filter(Boolean));
+      const bound = new Set(ce.boundSymbols);
+      for (const [sym, se] of Object.entries(ce.symbols)) {
+        if (se.error || (se.value.kind !== "scalar" && se.value.kind !== "ensemble") || bound.has(sym)) continue;
+        const formatted = se.value.kind === "ensemble" ? fmtValUnit(se.value.nominal, se.value.unit) : se.formatted;
+        (literalSyms.has(sym) ? fallback : derived).push({ cardId: card.id, cardName: card.name, symbol: sym, formatted });
+      }
+    }
+    return (derived.length > 0 ? derived : fallback).sort((a, b) => a.cardName.localeCompare(b.cardName) || a.symbol.localeCompare(b.symbol));
+  }
+
+  function buildCalibrateBrief(targets: CalibrateTarget[], res: CalibrateResult | null): string {
+    const rows = res?.residuals.map((r) => `- ${r.cardName}.${r.symbol}: measured ${r.measuredFormatted}, fitted ${r.afterFormatted} (err ${r.errorAfterPct.toFixed(1)}%)`).join("\n");
+    const adjs = res?.adjustments.map((a) => `- ${a.cardName}.${a.symbol}: ${a.beforeFormatted} -> ${a.afterFormatted} (${fmtPct(a.deltaPct)})`).join("\n");
+    return joinBrief(
+      "Manifold Bench Calibration Brief",
+      [
+        res ? `Fit: RMSE ${res.rmseBeforePct.toFixed(1)}% -> ${res.rmseAfterPct.toFixed(1)}%, R^2=${res.rSquared.toFixed(3)} (${res.converged ? "converged" : `${res.iterations} iter`}).` : `Targets: ${targets.length} bench measurements.`,
+        rows && `\n## Residuals\n${rows}`,
+        adjs && `\n## Fitted Parameters\n${adjs}`,
+        `\n## MCP Command\n\`\`\`json\nexplore ${JSON.stringify({ action: "calibrate", targets })}\n\`\`\``,
+      ],
+      `Use \`manifold mcp\` (\`explore { action: "calibrate", targets: [...] }\` and \`prepare_edit\`) to verify or refine the calibrated parameters against bench telemetry.`,
+    );
+  }
+
+  function renderCalibrate(): void {
+    const opts = listCalibrateOutputs();
+    if (opts.length === 0) {
+      renderShell("Calibrate to Bench", "No evaluable outputs in workspace", `<div class="explore-empty">Add cards with equations to calibrate model parameters against bench measurements.</div>`);
+      return;
+    }
+    const selOpt = opts.find((o) => `${o.cardId}::${o.symbol}` === calSelectedKey) ?? opts[0];
+    calSelectedKey = `${selOpt.cardId}::${selOpt.symbol}`;
+    const selectHtml = selectOpts(opts.map((o) => [`${o.cardId}::${o.symbol}`, `${shortName(o.cardName)} · ${o.symbol}`]), calSelectedKey);
+
+    const targetsHtml = calTargets.length > 0
+      ? `<div class="cal-targets">${calTargets.map((t, i) => `<div class="cal-row cal-target"><span class="cal-label">${escapeHtml(shortName(state.doc.cards[t.cardId]?.name ?? t.cardId))} · <code>${escapeHtml(t.symbol)}</code></span><span class="cal-val">${escapeHtml(t.measured)}</span><button class="cal-rm" data-rm="${i}" title="Remove target" aria-label="Remove target">×</button></div>`).join("")}</div>`
+      : `<div class="explore-empty">Add 1+ measured bench outputs, then click Fit to Bench.</div>`;
+
+    const calSection = (title: string, rows: string[]) =>
+      rows.length > 0 ? `<div class="cal-section"><div class="theme-section-label">${title}</div>${rows.join("")}</div>` : "";
+    const calRow = (cardName: string, sym: string, valHtml: string, badgeHtml: string) =>
+      `<div class="cal-row"><span class="cal-label">${escapeHtml(shortName(cardName))} · <code>${escapeHtml(sym)}</code></span><span class="cal-val">${valHtml}</span>${badgeHtml}</div>`;
+
+    const hasOverrides = Boolean(calResult && Object.keys(calResult.overrides).length > 0);
+    const resHtml = calResult
+      ? `<div class="cal-metrics">
+          <span>RMSE: <b>${calResult.rmseBeforePct.toFixed(1)}% → ${calResult.rmseAfterPct.toFixed(1)}%</b></span>
+          <span>R² = <b>${Number.isFinite(calResult.rSquared) ? calResult.rSquared.toFixed(2) : "—"}</b></span>
+          <span class="pareto-gates ${calResult.converged ? "pass" : "fail"}">${calResult.converged ? "FIT" : `${calResult.iterations}it`}</span>
+        </div>
+        ${calSection("Residuals", calResult.residuals.map((r) => calRow(r.cardName, r.symbol, `${escapeHtml(r.measuredFormatted)} vs ${escapeHtml(r.afterFormatted)}`, `<span class="pareto-gates ${Math.abs(r.errorAfterPct) <= 2 ? "pass" : "fail"}">${r.errorAfterPct.toFixed(1)}%</span>`)))}
+        ${calSection("Adjusted Parameters", calResult.adjustments.map((a) => calRow(a.cardName, a.symbol, `${escapeHtml(a.beforeFormatted)} → ${escapeHtml(a.afterFormatted)}`, `<span class="pareto-driver-pct">${fmtPct(a.deltaPct)}</span>`)))}`
+      : "";
+
+    renderShell(
+      "Calibrate to Bench",
+      `${calTargets.length} target${calTargets.length === 1 ? "" : "s"} · Levenberg-Marquardt fit`,
+      `<div class="cal-add">
+        <select id="cal-sym" class="pareto-obj-select">${selectHtml}</select>
+        <input id="cal-val" class="cal-input" type="text" placeholder="${escapeHtml(selOpt.formatted)}" aria-label="Measured bench value" />
+        <button id="cal-add-btn" class="hud-btn">+ Add</button>
+      </div>
+      ${targetsHtml}
+      <button id="cal-fit" class="hud-btn primary-btn cal-fit-btn"${calTargets.length === 0 ? " disabled" : ""}>Fit to Bench</button>
+      ${resHtml}
+      ${footerHtml("cal", !hasOverrides, "Copy bench calibration brief for MCP agent")}`,
+    );
+
+    const symSel = panel.querySelector<HTMLSelectElement>("#cal-sym")!;
+    const valInp = panel.querySelector<HTMLInputElement>("#cal-val")!;
+    symSel.addEventListener("change", () => {
+      calSelectedKey = symSel.value;
+      const hit = opts.find((o) => `${o.cardId}::${o.symbol}` === calSelectedKey);
+      if (hit) valInp.placeholder = hit.formatted;
+    });
+    const addTarget = () => {
+      const measured = valInp.value.trim();
+      if (!measured) { valInp.focus(); return; }
+      const [cardId, symbol] = symSel.value.split("::");
+      if (!cardId || !symbol) return;
+      calTargets.push({ cardId, symbol, measured, operatingOverrides: {} });
+      calResult = null; clearPreview(); renderCalibrate();
+    };
+    panel.querySelector("#cal-add-btn")?.addEventListener("click", addTarget);
+    valInp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); addTarget(); } });
+    panel.querySelectorAll<HTMLButtonElement>(".cal-rm").forEach((btn) => {
+      btn.addEventListener("click", () => { calTargets.splice(Number(btn.dataset.rm), 1); calResult = null; clearPreview(); renderCalibrate(); });
+    });
+    panel.querySelector("#cal-fit")?.addEventListener("click", () => {
+      if (calTargets.length === 0) return;
+      const res = state.engine.calibrate({ targets: calTargets, caseIds: activeCases() });
+      calResult = res;
+      if (Object.keys(res.overrides).length > 0) previewOverlay({ summary: "Bench Calibration", overrides: res.overrides });
+      else if (res.residuals.length === 0) state.showToast("Could not parse measured bench value(s)");
+      renderCalibrate();
+    });
+    bindExploreFooter(
+      "cal",
+      () => { if (calResult && Object.keys(calResult.overrides).length > 0) adoptOverlay("Calibrated (Bench)", "cal", { summary: "Bench Calibration", overrides: calResult.overrides }); },
+      () => copyBrief(buildCalibrateBrief(calTargets, calResult), "Calibration Agent Brief"),
+    );
   }
 
   // ── LIFECYCLE ────────────────────────────────────────────────────────────
@@ -597,11 +690,15 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
       state.shadowPrices = new Map(mapResult.availableKnobs.map((d) => [d.cardId, d.impactPct]));
       mapPoint = null;
       renderMap2D(mapResult);
-    } else {
+    } else if (activeTab === "stress") {
       stressResult = state.engine.adversarialStress(cases);
       state.shadowPrices = null;
       selectedScenario = stressResult.scenarios[0] ?? null;
       renderStress(stressResult);
+    } else {
+      state.shadowPrices = null;
+      if (calResult && Object.keys(calResult.overrides).length > 0) previewOverlay({ summary: "Bench Calibration", overrides: calResult.overrides });
+      renderCalibrate();
     }
     state.scheduleDraw();
   }
@@ -609,9 +706,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
   function switchTab(tab: ExploreTab): void { clearPreview(); activeTab = tab; loadActiveTab(); }
 
   function open(tab?: ExploreTab): void {
-    state.cancelBackSolvePreview();
-    clearPreview();
-    state.closeAllPopovers();
+    state.cancelBackSolvePreview(); clearPreview(); state.closeAllPopovers();
     if (tab) activeTab = tab;
     loadActiveTab();
     panel.classList.remove("hidden");
@@ -627,6 +722,7 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     clearPreview();
     if (wasOpen || hadShadow) state.scheduleDraw();
   }
+
   function toggle(): void { if (panel.classList.contains("hidden")) open(); else close(); }
 
   function previewIndex(idx: number): void {

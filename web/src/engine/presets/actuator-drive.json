@@ -1,0 +1,701 @@
+[
+  {
+    "op": "addCard",
+    "card": {
+      "id": "fet_cat",
+      "name": "OTS Power Stage Catalog",
+      "revision": 0,
+      "bounds": {
+        "x": 40,
+        "y": 70,
+        "width": 310,
+        "height": 144
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power-stage"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "cat-v1",
+            "name": "Catalog Info",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "n_parts = 3",
+              "V_rating = 80 V"
+            ]
+          }
+        ],
+        "activeTab": "cat-v1",
+        "symbols": {},
+        "iterative": false
+      },
+      "data": {
+        "asset": "",
+        "keyColumn": "part",
+        "columns": [
+          {
+            "name": "part"
+          },
+          {
+            "name": "R_ds",
+            "unit": "mOhm"
+          },
+          {
+            "name": "Q_g",
+            "unit": "C"
+          },
+          {
+            "name": "cost"
+          },
+          {
+            "name": "mass",
+            "unit": "g"
+          }
+        ],
+        "inlineCsv": "part,R_ds [mOhm],Q_g [C],cost,mass [g]\nSTD-FET,18.0,62e-9,4.50,24\nPRO-GaN,6.5,14e-9,14.80,16\nULTRA-SiC,3.8,22e-9,26.00,19"
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "bus-supply",
+      "name": "48V Bus & FOC Controller",
+      "revision": 0,
+      "bounds": {
+        "x": 40,
+        "y": 240,
+        "width": 310,
+        "height": 168
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power-stage"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "bus-v1",
+            "name": "48V Nominal",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "V_bus = 48 ± 2.4 V",
+              "I_rms = 22 A",
+              "f_sw = 40 kHz",
+              "mass = 85 g"
+            ]
+          }
+        ],
+        "activeTab": "bus-v1",
+        "symbols": {
+          "V_bus": {
+            "unit": "V",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "I_rms": {
+            "unit": "A",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "f_sw": {
+            "unit": "kHz",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "mass": {
+            "unit": "g",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "inverter",
+      "name": "3-Phase Inverter Stage",
+      "revision": 0,
+      "bounds": {
+        "x": 470,
+        "y": 95,
+        "width": 388,
+        "height": 228
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "power-stage"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "std-fet",
+            "name": "STD-FET",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "R_ds = lookup(\"fet_cat\", \"STD-FET\", \"R_ds\")",
+              "Q_g = lookup(\"fet_cat\", \"STD-FET\", \"Q_g\")",
+              "cost = lookup(\"fet_cat\", \"STD-FET\", \"cost\")",
+              "mass = lookup(\"fet_cat\", \"STD-FET\", \"mass\")",
+              "I_gate = 0.25 A",
+              "P_cond = 3 * I_rms^2 * R_ds",
+              "P_sw = 0.5 * V_bus * I_rms * f_sw * (Q_g / I_gate)",
+              "P_inv = P_cond + P_sw",
+              "V_bus <= V_rating"
+            ]
+          },
+          {
+            "id": "pro-gan",
+            "name": "PRO-GaN",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "R_ds = lookup(\"fet_cat\", \"PRO-GaN\", \"R_ds\")",
+              "Q_g = lookup(\"fet_cat\", \"PRO-GaN\", \"Q_g\")",
+              "cost = lookup(\"fet_cat\", \"PRO-GaN\", \"cost\")",
+              "mass = lookup(\"fet_cat\", \"PRO-GaN\", \"mass\")",
+              "I_gate = 0.25 A",
+              "P_cond = 3 * I_rms^2 * R_ds",
+              "P_sw = 0.5 * V_bus * I_rms * f_sw * (Q_g / I_gate)",
+              "P_inv = P_cond + P_sw",
+              "V_bus <= V_rating"
+            ]
+          },
+          {
+            "id": "ultra-sic",
+            "name": "ULTRA-SiC",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "R_ds = lookup(\"fet_cat\", \"ULTRA-SiC\", \"R_ds\")",
+              "Q_g = lookup(\"fet_cat\", \"ULTRA-SiC\", \"Q_g\")",
+              "cost = lookup(\"fet_cat\", \"ULTRA-SiC\", \"cost\")",
+              "mass = lookup(\"fet_cat\", \"ULTRA-SiC\", \"mass\")",
+              "I_gate = 0.25 A",
+              "P_cond = 3 * I_rms^2 * R_ds",
+              "P_sw = 0.5 * V_bus * I_rms * f_sw * (Q_g / I_gate)",
+              "P_inv = P_cond + P_sw",
+              "V_bus <= V_rating"
+            ]
+          }
+        ],
+        "activeTab": "std-fet",
+        "symbols": {
+          "V_bus": {
+            "unit": "V",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "I_rms": {
+            "unit": "A",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "f_sw": {
+            "unit": "kHz",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "mass": {
+            "unit": "g",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          },
+          "cost": {
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "thermal",
+      "name": "Power Stage Thermal Stack",
+      "revision": 0,
+      "bounds": {
+        "x": 970,
+        "y": 95,
+        "width": 324,
+        "height": 186
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "thermal"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "hs-al",
+            "name": "Al Extrusion 3.2 K/W",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "T_amb = 35 degC",
+              "R_th = 3.2 K/W",
+              "T_j = T_amb + P_loss * R_th",
+              "mass = 95 g",
+              "T_j <= 125 degC"
+            ]
+          },
+          {
+            "id": "hs-cu",
+            "name": "Copper Plate 2.1 K/W",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "T_amb = 35 degC",
+              "R_th = 2.1 K/W",
+              "T_j = T_amb + P_loss * R_th",
+              "mass = 165 g",
+              "T_j <= 125 degC"
+            ]
+          }
+        ],
+        "activeTab": "hs-al",
+        "symbols": {
+          "P_loss": {
+            "unit": "W",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "R_th": {
+            "unit": "K/W",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "mass": {
+            "unit": "g",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "motor",
+      "name": "BLDC Winding & Torque",
+      "revision": 0,
+      "bounds": {
+        "x": 470,
+        "y": 465,
+        "width": 388,
+        "height": 176
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "electromechanical"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "mot-v1",
+            "name": "Frameless Outrunner",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "K_t = 0.115 Nm / (1 A)",
+              "R_w = 0.18 ± 0.02 ohm",
+              "T_motor = K_t * I_rms",
+              "P_cu = 1.5 * I_rms^2 * R_w",
+              "mass = 420 g"
+            ]
+          }
+        ],
+        "activeTab": "mot-v1",
+        "symbols": {
+          "I_rms": {
+            "unit": "A",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "mass": {
+            "unit": "g",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "gearbox",
+      "name": "100:1 Harmonic Drive",
+      "revision": 0,
+      "bounds": {
+        "x": 970,
+        "y": 465,
+        "width": 324,
+        "height": 176
+      },
+      "planes": [
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        },
+        {
+          "visible": true,
+          "opacity": 1
+        }
+      ],
+      "tags": [
+        "electromechanical"
+      ],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "hd-100",
+            "name": "CSD-25 100:1",
+            "fidelity": {
+              "kind": "equations"
+            },
+            "lines": [
+              "ratio = 100",
+              "eta_gear = 0.84 ± 0.02",
+              "T_out = T_motor * ratio * eta_gear",
+              "mass = 540 g",
+              "T_out >= 180 Nm"
+            ]
+          }
+        ],
+        "activeTab": "hd-100",
+        "symbols": {
+          "T_motor": {
+            "unit": "Nm",
+            "scaleBy": "none",
+            "lock": "tunable"
+          },
+          "mass": {
+            "unit": "g",
+            "scaleBy": "none",
+            "lock": "tunable",
+            "rollup": "sum"
+          }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "al-1",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "fet_cat",
+        "symbol": "V_rating"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "inverter",
+        "symbol": "V_rating"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "al-2",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "bus-supply",
+        "symbol": "V_bus"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "inverter",
+        "symbol": "V_bus"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "al-3",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "bus-supply",
+        "symbol": "I_rms"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "inverter",
+        "symbol": "I_rms"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "al-4",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "bus-supply",
+        "symbol": "f_sw"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "inverter",
+        "symbol": "f_sw"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "al-5",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "inverter",
+        "symbol": "P_inv"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "thermal",
+        "symbol": "P_loss"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "al-6",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "bus-supply",
+        "symbol": "I_rms"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "motor",
+        "symbol": "I_rms"
+      }
+    }
+  },
+  {
+    "op": "addLink",
+    "link": {
+      "id": "al-7",
+      "kind": {
+        "type": "flow"
+      },
+      "muted": false,
+      "from": {
+        "anchor": "symbol",
+        "cardId": "motor",
+        "symbol": "T_motor"
+      },
+      "to": {
+        "anchor": "symbol",
+        "cardId": "gearbox",
+        "symbol": "T_motor"
+      }
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "nominal",
+      "name": "STD-FET (Baseline)",
+      "status": "adopted",
+      "kind": {
+        "kind": "overlay"
+      },
+      "overrides": {},
+      "tabSelections": {},
+      "mutedCards": [],
+      "activeCounts": {},
+      "addedCards": [],
+      "addedLinks": []
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "pro-gan",
+      "name": "PRO-GaN Upgrade",
+      "status": "proposed",
+      "author": "agent",
+      "kind": {
+        "kind": "overlay"
+      },
+      "overrides": {},
+      "tabSelections": {
+        "inverter": "pro-gan"
+      },
+      "mutedCards": [],
+      "activeCounts": {},
+      "addedCards": [],
+      "addedLinks": []
+    }
+  },
+  {
+    "op": "upsertCase",
+    "case": {
+      "id": "ultra-sic",
+      "name": "ULTRA-SiC Peak",
+      "status": "draft",
+      "kind": {
+        "kind": "overlay"
+      },
+      "overrides": {
+        "bus-supply.I_rms": "28 A"
+      },
+      "tabSelections": {
+        "inverter": "ultra-sic"
+      },
+      "mutedCards": [],
+      "activeCounts": {},
+      "addedCards": [],
+      "addedLinks": []
+    }
+  }
+]

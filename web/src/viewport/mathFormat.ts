@@ -2,6 +2,10 @@ import {
   FONT_MONO,
   FONT_MONO_ITALIC,
   FONT_MONO_SEMIBOLD,
+  FONT_VALUE_LIT,
+  FONT_VALUE_NUM,
+  FONT_VALUE_UNC,
+  FONT_VALUE_UNIT,
   truncateToWidth,
   type ThemePalette,
 } from "./theme.ts";
@@ -18,6 +22,18 @@ const SUPERSCRIPT_DIGITS: Record<string, string> = {
   "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻",
 };
 
+const SI_PREFIX_SCALE: Record<string, number> = {
+  T: 1e12, G: 1e9, M: 1e6, k: 1e3, m: 1e-3, µ: 1e-6, μ: 1e-6, u: 1e-6, n: 1e-9, p: 1e-12,
+};
+
+const SCALABLE_SI_UNITS = new Set([
+  "W", "V", "A", "J", "N", "Pa", "Hz", "F", "H", "Ω", "Ohm",
+  "g", "m", "s", "L", "Wh", "bps", "T", "Wb", "S", "C",
+]);
+
+const SI_UP: ReadonlyArray<[number, string]> = [[1e12, "T"], [1e9, "G"], [1e6, "M"], [1e3, "k"]];
+const SI_DOWN: ReadonlyArray<[number, number, string]> = [[1e-9, 1e12, "p"], [1e-6, 1e9, "n"], [1e-3, 1e6, "µ"], [1, 1e3, "m"]];
+
 interface MathRun {
   text: string;
   sub?: boolean;
@@ -30,30 +46,10 @@ export function compactValueText(raw: string): string {
   if (m) {
     const [, nom, unit, lo, hi] = m;
     const half = (Number(hi) - Number(lo)) / 2;
-    if (Number.isFinite(half) && half > 0) {
-      return `${nom} ${unit} ±${Number(half.toPrecision(2))}`.trim();
-    }
+    if (Number.isFinite(half) && half > 0) return `${nom} ${unit} ±${Number(half.toPrecision(2))}`.trim();
   }
   return raw;
 }
-
-const SI_PREFIX_SCALE: Record<string, number> = {
-  T: 1e12,
-  G: 1e9,
-  M: 1e6,
-  k: 1e3,
-  m: 1e-3,
-  µ: 1e-6,
-  μ: 1e-6,
-  u: 1e-6,
-  n: 1e-9,
-  p: 1e-12,
-};
-
-const SCALABLE_SI_UNITS = new Set([
-  "W", "V", "A", "J", "N", "Pa", "Hz", "F", "H", "Ω", "Ohm",
-  "g", "m", "s", "L", "Wh", "bps", "T", "Wb", "S", "C",
-]);
 
 /**
  * Domain-agnostic display parser for any formatted quantity ("35.72 kW ±1.1", "4.2 kg",
@@ -61,22 +57,20 @@ const SCALABLE_SI_UNITS = new Set([
  * scalable SI units so compound or non-SI units ("min", "mol", "rpm", "mm^2") stay intact.
  */
 export function parseAnyQuantity(formatted: string): { baseUnit: string; value: number } | null {
-  const clean = formatted.split("±")[0].trim();
-  const m = clean.match(/^(-?[\d.]+(?:[eE][+-]?\d+)?)\s*(.*)$/);
+  const m = formatted.split("±")[0].trim().match(/^(-?[\d.]+(?:[eE][+-]?\d+)?)\s*(.*)$/);
   if (!m) return null;
-  const v = Number(m[1]);
-  if (!Number.isFinite(v)) return null;
+  const value = Number(m[1]);
+  if (!Number.isFinite(value)) return null;
   const rawUnit = m[2].trim();
-  if (!rawUnit) return { baseUnit: "", value: v };
-  if (rawUnit === "t") return { baseUnit: "g", value: v * 1e6 };
+  if (!rawUnit) return { baseUnit: "", value };
+  if (rawUnit === "t") return { baseUnit: "g", value: value * 1e6 };
   if (rawUnit.length >= 2) {
-    const p = rawUnit[0];
-    const rest = rawUnit.slice(1);
-    if (p in SI_PREFIX_SCALE && SCALABLE_SI_UNITS.has(rest)) {
-      return { baseUnit: rest, value: v * SI_PREFIX_SCALE[p] };
+    const prefix = rawUnit[0], rest = rawUnit.slice(1);
+    if (prefix in SI_PREFIX_SCALE && SCALABLE_SI_UNITS.has(rest)) {
+      return { baseUnit: rest, value: value * SI_PREFIX_SCALE[prefix] };
     }
   }
-  return { baseUnit: rawUnit, value: v };
+  return { baseUnit: rawUnit, value };
 }
 
 export function formatScaledUnit(value: number, baseUnit: string): string {
@@ -86,14 +80,8 @@ export function formatScaledUnit(value: number, baseUnit: string): string {
   if (!SCALABLE_SI_UNITS.has(baseUnit)) return `${fmt(value)} ${baseUnit}`;
   if (baseUnit === "g" && abs >= 1e6) return `${fmt(value / 1e6)} Mg`;
   if (baseUnit === "g" && abs >= 1e3) return `${fmt(value / 1e3)} kg`;
-  if (abs >= 1e12) return `${fmt(value / 1e12)} T${baseUnit}`;
-  if (abs >= 1e9) return `${fmt(value / 1e9)} G${baseUnit}`;
-  if (abs >= 1e6) return `${fmt(value / 1e6)} M${baseUnit}`;
-  if (abs >= 1e3) return `${fmt(value / 1e3)} k${baseUnit}`;
-  if (abs > 0 && abs < 1e-9) return `${fmt(value * 1e12)} p${baseUnit}`;
-  if (abs > 0 && abs < 1e-6) return `${fmt(value * 1e9)} n${baseUnit}`;
-  if (abs > 0 && abs < 1e-3) return `${fmt(value * 1e6)} µ${baseUnit}`;
-  if (abs > 0 && abs < 1) return `${fmt(value * 1e3)} m${baseUnit}`;
+  for (const [th, p] of SI_UP) if (abs >= th) return `${fmt(value / th)} ${p}${baseUnit}`;
+  if (abs > 0) for (const [th, mul, p] of SI_DOWN) if (abs < th) return `${fmt(value * mul)} ${p}${baseUnit}`;
   return `${fmt(value)} ${baseUnit}`;
 }
 
@@ -107,12 +95,7 @@ function tokenizeMathRuns(input: string): MathRun[] {
     .replaceAll("<=", "≤")
     .replaceAll(">=", "≥")
     .replaceAll("!=", "≠")
-    .replace(/\^(-?[0-9]+)/g, (_m, exp: string) =>
-      exp
-        .split("")
-        .map((ch) => SUPERSCRIPT_DIGITS[ch] ?? ch)
-        .join(""),
-    );
+    .replace(/\^(-?[0-9]+)/g, (_m, exp: string) => [...exp].map((ch) => SUPERSCRIPT_DIGITS[ch] ?? ch).join(""));
 
   const runs: MathRun[] = [];
   const re = /([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)|([A-Za-z]+)|([^A-Za-z]+)/g;
@@ -121,9 +104,7 @@ function tokenizeMathRuns(input: string): MathRun[] {
     if (match[1]) {
       const idx = match[1].indexOf("_");
       const rawBase = match[1].slice(0, idx);
-      const rawSub = match[1].slice(idx + 1).replaceAll("_", ",");
-      runs.push({ text: GREEK_MAP[rawBase] ?? rawBase });
-      runs.push({ text: rawSub, sub: true });
+      runs.push({ text: GREEK_MAP[rawBase] ?? rawBase }, { text: match[1].slice(idx + 1).replaceAll("_", ","), sub: true });
     } else if (match[2]) {
       runs.push({ text: GREEK_MAP[match[2]] ?? match[2] });
     } else if (match[3]) {
@@ -134,7 +115,7 @@ function tokenizeMathRuns(input: string): MathRun[] {
 }
 
 function subFontFrom(baseFont: string): string {
-  return baseFont.replace(/(\d+(?:\.\d+)?)px/, (_m, px: string) => `${(Number(px) * 0.74).toFixed(1)}px`);
+  return baseFont.replace(/^(?:italic\s+)?\d+\s+(\d+(?:\.\d+)?)px/, (_, sz) => `400 ${(Number(sz) * 0.74).toFixed(1)}px`);
 }
 
 export function drawFormattedMath(
@@ -146,11 +127,10 @@ export function drawFormattedMath(
   baseFont: string,
 ): number {
   const subFont = subFontFrom(baseFont);
-  const runs = tokenizeMathRuns(text);
   let curX = x;
   const limitX = x + maxW;
 
-  for (const run of runs) {
+  for (const run of tokenizeMathRuns(text)) {
     ctx.font = run.sub ? subFont : baseFont;
     const yOff = run.sub ? 3.2 : 0;
     const w = ctx.measureText(run.text).width;
@@ -176,13 +156,7 @@ export function drawEquationText(
   x: number,
   centerY: number,
   maxW: number,
-  opts: {
-    theme: ThemePalette;
-    isError: boolean;
-    isDerived: boolean;
-    isLiteral: boolean;
-    isProvenance: boolean;
-  },
+  opts: { theme: ThemePalette; isError: boolean; isDerived: boolean; isLiteral: boolean; isProvenance: boolean },
 ): void {
   const t = opts.theme;
   ctx.textBaseline = "middle";
@@ -199,13 +173,50 @@ export function drawEquationText(
     return;
   }
   const [, sym, eq, rhs] = m;
-  const symFont = opts.isProvenance && opts.isDerived ? FONT_MONO_ITALIC : FONT_MONO_SEMIBOLD;
-  ctx.fillStyle = opts.isProvenance && opts.isDerived ? t.overrideFg : t.ink;
-  const symW = drawFormattedMath(ctx, sym.trim(), x, centerY, maxW, symFont);
+  const provDerived = opts.isProvenance && opts.isDerived;
+  ctx.fillStyle = provDerived ? t.overrideFg : t.ink;
+  const symW = drawFormattedMath(ctx, sym.trim(), x, centerY, maxW, provDerived ? FONT_MONO_ITALIC : FONT_MONO_SEMIBOLD);
   const remW = maxW - symW;
   if (remW < 18) return;
 
-  const rhsFont = opts.isProvenance && opts.isDerived ? FONT_MONO_ITALIC : FONT_MONO;
+  ctx.fillStyle = t.inkSubtle;
+  const eqW = drawFormattedMath(ctx, eq, x + symW, centerY, remW, FONT_MONO);
+  const rhsRemW = remW - eqW;
+  if (rhsRemW < 8) return;
+
   ctx.fillStyle = opts.isLiteral ? t.inkMuted : t.inkSecondary;
-  drawFormattedMath(ctx, `${eq}${rhs}`, x + symW, centerY, remW, rhsFont);
+  drawFormattedMath(ctx, rhs, x + symW + eqW, centerY, rhsRemW, provDerived ? FONT_MONO_ITALIC : FONT_MONO);
+}
+
+export function splitTelemetryValue(text: string): { num: string; unit: string; unc: string } {
+  const i = text.indexOf("±");
+  const unc = i >= 0 ? text.slice(i).trim() : "";
+  const head = (i >= 0 ? text.slice(0, i) : text).trim();
+  const m = head.match(/^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(.*)$/);
+  return m ? { num: m[1], unit: m[2].trim(), unc } : { num: head, unit: "", unc };
+}
+
+export function measureTelemetryValue(ctx: CanvasRenderingContext2D, text: string, isLiteral = false): number {
+  const { num, unit, unc } = splitTelemetryValue(text);
+  ctx.font = isLiteral ? FONT_VALUE_LIT : FONT_VALUE_NUM;
+  let w = ctx.measureText(num).width;
+  if (unit) { ctx.font = FONT_VALUE_UNIT; w += 2.5 + ctx.measureText(unit).width; }
+  if (unc) { ctx.font = FONT_VALUE_UNC; w += 4 + ctx.measureText(unc).width; }
+  return w;
+}
+
+export function drawTelemetryValue(
+  ctx: CanvasRenderingContext2D, text: string, rightX: number, midY: number, theme: ThemePalette, isLiteral = false,
+): number {
+  const { num, unit, unc } = splitTelemetryValue(text);
+  const leftX = rightX - measureTelemetryValue(ctx, text, isLiteral);
+  let x = leftX;
+  ctx.textBaseline = "middle";
+  ctx.font = isLiteral ? FONT_VALUE_LIT : FONT_VALUE_NUM;
+  ctx.fillStyle = theme.ink;
+  ctx.fillText(num, x, midY);
+  x += ctx.measureText(num).width;
+  if (unit) { ctx.font = FONT_VALUE_UNIT; ctx.fillStyle = theme.inkSecondary; ctx.fillText(unit, (x += 2.5), midY + 0.3); x += ctx.measureText(unit).width; }
+  if (unc) { ctx.font = FONT_VALUE_UNC; ctx.fillStyle = theme.inkMuted; ctx.fillText(unc, x + 4, midY + 0.4); }
+  return leftX;
 }

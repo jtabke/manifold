@@ -185,6 +185,7 @@ try {
     { tab: "pareto", text: "Frontier" },
     { tab: "map2d", text: "2D Map" },
     { tab: "stress", text: "Stress" },
+    { tab: "calibrate", text: "Calibrate" },
   ]);
 
   // 10a. 2D Map tab: non-zero canvas, symbol-first axis labels, per-unit P_out (~10 kW, not 40 kW), live margin click

@@ -1,39 +1,29 @@
-import type {
-  Card,
-  CardEval,
-  Document,
-  EvaluatedSnapshot,
-  LinkEval,
-  Point2D,
-  Rect,
-} from "../engine/generated/index.ts";
-import {
-  compactValueText,
-  drawFormattedMath,
-  formatScaledUnit,
-  parseAnyQuantity,
-  shortModuleName,
-} from "./mathFormat.ts";
+import type { Card, CardEval, Document, EvaluatedSnapshot, LinkEval, Point2D, Rect } from "../engine/generated/index.ts";
+import { compactValueText, drawFormattedMath, formatScaledUnit, parseAnyQuantity, shortModuleName } from "./mathFormat.ts";
 import type { CardPlotData } from "./overlays.ts";
 import type { HitRegion } from "./renderer.ts";
-import { roundRect, truncateToWidth, type ThemePalette } from "./theme.ts";
+import { MONO_FAMILY, SANS_FAMILY, roundRect, truncateToWidth, type ThemePalette } from "./theme.ts";
 
 export interface SubsystemHull {
-  tag: string;
-  label: string;
-  cardIds: string[];
-  rect: Rect;
-  passing: number;
-  failing: number;
+  tag: string; label: string; cardIds: string[]; rect: Rect; passing: number; failing: number;
+}
+
+const sansFont = (w: number, sz: number) => `${w} ${sz.toFixed(1)}px ${SANS_FAMILY}`;
+const monoFont = (w: number, sz: number) => `${w} ${sz.toFixed(1)}px ${MONO_FAMILY}`;
+
+function drawBadgePill(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number, w: number, h: number, r: number,
+  bg: string, fg: string, text: string, textX: number, textY: number,
+): void {
+  roundRect(ctx, x, y, w, h, r);
+  ctx.fillStyle = bg; ctx.fill();
+  ctx.fillStyle = fg; ctx.textBaseline = "middle";
+  ctx.fillText(text, textX, textY);
 }
 
 export function drawArrowhead(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  angle: number,
-  len: number,
-  spread = 0.42,
+  ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, len: number, spread = 0.42,
 ): void {
   ctx.beginPath();
   ctx.moveTo(x, y);
@@ -44,8 +34,7 @@ export function drawArrowhead(
 }
 
 export function segmentIntersectsRect(
-  x1: number, y1: number, x2: number, y2: number,
-  rx: number, ry: number, rw: number, rh: number,
+  x1: number, y1: number, x2: number, y2: number, rx: number, ry: number, rw: number, rh: number,
 ): boolean {
   let t0 = 0, t1 = 1;
   const dx = x2 - x1, dy = y2 - y1;
@@ -65,26 +54,20 @@ export function drawRoundedPolyline(ctx: CanvasRenderingContext2D, pts: Point2D[
   ctx.beginPath();
   ctx.moveTo(pts[0].x, pts[0].y);
   for (let i = 1; i < pts.length - 1; i++) {
-    const prev = pts[i - 1];
-    const curr = pts[i];
-    const next = pts[i + 1];
-    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
-    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
-    ctx.arcTo(curr.x, curr.y, next.x, next.y, Math.min(radius, d1 * 0.45, d2 * 0.45));
+    const prev = pts[i - 1], curr = pts[i], next = pts[i + 1];
+    ctx.arcTo(curr.x, curr.y, next.x, next.y, Math.min(radius, Math.hypot(curr.x - prev.x, curr.y - prev.y) * 0.45, Math.hypot(next.x - curr.x, next.y - curr.y) * 0.45));
   }
   ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
 }
 
 export function computeSubsystemHulls(
-  doc: Document,
-  snap: EvaluatedSnapshot,
-  cardPlots: Map<string, CardPlotData>,
+  doc: Document, snap: EvaluatedSnapshot, cardPlots: Map<string, CardPlotData>,
   heightOf: (card: Card, ce: CardEval | undefined, hasPlot: boolean) => number,
 ): SubsystemHull[] {
   const byTag = new Map<string, Card[]>();
   for (const card of Object.values(doc.cards)) {
     const tag = card.tags[0];
-    if (tag) byTag.set(tag, [...(byTag.get(tag) ?? []), card]);
+    if (tag) (byTag.get(tag) ?? byTag.set(tag, []).get(tag)!).push(card);
   }
   const hulls: SubsystemHull[] = [];
   for (const [tag, cards] of byTag.entries()) {
@@ -112,7 +95,7 @@ function computeHullBudgetSummary(hull: SubsystemHull, doc: Document, snap: Eval
     if (!ce || card?.muted || ce.status.state === "muted") continue;
     for (const [sym, ev] of Object.entries(ce.symbols)) {
       const parsed = parseAnyQuantity(ev.formatted);
-      if (!parsed || !parsed.baseUnit) continue;
+      if (!parsed?.baseUnit) continue;
       if (card?.model?.symbols[sym]?.rollup === "sum") rollupByUnit.set(parsed.baseUnit, (rollupByUnit.get(parsed.baseUnit) ?? 0) + parsed.value);
       else peakByUnit.set(parsed.baseUnit, Math.max(peakByUnit.get(parsed.baseUnit) ?? 0, parsed.value));
     }
@@ -124,25 +107,15 @@ function computeHullBudgetSummary(hull: SubsystemHull, doc: Document, snap: Eval
 }
 
 export function drawSubsystemHull(
-  ctx: CanvasRenderingContext2D,
-  hull: SubsystemHull,
-  doc: Document,
-  snap: EvaluatedSnapshot,
+  ctx: CanvasRenderingContext2D, hull: SubsystemHull, doc: Document, snap: EvaluatedSnapshot,
   cardPlots: Map<string, CardPlotData>,
   heightOf: (card: Card, ce: CardEval | undefined, hasPlot: boolean) => number,
   opts: {
-    theme: ThemePalette;
-    zoom: number;
-    lod: 0 | 1 | 2;
-    dimmed: boolean;
-    isSelected?: boolean;
-    isHovered?: boolean;
-    selectedCardIds?: Set<string>;
-    upstreamSet?: Set<string>;
-    downstreamSet?: Set<string>;
+    theme: ThemePalette; zoom: number; lod: 0 | 1 | 2; dimmed: boolean;
+    isSelected?: boolean; isHovered?: boolean;
+    selectedCardIds?: Set<string>; upstreamSet?: Set<string>; downstreamSet?: Set<string>;
     gateFlipRipples?: Map<string, { startMs: number; pass: boolean }>;
-    shadowPrices?: Map<string, number> | null;
-    previewMutedCards?: Set<string> | null;
+    shadowPrices?: Map<string, number> | null; previewMutedCards?: Set<string> | null;
     hitRegions: HitRegion[];
   },
 ): void {
@@ -152,47 +125,38 @@ export function drawSubsystemHull(
   const isCardMuted = (id: string) =>
     Boolean(doc.cards[id]?.muted || opts.previewMutedCards?.has(id) || snap.cards[id]?.status.state === "muted");
   const allMuted = hull.cardIds.length > 0 && hull.cardIds.every(isCardMuted);
-  const radius = Math.min(34, 12 / zoom);
 
   ctx.save();
   if (opts.dimmed) ctx.globalAlpha = 0.24;
   else if (allMuted) ctx.globalAlpha = 0.44;
 
-  roundRect(ctx, r.x, r.y, r.width, r.height, radius);
+  roundRect(ctx, r.x, r.y, r.width, r.height, Math.min(34, 12 / zoom));
   ctx.fillStyle = t.cardBg;
   ctx.globalAlpha *= lod === 2 ? 0.36 : lod === 1 ? 0.2 : 0.11;
   ctx.fill();
 
   ctx.globalAlpha = opts.dimmed ? 0.24 : allMuted ? 0.55 : 1;
-  ctx.strokeStyle = opts.isSelected
-    ? t.cardSelectedBorder
-    : opts.isHovered && lod === 2
-      ? t.accent
-      : lod === 2
-        ? t.cardBorder
-        : t.divider;
+  ctx.strokeStyle = opts.isSelected ? t.cardSelectedBorder : opts.isHovered && lod === 2 ? t.accent : lod === 2 ? t.cardBorder : t.divider;
   ctx.lineWidth = (opts.isSelected ? 2.0 : lod === 2 ? 1.2 : 1.0) / zoom;
   if (lod === 0 || allMuted) ctx.setLineDash([6 / zoom, 5 / zoom]);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  const fontPx = (lod === 2 ? 13 : 11.5) / zoom;
-  const headerY = r.y - 16 / zoom;
-  const headerX = r.x + 6 / zoom;
-
-  ctx.font = `700 ${fontPx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
+  const headerY = r.y - 16 / zoom, headerX = r.x + 6 / zoom;
+  ctx.font = sansFont(600, (lod === 2 ? 13 : 11.5) / zoom);
+  ctx.letterSpacing = "0.8px";
   ctx.fillStyle = lod === 2 ? t.ink : t.inkMuted;
   ctx.textBaseline = "middle";
   const labelStr = `${hull.label}  ·  ${hull.cardIds.length}`;
+  const labelW = ctx.measureText(labelStr).width;
   ctx.fillText(labelStr, headerX, headerY);
+  ctx.letterSpacing = "0px";
 
   let rightLimitX = r.x + r.width - 4 / zoom;
   const drawHullBadge = (text: string, bg: string, fg: string) => {
-    ctx.font = `600 ${(10 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.font = monoFont(600, 10 / zoom);
     const bw = ctx.measureText(text).width + 12 / zoom, bh = 18 / zoom, bx = rightLimitX - bw;
-    roundRect(ctx, bx, headerY - bh / 2, bw, bh, 4.5 / zoom);
-    ctx.fillStyle = bg; ctx.fill();
-    ctx.fillStyle = fg; ctx.fillText(text, bx + 6 / zoom, headerY + 0.5 / zoom);
+    drawBadgePill(ctx, bx, headerY - bh / 2, bw, bh, 4.5 / zoom, bg, fg, text, bx + 6 / zoom, headerY + 0.5 / zoom);
     rightLimitX = bx - 8 / zoom;
   };
   if (allMuted) drawHullBadge("SHED", t.badgeNeutralBg, t.badgeNeutralFg);
@@ -210,11 +174,9 @@ export function drawSubsystemHull(
   if (lod === 2) {
     const budget = computeHullBudgetSummary(hull, doc, snap);
     if (budget && !allMuted) {
-      ctx.font = `700 ${fontPx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
-      const budgetX = headerX + ctx.measureText(labelStr).width + 10 / zoom;
-      const availW = rightLimitX - budgetX;
+      const budgetX = headerX + labelW + 10 / zoom, availW = rightLimitX - budgetX;
       if (availW > 36 / zoom) {
-        ctx.font = `500 ${(10 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+        ctx.font = monoFont(500, 10 / zoom);
         ctx.fillStyle = t.inkMuted;
         ctx.fillText(truncateToWidth(ctx, budget, availW), budgetX, headerY + 0.5 / zoom);
       }
@@ -225,45 +187,35 @@ export function drawSubsystemHull(
       const card = doc.cards[cid];
       if (!card) continue;
       const ce = snap.cards[cid];
+      const { x: cx, y: cy, width: cw } = card.bounds;
       const ch = heightOf(card, ce, cardPlots.has(cid));
       const failingGates = ce ? ce.gates.filter((g) => !g.pass) : [];
-      const cFail = failingGates.length > 0;
-      const cPass = ce && ce.gates.length > 0 && !cFail;
+      const cFail = failingGates.length > 0, cPass = ce && ce.gates.length > 0 && !cFail;
       const cMuted = isCardMuted(cid);
       const cSelected = opts.selectedCardIds?.has(cid) ?? false;
-      const cUp = opts.upstreamSet?.has(cid) ?? false;
-      const cDown = opts.downstreamSet?.has(cid) ?? false;
+      const cUp = opts.upstreamSet?.has(cid) ?? false, cDown = opts.downstreamSet?.has(cid) ?? false;
       const shadowPct = opts.shadowPrices?.get(cid);
+      const isEmph = cSelected || shadowPct !== undefined || cUp || cDown;
 
       ctx.save();
       if (cMuted) ctx.globalAlpha *= 0.45;
-      roundRect(ctx, card.bounds.x, card.bounds.y, card.bounds.width, ch, 12);
-      ctx.fillStyle = cFail ? t.failRowWash : t.cardBg;
-      ctx.fill();
-      ctx.strokeStyle = cSelected ? t.cardSelectedBorder
-        : shadowPct !== undefined || cUp ? t.amberFg
-        : cDown ? t.accent
-        : cFail ? t.failFg : t.cardBorder;
-      ctx.globalAlpha *= cSelected || shadowPct !== undefined || cUp || cDown ? 1 : cFail ? 0.55 : 0.78;
-      ctx.lineWidth = (cSelected ? 2.0 : shadowPct !== undefined || cUp || cDown || cFail ? 1.5 : 1.0) / zoom;
+      roundRect(ctx, cx, cy, cw, ch, 12);
+      ctx.fillStyle = cFail ? t.failRowWash : t.cardBg; ctx.fill();
+      ctx.strokeStyle = cSelected ? t.cardSelectedBorder : shadowPct !== undefined || cUp ? t.amberFg : cDown ? t.accent : cFail ? t.failFg : t.cardBorder;
+      ctx.globalAlpha *= isEmph ? 1 : cFail ? 0.55 : 0.78;
+      ctx.lineWidth = (cSelected ? 2.0 : isEmph || cFail ? 1.5 : 1.0) / zoom;
       ctx.stroke();
       ctx.globalAlpha = opts.dimmed ? 0.24 : cMuted ? 0.45 : 1;
 
-      // Subtle Shadow-Price Leverage badge in top-right when Pareto / Tension Field is active
-      let nameRightLimit = card.bounds.x + card.bounds.width - 14;
+      let nameRightLimit = cx + cw - 14;
       if (shadowPct !== undefined && shadowPct >= 5 && !cMuted) {
         const spText = `${shadowPct.toFixed(0)}%`;
-        ctx.font = `700 ${Math.min(22, 8.2 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-        const sw = ctx.measureText(spText).width + 8 / zoom, sh = 14 / zoom;
-        const sx = card.bounds.x + card.bounds.width - 10 - sw, sy = card.bounds.y + 10;
-        roundRect(ctx, sx, sy, sw, sh, 3.5 / zoom);
-        ctx.fillStyle = t.amberBg; ctx.fill();
-        ctx.fillStyle = t.amberFg; ctx.textBaseline = "middle";
-        ctx.fillText(spText, sx + 4 / zoom, sy + sh / 2 + 0.5 / zoom);
+        ctx.font = monoFont(600, Math.min(22, 8.2 / zoom));
+        const sw = ctx.measureText(spText).width + 8 / zoom, sh = 14 / zoom, sx = cx + cw - 10 - sw, sy = cy + 10;
+        drawBadgePill(ctx, sx, sy, sw, sh, 3.5 / zoom, t.amberBg, t.amberFg, spText, sx + 4 / zoom, sy + sh / 2 + 0.5 / zoom);
         nameRightLimit = sx - 6;
       }
 
-      // 260ms expanding emerald/coral gate-flip bloom halo
       const ripple = opts.gateFlipRipples?.get(cid);
       if (ripple) {
         const p = Math.min(1, (nowMs - ripple.startMs) / 260);
@@ -271,7 +223,7 @@ export function drawSubsystemHull(
           const ex = (p * 16) / zoom;
           ctx.save();
           ctx.globalAlpha = (1 - p) * 0.75;
-          roundRect(ctx, card.bounds.x - ex, card.bounds.y - ex, card.bounds.width + ex * 2, ch + ex * 2, 12 + ex);
+          roundRect(ctx, cx - ex, cy - ex, cw + ex * 2, ch + ex * 2, 12 + ex);
           ctx.strokeStyle = ripple.pass ? t.passFg : t.failFg;
           ctx.lineWidth = ((1 - p) * 3.5 + 1) / zoom;
           ctx.stroke();
@@ -279,32 +231,31 @@ export function drawSubsystemHull(
         }
       }
 
-      const padX = 14, topY = card.bounds.y + ch * 0.32, botY = card.bounds.y + ch * 0.7, dotR = 3.0 / zoom;
+      const padX = 14, topY = cy + ch * 0.32, botY = cy + ch * 0.7, dotR = 3.0 / zoom;
       ctx.fillStyle = cMuted ? t.inkSubtle : cFail ? t.failFg : cPass ? t.passFg : t.inkSubtle;
-      ctx.beginPath(); ctx.arc(card.bounds.x + padX + dotR, topY, dotR, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + padX + dotR, topY, dotR, 0, Math.PI * 2); ctx.fill();
 
-      ctx.font = `600 ${Math.min(26, 8.8 / zoom).toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.font = sansFont(600, Math.min(26, 8.8 / zoom));
       ctx.fillStyle = t.inkMuted; ctx.textBaseline = "middle";
-      const nameStart = card.bounds.x + padX + dotR * 2.8;
+      const nameStart = cx + padX + dotR * 2.8;
       ctx.fillText(truncateToWidth(ctx, shortModuleName(card.name), Math.max(24, nameRightLimit - nameStart)), nameStart, topY);
 
       const firstSym = ce ? Object.values(ce.symbols)[0] : undefined;
       const valStr = cMuted ? "MUTED" : firstSym ? compactValueText(firstSym.formatted).split("±")[0].trim() : "";
-      const worst = failingGates[0];
-      const marginStr = !cMuted && cFail && worst?.marginPct != null ? `${worst.marginPct.toFixed(0)}%` : "";
+      const marginStr = !cMuted && cFail && failingGates[0]?.marginPct != null ? `${failingGates[0].marginPct.toFixed(0)}%` : "";
 
-      ctx.font = `600 ${Math.min(30, 10 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+      ctx.font = monoFont(600, Math.min(30, 10 / zoom));
       if (marginStr) {
         const mw = ctx.measureText(marginStr).width;
         ctx.fillStyle = t.failFg;
-        ctx.fillText(marginStr, card.bounds.x + card.bounds.width - padX - mw, botY);
-        if (valStr) { ctx.fillStyle = t.ink; ctx.fillText(truncateToWidth(ctx, valStr, card.bounds.width - padX * 2 - mw - 12), card.bounds.x + padX, botY); }
+        ctx.fillText(marginStr, cx + cw - padX - mw, botY);
+        if (valStr) { ctx.fillStyle = t.ink; ctx.fillText(truncateToWidth(ctx, valStr, cw - padX * 2 - mw - 12), cx + padX, botY); }
       } else if (valStr) {
         ctx.fillStyle = cMuted ? t.inkSubtle : t.ink;
-        ctx.fillText(truncateToWidth(ctx, valStr, card.bounds.width - padX * 2), card.bounds.x + padX, botY);
+        ctx.fillText(truncateToWidth(ctx, valStr, cw - padX * 2), cx + padX, botY);
       }
 
-      opts.hitRegions.push({ kind: "title", cardId: cid, subsystemTag: hull.tag, rect: { x: card.bounds.x, y: card.bounds.y, width: card.bounds.width, height: ch } });
+      opts.hitRegions.push({ kind: "title", cardId: cid, subsystemTag: hull.tag, rect: { x: cx, y: cy, width: cw, height: ch } });
       ctx.restore();
     }
   }
@@ -312,75 +263,53 @@ export function drawSubsystemHull(
 }
 
 export function drawSubsystemFlowBundles(
-  ctx: CanvasRenderingContext2D,
-  doc: Document,
-  hulls: SubsystemHull[],
-  hullByTag: Map<string, SubsystemHull>,
-  linkEvalMap: Map<string, LinkEval>,
-  theme: ThemePalette,
-  zoom: number,
+  ctx: CanvasRenderingContext2D, doc: Document, hulls: SubsystemHull[],
+  hullByTag: Map<string, SubsystemHull>, linkEvalMap: Map<string, LinkEval>,
+  theme: ThemePalette, zoom: number,
   opts?: {
-    hoveredSubsystemTag: string | null;
-    hoveredBundleKey: string | null;
-    selectedBundleLinkIds: string[] | null;
-    previewMutedCards?: Set<string> | null;
+    hoveredSubsystemTag: string | null; hoveredBundleKey: string | null;
+    selectedBundleLinkIds: string[] | null; previewMutedCards?: Set<string> | null;
     hitRegions: HitRegion[];
   },
 ): void {
   type Side = "left" | "right" | "top" | "bottom";
   interface Bundle {
     key: string; fromTag: string; toTag: string; linkIds: string[]; count: number; hasError: boolean;
-    allMuted: boolean; sampleLabel: string | null;
-    unitSums: Map<string, { sum: number; count: number }>;
+    allMuted: boolean; sampleLabel: string | null; unitSums: Map<string, { sum: number; count: number }>;
     fromSide: Side; toSide: Side; crossesOther: boolean;
   }
 
   const bundlesMap = new Map<string, Bundle>();
   for (const link of Object.values(doc.links)) {
-    const fc = doc.cards[link.from.cardId];
-    const tc = doc.cards[link.to.cardId];
-    const ft = fc?.tags[0];
-    const tt = tc?.tags[0];
+    const fc = doc.cards[link.from.cardId], tc = doc.cards[link.to.cardId];
+    const ft = fc?.tags[0], tt = tc?.tags[0];
     if (!ft || !tt || ft === tt || !hullByTag.has(ft) || !hullByTag.has(tt)) continue;
     const key = `${ft}->${tt}`;
     let entry = bundlesMap.get(key);
     if (!entry) {
-      const fh = hullByTag.get(ft)!, th = hullByTag.get(tt)!;
-      const fx = fh.rect.x + fh.rect.width / 2, fy = fh.rect.y + fh.rect.height / 2;
-      const tx = th.rect.x + th.rect.width / 2, ty = th.rect.y + th.rect.height / 2;
+      const fh = hullByTag.get(ft)!.rect, th = hullByTag.get(tt)!.rect;
+      const fx = fh.x + fh.width / 2, fy = fh.y + fh.height / 2, tx = th.x + th.width / 2, ty = th.y + th.height / 2;
       const dx = tx - fx, dy = ty - fy;
       const crossesOther = hulls.some(
-        (h) =>
-          h.tag !== ft && h.tag !== tt &&
-          segmentIntersectsRect(fx, fy, tx, ty, h.rect.x - 16, h.rect.y - 16, h.rect.width + 32, h.rect.height + 32),
+        (h) => h.tag !== ft && h.tag !== tt && segmentIntersectsRect(fx, fy, tx, ty, h.rect.x - 16, h.rect.y - 16, h.rect.width + 32, h.rect.height + 32),
       );
-      const fromSide: Side = crossesOther ? "top" : Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : (dy >= 0 ? "bottom" : "top");
-      const toSide: Side = crossesOther ? "top" : Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "left" : "right") : (dy >= 0 ? "top" : "bottom");
-      entry = {
-        key, fromTag: ft, toTag: tt, linkIds: [], count: 0, hasError: false, allMuted: true,
-        sampleLabel: null, unitSums: new Map(), fromSide, toSide, crossesOther,
-      };
+      const horiz = Math.abs(dx) >= Math.abs(dy);
+      const fromSide: Side = crossesOther ? "top" : horiz ? (dx >= 0 ? "right" : "left") : (dy >= 0 ? "bottom" : "top");
+      const toSide: Side = crossesOther ? "top" : horiz ? (dx >= 0 ? "left" : "right") : (dy >= 0 ? "top" : "bottom");
+      entry = { key, fromTag: ft, toTag: tt, linkIds: [], count: 0, hasError: false, allMuted: true, sampleLabel: null, unitSums: new Map(), fromSide, toSide, crossesOther };
       bundlesMap.set(key, entry);
     }
     entry.linkIds.push(link.id);
     entry.count++;
-    const linkInactive =
-      link.muted ||
-      Boolean(fc?.muted) ||
-      Boolean(tc?.muted) ||
-      Boolean(opts?.previewMutedCards?.has(link.from.cardId)) ||
-      Boolean(opts?.previewMutedCards?.has(link.to.cardId));
-    if (!linkInactive) entry.allMuted = false;
+    if (link.muted || fc?.muted || tc?.muted || opts?.previewMutedCards?.has(link.from.cardId) || opts?.previewMutedCards?.has(link.to.cardId)) continue;
+    entry.allMuted = false;
     const le = linkEvalMap.get(link.id);
-    if (!linkInactive && (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle")) {
-      entry.hasError = true;
-    }
-    if (!linkInactive && le?.formatted && le.formatted !== "—") {
+    if (le?.status === "unit-mismatch" || le?.status === "error" || le?.status === "cycle") entry.hasError = true;
+    if (le?.formatted && le.formatted !== "—") {
       const parsed = parseAnyQuantity(le.formatted);
-      if (parsed && parsed.baseUnit) {
+      if (parsed?.baseUnit) {
         const cur = entry.unitSums.get(parsed.baseUnit) ?? { sum: 0, count: 0 };
-        cur.sum += parsed.value;
-        cur.count++;
+        cur.sum += parsed.value; cur.count++;
         entry.unitSums.set(parsed.baseUnit, cur);
       }
       if (!entry.sampleLabel) entry.sampleLabel = compactValueText(le.formatted).split("±")[0].trim();
@@ -389,60 +318,39 @@ export function drawSubsystemFlowBundles(
 
   const bundles = Array.from(bundlesMap.values());
   const portOrder = new Map<string, Bundle[]>();
-  const reg = (tag: string, side: string, b: Bundle) => {
-    const k = `${tag}:${side}`;
-    const arr = portOrder.get(k) ?? [];
-    arr.push(b);
-    portOrder.set(k, arr);
-  };
+  const reg = (tag: string, side: Side, b: Bundle) => { const k = `${tag}:${side}`; (portOrder.get(k) ?? portOrder.set(k, []).get(k)!).push(b); };
   for (const b of bundles) { reg(b.fromTag, b.fromSide, b); reg(b.toTag, b.toSide, b); }
   for (const [k, arr] of portOrder.entries()) {
     const [tag, side] = k.split(":");
     const isVert = side === "left" || side === "right";
-    arr.sort((a, b) => {
-      const oA = hullByTag.get(a.fromTag === tag ? a.toTag : a.fromTag)!;
-      const oB = hullByTag.get(b.fromTag === tag ? b.toTag : b.fromTag)!;
-      return (isVert ? oA.rect.y + oA.rect.height / 2 : oA.rect.x + oA.rect.width / 2) -
-             (isVert ? oB.rect.y + oB.rect.height / 2 : oB.rect.x + oB.rect.width / 2);
-    });
+    const centerOf = (b: Bundle) => { const r = hullByTag.get(b.fromTag === tag ? b.toTag : b.fromTag)!.rect; return isVert ? r.y + r.height / 2 : r.x + r.width / 2; };
+    arr.sort((a, b) => centerOf(a) - centerOf(b));
   }
 
   const portPt = (tag: string, side: Side, b: Bundle): Point2D => {
     const r = hullByTag.get(tag)!.rect;
     const list = portOrder.get(`${tag}:${side}`) ?? [b];
     const frac = list.length === 1 ? 0.5 : 0.22 + (Math.max(0, list.indexOf(b)) / (list.length - 1)) * 0.56;
-    if (side === "right") return { x: r.x + r.width, y: r.y + r.height * frac };
-    if (side === "left") return { x: r.x, y: r.y + r.height * frac };
-    if (side === "top") return { x: r.x + r.width * frac, y: r.y };
-    return { x: r.x + r.width * frac, y: r.y + r.height };
+    return side === "right" ? { x: r.x + r.width, y: r.y + r.height * frac }
+      : side === "left" ? { x: r.x, y: r.y + r.height * frac }
+      : side === "top" ? { x: r.x + r.width * frac, y: r.y }
+      : { x: r.x + r.width * frac, y: r.y + r.height };
   };
 
   const globalMinY = Math.min(...hulls.map((h) => h.rect.y));
-  const placedPills: Array<{
-    x: number; y: number; text: string; key: string; linkIds: string[];
-    isHighlighted: boolean; stroke: string; allMuted: boolean;
-  }> = [];
+  const placedPills: Array<{ x: number; y: number; text: string; key: string; linkIds: string[]; isHighlighted: boolean; stroke: string; allMuted: boolean }> = [];
   let topCorridorLane = 0, gutterLane = 0;
-  const hoverSub = opts?.hoveredSubsystemTag ?? null;
-  const hoverKey = opts?.hoveredBundleKey ?? null;
+  const hoverSub = opts?.hoveredSubsystemTag ?? null, hoverKey = opts?.hoveredBundleKey ?? null;
   const selLinks = new Set(opts?.selectedBundleLinkIds ?? []);
 
   for (const b of bundles) {
-    const start = portPt(b.fromTag, b.fromSide, b);
-    const end = portPt(b.toTag, b.toSide, b);
-    const isSelected = b.linkIds.some((id) => selLinks.has(id));
-    const isHovered = hoverKey === b.key;
+    const start = portPt(b.fromTag, b.fromSide, b), end = portPt(b.toTag, b.toSide, b);
+    const isSelected = b.linkIds.some((id) => selLinks.has(id)), isHovered = hoverKey === b.key;
     const isUpstreamOfHover = hoverSub !== null && b.toTag === hoverSub;
     const isDownstreamOfHover = hoverSub !== null && b.fromTag === hoverSub;
     const isDimmed = (hoverSub !== null && !isUpstreamOfHover && !isDownstreamOfHover) || (hoverKey !== null && !isHovered);
-
-    const stroke = b.hasError
-      ? theme.failFg
-      : isSelected || isHovered || isDownstreamOfHover
-        ? theme.accent
-        : isUpstreamOfHover
-          ? theme.amberFg
-          : theme.linkDefault;
+    const hi = isSelected || isHovered || isUpstreamOfHover || isDownstreamOfHover;
+    const stroke = b.hasError ? theme.failFg : isSelected || isHovered || isDownstreamOfHover ? theme.accent : isUpstreamOfHover ? theme.amberFg : theme.linkDefault;
 
     let pts: Point2D[], labelPt: Point2D;
     if (b.crossesOther) {
@@ -461,14 +369,12 @@ export function drawSubsystemFlowBundles(
 
     ctx.save();
     ctx.strokeStyle = stroke;
-    const hi = isSelected || isHovered || isUpstreamOfHover || isDownstreamOfHover;
     ctx.lineWidth = (hi ? 2.6 : Math.min(2.2, 1.35 + b.count * 0.2)) / zoom;
     ctx.globalAlpha = b.allMuted ? 0.28 : isDimmed ? 0.16 : hi ? 0.96 : 0.78;
     if (b.allMuted) ctx.setLineDash([6 / zoom, 5 / zoom]);
     drawRoundedPolyline(ctx, pts, 14 / zoom);
     ctx.stroke();
     ctx.setLineDash([]);
-
     const prev = pts[pts.length - 2];
     ctx.fillStyle = stroke;
     drawArrowhead(ctx, end.x, end.y, Math.atan2(end.y - prev.y, end.x - prev.x), 7 / zoom);
@@ -495,7 +401,7 @@ export function drawSubsystemFlowBundles(
 
   for (const pill of placedPills) {
     ctx.save();
-    ctx.font = `600 ${(9.5 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.font = monoFont(600, 9.5 / zoom);
     const pw = ctx.measureText(pill.text).width + 12 / zoom, ph = 17 / zoom;
     const px = pill.x - pw / 2, py = pill.y - ph / 2;
     roundRect(ctx, px, py, pw, ph, 8.5 / zoom);
@@ -526,34 +432,23 @@ function drawWrappedTitle(ctx: CanvasRenderingContext2D, text: string, x: number
 }
 
 export function drawCardSemanticPlate(
-  ctx: CanvasRenderingContext2D,
-  card: Card,
-  ce: CardEval | undefined,
-  h: number,
-  opts: {
-    theme: ThemePalette; zoom: number; isSelected: boolean;
-    isUpstream: boolean; isDownstream: boolean; hitRegions: HitRegion[];
-  },
+  ctx: CanvasRenderingContext2D, card: Card, ce: CardEval | undefined, h: number,
+  opts: { theme: ThemePalette; zoom: number; isSelected: boolean; isUpstream: boolean; isDownstream: boolean; hitRegions: HitRegion[] },
 ): void {
   const { theme: t, zoom } = opts;
   const { x, y, width: w } = card.bounds;
   const failingGates = ce ? ce.gates.filter((g) => !g.pass) : [];
-  const hasFail = failingGates.length > 0;
-  const hasPass = ce ? ce.gates.length > 0 && !hasFail : false;
+  const hasFail = failingGates.length > 0, hasPass = ce ? ce.gates.length > 0 && !hasFail : false;
 
   ctx.save();
   roundRect(ctx, x, y, w, h, 9);
-  ctx.fillStyle = t.cardBg;
-  ctx.fill();
+  ctx.fillStyle = t.cardBg; ctx.fill();
 
-  const border = opts.isSelected ? t.cardSelectedBorder : hasFail ? t.failFg : opts.isUpstream ? t.amberFg : opts.isDownstream ? t.accent : t.cardBorder;
-  const lw = (opts.isSelected ? 1.8 : hasFail ? 1.2 : opts.isUpstream || opts.isDownstream ? 1.3 : 1.0) / zoom;
-  const bAlpha = opts.isSelected ? 1 : hasFail ? 0.45 : opts.isUpstream || opts.isDownstream ? 0.65 : 1;
   ctx.save();
-  ctx.globalAlpha *= bAlpha;
+  ctx.globalAlpha *= opts.isSelected ? 1 : hasFail ? 0.45 : opts.isUpstream || opts.isDownstream ? 0.65 : 1;
   roundRect(ctx, x, y, w, h, 9);
-  ctx.strokeStyle = border;
-  ctx.lineWidth = lw;
+  ctx.strokeStyle = opts.isSelected ? t.cardSelectedBorder : hasFail ? t.failFg : opts.isUpstream ? t.amberFg : opts.isDownstream ? t.accent : t.cardBorder;
+  ctx.lineWidth = (opts.isSelected ? 1.8 : hasFail ? 1.2 : opts.isUpstream || opts.isDownstream ? 1.3 : 1.0) / zoom;
   ctx.stroke();
   ctx.restore();
 
@@ -561,41 +456,27 @@ export function drawCardSemanticPlate(
   let titleMaxW = w - padX * 2;
   if (hasFail || hasPass) {
     const worst = failingGates[0];
-    const gText = hasFail
-      ? worst?.marginPct !== undefined && worst.marginPct !== null ? `✕ ${worst.marginPct.toFixed(0)}%` : `✕ ${failingGates.length}`
-      : "✓";
-    ctx.font = `700 ${Math.min(18, 9.5 / zoom).toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
-    const gw = ctx.measureText(gText).width + 10 / zoom;
-    const gh = 18 / zoom;
-    const bx = x + w - padX - gw;
-    roundRect(ctx, bx, y + padY, gw, gh, 4.5 / zoom);
-    ctx.fillStyle = hasFail ? t.failBg : t.passBg;
-    ctx.fill();
-    ctx.fillStyle = hasFail ? t.failFg : t.passFg;
-    ctx.textBaseline = "middle";
-    ctx.fillText(gText, bx + 5 / zoom, y + padY + gh / 2 + 0.5 / zoom);
+    const gText = hasFail ? (worst?.marginPct != null ? `✕ ${worst.marginPct.toFixed(0)}%` : `✕ ${failingGates.length}`) : "✓";
+    ctx.font = monoFont(600, Math.min(18, 9.5 / zoom));
+    const gw = ctx.measureText(gText).width + 10 / zoom, gh = 18 / zoom, bx = x + w - padX - gw;
+    drawBadgePill(ctx, bx, y + padY, gw, gh, 4.5 / zoom, hasFail ? t.failBg : t.passBg, hasFail ? t.failFg : t.passFg, gText, bx + 5 / zoom, y + padY + gh / 2 + 0.5 / zoom);
     titleMaxW = Math.max(80, bx - (x + padX) - 8);
   }
 
   const titlePx = Math.min(20, 11.5 / zoom);
-  ctx.font = `600 ${titlePx.toFixed(1)}px "Inter", -apple-system, BlinkMacSystemFont, sans-serif`;
-  ctx.fillStyle = t.inkSecondary;
-  ctx.textBaseline = "top";
+  ctx.font = sansFont(600, titlePx);
+  ctx.fillStyle = t.inkSecondary; ctx.textBaseline = "top";
   drawWrappedTitle(ctx, card.name, x + padX, y + padY, titleMaxW, titlePx * 1.24);
 
   const firstSym = ce ? Object.entries(ce.symbols)[0] : undefined;
   if (firstSym) {
     const [symKey, symVal] = firstSym;
     const nominalOnly = compactValueText(symVal.formatted).split("±")[0].trim();
-    const symPx = Math.min(16, 9.5 / zoom);
-    const valPx = Math.min(28, 15.5 / zoom);
-    const baseY = y + h - 16;
-
+    const symPx = Math.min(16, 9.5 / zoom), valPx = Math.min(28, 15.5 / zoom), baseY = y + h - 16;
     ctx.textBaseline = "bottom";
     ctx.fillStyle = t.inkMuted;
-    drawFormattedMath(ctx, symKey, x + padX, baseY - valPx * 1.15, w - padX * 2, `500 ${symPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`);
-
-    ctx.font = `600 ${valPx.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`;
+    drawFormattedMath(ctx, symKey, x + padX, baseY - valPx * 1.15, w - padX * 2, monoFont(500, symPx));
+    ctx.font = monoFont(600, valPx);
     ctx.fillStyle = t.ink;
     ctx.fillText(truncateToWidth(ctx, nominalOnly, w - padX * 2), x + padX, baseY);
   }

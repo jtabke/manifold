@@ -259,13 +259,22 @@ export function applyTheme(id: ThemeId): ThemeDefinition {
   return def;
 }
 
-export const FONT_SANS = '600 12.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
-export const FONT_SMALL = '500 10.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
-export const FONT_SMALL_BOLD = '600 10.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
-export const FONT_MONO = '400 11px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
-export const FONT_MONO_SEMIBOLD = '600 11px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
-export const FONT_MONO_ITALIC = 'italic 400 11px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
-export const FONT_MONO_BOLD = '600 10px "JetBrains Mono", "SF Mono", ui-monospace, monospace';
+export const SANS_FAMILY = '"Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+export const MONO_FAMILY = '"JetBrains Mono Variable", "JetBrains Mono", "SF Mono", ui-monospace, monospace';
+
+export const FONT_SANS = `600 12.5px ${SANS_FAMILY}`;
+export const FONT_SMALL = `500 10.5px ${SANS_FAMILY}`;
+export const FONT_SMALL_BOLD = `600 10.5px ${SANS_FAMILY}`;
+export const FONT_MONO = `400 10.5px ${MONO_FAMILY}`;
+export const FONT_MONO_SEMIBOLD = `600 11px ${MONO_FAMILY}`;
+export const FONT_MONO_ITALIC = `italic 400 10.5px ${MONO_FAMILY}`;
+export const FONT_MONO_BOLD = `600 9.5px ${MONO_FAMILY}`;
+export const FONT_VALUE_NUM = `600 11.5px ${MONO_FAMILY}`;
+export const FONT_VALUE_LIT = `500 11px ${MONO_FAMILY}`;
+export const FONT_VALUE_UNIT = `400 10px ${MONO_FAMILY}`;
+export const FONT_VALUE_UNC = `400 9.5px ${MONO_FAMILY}`;
+export const FONT_KEYCAP = `600 9px ${MONO_FAMILY}`;
+export const FONT_LINK_PILL = `500 9.5px ${MONO_FAMILY}`;
 
 const TAG_PALETTE = ["#5ca8ff", "#14b8a6", "#f59e0b", "#a78bfa", "#ec4899", "#22c55e", "#fb923c", "#38bdf8"];
 
@@ -299,6 +308,7 @@ export function drawRightBadge(
   border?: string,
 ): number {
   ctx.font = FONT_MONO_BOLD;
+  ctx.letterSpacing = "0.4px";
   const pw = ctx.measureText(text).width + 10;
   const px = rightX - pw;
   roundRect(ctx, px, centerY - 8, pw, 16, 4.5);
@@ -312,6 +322,7 @@ export function drawRightBadge(
   ctx.fillStyle = fg;
   ctx.textBaseline = "middle";
   ctx.fillText(text, px + 5, centerY);
+  ctx.letterSpacing = "0px";
   return px;
 }
 

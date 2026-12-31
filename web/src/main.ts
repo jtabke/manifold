@@ -1,3 +1,6 @@
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./style.css";
 import { EngineClient } from "./engine/client.ts";
 import { seedFullOutpost, seedLunarBase } from "./engine/lunarStarter.ts";
@@ -155,6 +158,11 @@ async function boot(): Promise<void> {
           scrubLabel: state.scrubLabel,
           imageCache: state.imageCache,
           showMinimap: state.showMinimap,
+          collapsedParents: state.collapsedParents,
+          activeBlueprint: state.activeBlueprint,
+          blueprintCursor: state.blueprintCursor,
+          cropCardId: state.cropCardId,
+          cropDragRect: state.cropDragRect,
         });
         hud.positionSelectionBar();
         let hasActiveRipple = false;
@@ -180,6 +188,11 @@ async function boot(): Promise<void> {
   initInteractions(state, hud);
   initDaemonSync(state);
   state.setTheme(state.theme, true);
+  if (document.fonts) {
+    const specs = ['500 12px "Inter Variable"', '600 12px "Inter Variable"', '400 11px "JetBrains Mono Variable"', '500 11px "JetBrains Mono Variable"', '600 11px "JetBrains Mono Variable"', 'italic 400 11px "JetBrains Mono Variable"'];
+    void Promise.all(specs.map((f) => document.fonts.load(f))).then(() => state.scheduleDraw());
+    void document.fonts.ready.then(() => state.scheduleDraw());
+  }
 
   window.addEventListener("resize", () => state.scheduleDraw());
   (window as unknown as Record<string, unknown>).__MANIFOLD__ = {
