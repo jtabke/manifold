@@ -4,6 +4,13 @@
 
 <h1 align="center">Manifold</h1>
 <p align="center"><strong>A bicycle for the engineering mind.</strong></p>
+<p align="center">
+  <a href="https://jtabke.github.io/manifold/"><strong>Launch Live Web Demo →</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#quick-start">Install CLI</a>
+  &nbsp;·&nbsp;
+  <a href="docs/examples/README.md">Examples</a>
+</p>
 
 Hardware design breaks across four disconnected tools that drift out of sync by Friday: sizing lives in fragile spreadsheets, physics in ad-hoc scripts, architecture in static diagrams, and design reviews in stale slide decks.
 
@@ -79,29 +86,49 @@ Open the web workspace to explore **3 built-in interactive presets** right out o
 
 ## Quick Start
 
-Prerequisites: **Rust (stable)** + `wasm32-unknown-unknown` + `wasm-pack`, **Node 24+**, and **Python 3** (for compute plugins).
+### 1. Try Instantly in Your Browser (Zero Install)
+
+Open the static Rust/WASM web app on GitHub Pages: **[https://jtabke.github.io/manifold/](https://jtabke.github.io/manifold/)** — runs the full `< 1 ms` physics engine, 2D Feasible Maps, 3σ Variance Tornado, and all 3 built-in presets 100% locally in your browser.
+
+### 2. Install the Prebuilt `manifold` CLI Binary
 
 ```sh
-# Install web dependencies & build WASM + CLI + Web UI
-npm --prefix web ci
-make build
+# macOS (Apple Silicon / Intel) & Linux (x86_64) — verifies SHA256 automatically
+curl -fsSL https://raw.githubusercontent.com/jtabke/manifold/main/scripts/install.sh | sh
+```
 
-# Run the local browser canvas (offline-first)
+Windows (`.zip`) and checksums are published on [GitHub Releases](https://github.com/jtabke/manifold/releases), or install from source via `make install` (`cargo install --path crates/manifold-cli`).
+
+### 3. Develop Locally (One-Command Setup & Live Session)
+
+Prerequisites: **Rust (stable)**, **Node 24+**, and **Python 3** (optional, for compute plugins).
+
+```sh
+# One-time setup: ensures wasm32 target + wasm-pack, installs web deps, builds everything
+make setup
+
+# Option A: Browser canvas only (offline-first WASM UI on http://127.0.0.1:4173)
 make dev
+
+# Option B: Full live co-engineering session (starts manifoldd + browser UI with tokenized URL)
+make start
+
+# Install `manifold` onto your PATH (~/.cargo/bin/manifold)
+make install
 ```
 
 ### Live Human + Agent Co-Engineering (`manifoldd` + MCP)
 
 ```sh
-# 1. Initialize a portable `.manifold` workspace archive
-./target/debug/manifold init workspace.manifold --id my-system
+# 1. Initialize a portable `.manifold` workspace archive (or `.manifold.json`)
+manifold init workspace.manifold --id my-system
 
 # 2. Start the authenticated local daemon (with optional allowlisted compute plugins)
-./target/debug/manifold serve workspace.manifold --port 7742 --plugins plugins/registry.json
-# Open: http://127.0.0.1:5173/?daemon=http://127.0.0.1:7742&token=<printed-token>
+manifold serve workspace.manifold --port 7742 --plugins plugins/registry.json
+# Open the printed tokenized URL in your local browser or https://jtabke.github.io/manifold/?daemon=...
 
 # 3. Connect any MCP-capable agent (Claude, Gemini, Codex, etc.)
-./target/debug/manifold mcp workspace.manifold \
+manifold mcp workspace.manifold \
   --daemon http://127.0.0.1:7742 \
   --token <printed-token> \
   --plugins plugins/registry.json
