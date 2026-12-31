@@ -544,7 +544,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "manifold-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "clap",
@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "manifold-eval"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "manifold-graph",
  "manifold-math",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "manifold-graph"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "manifold-protocol",
  "manifold-units",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "manifold-math"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "manifold-units",
  "serde",
@@ -597,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "manifold-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "schemars",
  "serde",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "manifold-spatial"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "manifold-protocol",
  "rstar",
@@ -615,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "manifold-units"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "thiserror",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "manifold-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "manifold-eval",
  "manifold-graph",
