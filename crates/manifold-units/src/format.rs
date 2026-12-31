@@ -233,6 +233,7 @@ pub fn reading_unit(q: Quantity) -> String {
         (Dimension::MAGNETIC_FLUX_DENSITY, "T"),
         (Dimension::MAGNETIC_FLUX, "Wb"),
         (Dimension::CONDUCTANCE, "S"),
+        (Dimension::ILLUMINANCE, "lx"),
         (Dimension::FREQUENCY, "Hz"),
         (
             Dimension::new([0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
@@ -267,7 +268,25 @@ const PREFIXES: [&str; 13] = [
 fn is_simple_prefix_unit(unit: &str) -> bool {
     matches!(
         unit,
-        "m" | "kg" | "s" | "A" | "mol" | "cd" | "rad" | "W" | "N" | "Pa" | "J" | "V" | "Hz" | "Ω"
+        "m" | "kg"
+            | "s"
+            | "A"
+            | "mol"
+            | "cd"
+            | "rad"
+            | "W"
+            | "N"
+            | "Pa"
+            | "J"
+            | "V"
+            | "Hz"
+            | "Ω"
+            | "F"
+            | "H"
+            | "C"
+            | "T"
+            | "Wb"
+            | "S"
     )
 }
 
@@ -419,7 +438,12 @@ pub fn format_reading(
 }
 
 pub fn automatic_reading(q: Quantity, format: Option<NumberFormat>) -> Reading {
-    let value = if q.absolute { q.value - 273.15 } else { q.value };
+    let value = if q.absolute {
+        let c = q.value - 273.15;
+        if c.abs() <= 1e-12 { 0.0 } else { c }
+    } else {
+        q.value
+    };
     format_reading(value, &reading_unit(q), format, true)
 }
 
@@ -432,6 +456,124 @@ pub fn display_in_unit(
     target_unit: &str,
     format: Option<NumberFormat>,
 ) -> Result<String, UnitError> {
-    let val = q.to_unit(target_unit)?;
-    Ok(format_reading(val, target_unit, format, false).text())
+    let trimmed = target_unit.trim();
+    let val = q.to_unit(trimmed)?;
+    Ok(format_reading(val, trimmed, format, false).text())
+}
+
+fn format_ascii_number(value: f64) -> String {
+    if !value.is_finite() || value == 0.0 {
+        return "0".to_string();
+    }
+    let (mant_str, exp) = split_sci_or_eng(value, false, 12);
+    if (-4..6).contains(&exp) {
+        format_significant_standard(value, 12)
+    } else {
+        format!("{mant_str}e{exp}")
+    }
+}
+
+fn push_ascii_base_factor(parts: &mut Vec<String>, name: &str, mut exp: f64) {
+    while exp.abs() > 12.0 + DIM_EPS {
+        let step = if exp > 0.0 { 12 } else { -12 };
+        parts.push(format!("{name}^{step}"));
+        exp -= step as f64;
+    }
+    if exp.abs() < DIM_EPS {
+        return;
+    }
+    if (exp - 1.0).abs() < DIM_EPS {
+        parts.push(name.to_string());
+    } else if (exp - exp.round()).abs() < DIM_EPS {
+        parts.push(format!("{name}^{}", exp.round() as i64));
+    } else {
+        parts.push(format!("{name}^{exp}"));
+    }
+}
+
+fn ascii_unit_label(q: Quantity) -> String {
+    let d = q.dimension;
+    if d.is_dimensionless() {
+        return String::new();
+    }
+    // Every alias below is pure ASCII, non-bracket-only, and has scale 1.0 in SI.
+    let aliases: &[(Dimension, &str)] = &[
+        (Dimension::POWER, "W"),
+        (Dimension::FORCE, "N"),
+        (Dimension::ENERGY, "J"),
+        (Dimension::PRESSURE, "Pa"),
+        (Dimension::LENGTH, "m"),
+        (Dimension::TIME, "s"),
+        (Dimension::MASS, "kg"),
+        (Dimension::TEMPERATURE, "K"),
+        (Dimension::CURRENT, "A"),
+        (Dimension::AMOUNT, "mol"),
+        (Dimension::LUMINOUS, "cd"),
+        (Dimension::VOLTAGE, "V"),
+        (Dimension::RESISTANCE, "ohm"),
+        (Dimension::CAPACITANCE, "F"),
+        (Dimension::INDUCTANCE, "H"),
+        (Dimension::CHARGE, "A*s"),
+        (Dimension::MAGNETIC_FLUX_DENSITY, "T"),
+        (Dimension::MAGNETIC_FLUX, "Wb"),
+        (Dimension::CONDUCTANCE, "S"),
+        (Dimension::ILLUMINANCE, "lx"),
+        (Dimension::FREQUENCY, "Hz"),
+        (Dimension::from_4(0.0, 2.0, 0.0, 0.0), "m^2"),
+        (Dimension::from_4(1.0, 0.0, -3.0, -1.0), "W/(m^2*K)"),
+        (Dimension::from_4(-1.0, -2.0, 3.0, 1.0), "K/W"),
+        (Dimension::from_4(1.0, 2.0, -3.0, -1.0), "W/K"),
+        (Dimension::from_4(1.0, 1.0, -3.0, -1.0), "W/(m*K)"),
+        (Dimension::from_4(1.0, 0.0, -3.0, 0.0), "W/m^2"),
+        (Dimension::from_4(0.0, 2.0, -3.0, 0.0), "W/kg"),
+        (Dimension::from_4(0.0, 2.0, -2.0, 0.0), "J/kg"),
+        (Dimension::from_4(0.0, 2.0, -2.0, -1.0), "J/(kg*K)"),
+        (Dimension::from_4(1.0, 2.0, -2.0, -1.0), "J/K"),
+        (Dimension::from_4(1.0, 0.0, -2.0, 0.0), "N/m"),
+        (Dimension::from_4(0.0, 1.0, -1.0, 0.0), "m/s"),
+        (Dimension::from_4(0.0, 1.0, -2.0, 0.0), "m/s^2"),
+        (Dimension::from_4(1.0, -3.0, 0.0, 0.0), "kg/m^3"),
+        (Dimension::from_4(0.0, 3.0, -1.0, 0.0), "m^3/s"),
+    ];
+    for &(dim, label) in aliases {
+        if d.same(dim) {
+            return label.to_string();
+        }
+    }
+    let mut parts = Vec::new();
+    for (i, &exp) in d.0.iter().enumerate() {
+        if exp.abs() < DIM_EPS {
+            continue;
+        }
+        push_ascii_base_factor(&mut parts, BASE_DIMENSION_NAMES[i], exp);
+    }
+    parts.join("*")
+}
+
+/// Format a quantity into a guaranteed ASCII-only, machine-parseable string using `e`-notation.
+///
+/// Never emits Unicode multiplication/superscripts (`× 10ⁿ`), Unicode symbols (`°C`, `Ω`, `µ`),
+/// or unregistered prefixes. For affine temperatures (`°C`), emits `{val} degC`. For dimensioned
+/// quantities, emits `{val} {ascii_unit}` where `parse_unit_expression(ascii_unit)` is guaranteed
+/// to succeed.
+pub fn format_parseable(q: Quantity) -> String {
+    if q.absolute {
+        let c = if q.value.is_finite() {
+            let diff = q.value - 273.15;
+            if diff.abs() <= 1e-12 { 0.0 } else { diff }
+        } else {
+            0.0
+        };
+        return format!("{} degC", format_ascii_number(c));
+    }
+    let num = format_ascii_number(q.value);
+    if q.dimension.is_dimensionless() {
+        return num;
+    }
+    let unit = ascii_unit_label(q);
+    if unit.is_empty() {
+        num
+    } else {
+        format!("{num} {unit}")
+    }
 }

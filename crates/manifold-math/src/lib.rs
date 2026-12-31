@@ -125,17 +125,22 @@ mod tests {
             "The result x has units 1, but its limit has units m. Check the units of x and its inputs."
         );
 
-        for pair in [
-            ["T := 25 °C", "T < 30 K"],
-            ["T := 25 K", "T < 30 °C"],
-        ] {
-            let m = solve_lines(&rows(&pair), &BTreeMap::new());
-            assert_eq!(
-                m.errors["1"],
-                "The result T and its limit mix absolute temperature and a temperature difference. Use matching temperature conventions."
-            );
-            assert!(m.constraints.is_empty());
-        }
+        // Kelvin and °C/°F temperatures can be compared directly (both stored in Kelvin).
+        let k_vs_c_pass = solve_lines(&rows(&["T := 300 K", "T <= 100 °C"]), &BTreeMap::new());
+        assert!(k_vs_c_pass.errors.is_empty(), "{:?}", k_vs_c_pass.errors);
+        assert!(k_vs_c_pass.constraints["1"].pass);
+
+        let k_vs_c_fail = solve_lines(&rows(&["T := 400 K", "T <= 100 °C"]), &BTreeMap::new());
+        assert!(k_vs_c_fail.errors.is_empty(), "{:?}", k_vs_c_fail.errors);
+        assert!(!k_vs_c_fail.constraints["1"].pass);
+
+        let c_vs_k_pass = solve_lines(&rows(&["T := 25 °C", "T < 300 K"]), &BTreeMap::new());
+        assert!(c_vs_k_pass.errors.is_empty(), "{:?}", c_vs_k_pass.errors);
+        assert!(c_vs_k_pass.constraints["1"].pass);
+
+        let c_vs_k_fail = solve_lines(&rows(&["T := 25 °C", "T < 30 K"]), &BTreeMap::new());
+        assert!(c_vs_k_fail.errors.is_empty(), "{:?}", c_vs_k_fail.errors);
+        assert!(!c_vs_k_fail.constraints["1"].pass);
     }
 
     #[test]
@@ -151,7 +156,7 @@ mod tests {
             &["x := 1e999"][..],
             &["x := 1 m", "x <= 1 W"][..],
             &["x := 1", "x <= 25 °C"][..],
-            &["x := 2^99"][..],
+            &["x := (2 m)^99"][..],
         ] {
             let res = solve_lines(&rows(bad), &BTreeMap::new());
             assert!(!res.errors.is_empty(), "Expected error for {:?}", bad);
@@ -439,5 +444,514 @@ mod tests {
         let stmt = parse_statement("x = prev(x, 10 J)").unwrap();
         let refs = references(&stmt.expression);
         assert!(refs.is_empty(), "prev arg 0 should not be a same-step ref: {refs:?}");
+    }
+
+    #[test]
+    fn compound_unit_parsing_and_variable_disambiguation() {
+        let lines = rows(&[
+            "kt = 0.115 Nm/A",
+            "v = 60 km/h",
+            "slew = 10 V/us",
+            "kv = 100 rpm/V",
+            "sens = 50 mV/A",
+            "tau = 20 lbf*in",
+            "cap = 500 mA*h",
+            "r_th = 1.5 K/mW",
+            "e_dens = 250 Wh/g",
+            "h_c = 100 W/(cm^2*h)",
+            "rate = 120 m/min",
+            // Variables on RHS of `/` or `*` MUST stay variables, NOT units!
+            "P = 100 W",
+            "A = 2 m^2",
+            "flux = P / A",
+            "A2 = 2 * A",
+            "h = 60 W/(m^2*K)",
+            "inv_h = 1 / h",
+            "dT = P / (h * A)",
+        ]);
+        let solved = solve_lines(&lines, &BTreeMap::new());
+        assert!(solved.errors.is_empty(), "{:?}", solved.errors);
+
+        assert!((solved.values["kt"].value - 0.115).abs() < 1e-12);
+        assert_eq!(
+            solved.values["kt"].dimension,
+            Dimension::ENERGY.div_dim(Dimension::CURRENT)
+        );
+        assert!((solved.values["v"].value - 60_000.0 / 3600.0).abs() < 1e-12);
+        assert_eq!(solved.values["v"].dimension, Dimension::VELOCITY);
+        assert!((solved.values["slew"].value - 10e6).abs() < 1e-6);
+        assert_eq!(
+            solved.values["slew"].dimension,
+            Dimension::VOLTAGE.div_dim(Dimension::TIME)
+        );
+        assert!((solved.values["kv"].value - 100.0 * std::f64::consts::PI / 30.0).abs() < 1e-12);
+        assert!((solved.values["sens"].value - 0.05).abs() < 1e-12);
+        assert_eq!(solved.values["sens"].dimension, Dimension::RESISTANCE);
+        let expected_tau = 20.0 * 0.45359237 * 9.80665 * 0.0254;
+        assert!((solved.values["tau"].value - expected_tau).abs() < 1e-10);
+        assert_eq!(solved.values["tau"].dimension, Dimension::ENERGY);
+        assert!((solved.values["cap"].value - 1800.0).abs() < 1e-12);
+        assert_eq!(solved.values["cap"].dimension, Dimension::CHARGE);
+        assert!((solved.values["r_th"].value - 1500.0).abs() < 1e-12);
+        assert_eq!(
+            solved.values["r_th"].dimension,
+            Dimension::TEMPERATURE.div_dim(Dimension::POWER)
+        );
+        assert!((solved.values["e_dens"].value - 250.0 * 3600.0 / 1e-3).abs() < 1e-6);
+        assert_eq!(
+            solved.values["e_dens"].dimension,
+            Dimension::ENERGY.div_dim(Dimension::MASS)
+        );
+        assert!((solved.values["h_c"].value - 100.0 / (1e-4 * 3600.0)).abs() < 1e-9);
+        assert!((solved.values["rate"].value - 2.0).abs() < 1e-12);
+
+        // Variable disambiguation checks
+        assert!((solved.values["flux"].value - 50.0).abs() < 1e-12);
+        assert_eq!(
+            solved.values["flux"].dimension,
+            Dimension::POWER.div_dim(Dimension::from_4(0.0, 2.0, 0.0, 0.0))
+        );
+        assert!((solved.values["A2"].value - 4.0).abs() < 1e-12);
+        assert_eq!(
+            solved.values["A2"].dimension,
+            Dimension::from_4(0.0, 2.0, 0.0, 0.0)
+        );
+        assert!((solved.values["inv_h"].value - 1.0 / 60.0).abs() < 1e-12);
+        assert!((solved.values["dT"].value - 100.0 / (60.0 * 2.0)).abs() < 1e-12);
+        assert_eq!(solved.values["dT"].dimension, Dimension::TEMPERATURE);
+
+        // Quantity literal classification & references
+        for lit in [
+            "0.115 Nm/A",
+            "60 km/h",
+            "10 V/us",
+            "100 rpm/V",
+            "50 mV/A",
+            "20 lbf*in",
+            "500 mA*h",
+            "1.5 K/mW",
+            "250 Wh/g",
+        ] {
+            let stmt = parse_statement(&format!("x = {lit}")).unwrap();
+            assert!(is_quantity_literal(&stmt.expression), "expected literal: {lit}");
+            assert!(
+                references(&stmt.expression).is_empty(),
+                "expected no variable refs in {lit}: {:?}",
+                references(&stmt.expression)
+            );
+        }
+        let pa = parse_statement("flux = P / A").unwrap();
+        assert!(!is_quantity_literal(&pa.expression));
+        assert_eq!(references(&pa.expression), vec!["A".to_string(), "P".to_string()]);
+    }
+
+    #[test]
+    fn unicode_units_superscripts_percentages_and_greek_identifiers() {
+        let lines = rows(&[
+            "R1 = 180 mΩ",
+            "R2 = 180 mΩ",
+            "C1 = 10 µF",
+            "C2 = 10 μF",
+            "λ1 = 1.55 µm",
+            "λ2 = 1.55 μm",
+            "a = 4 × 10⁻² m",
+            "b = 40 × 10⁻³ m",
+            "tiny = 1 × 10⁻²¹",
+            "zero_exp = 1.23 × 10⁰",
+            "sigma = 5.670374 × 10⁻⁸ W/(m²·K⁴)",
+            "pow_guard = 2^3 × 10^2",
+            "sci_guard = 1e-2 × 10^3",
+            "big_pow = 2^99",
+            "η = 94%",
+            "P_out = 100 W * 85%",
+            "loss = (1 - 94%) * 100 W",
+            "sq_pct = 50%^2",
+            "paren_pct = (50 + 35)%",
+            "η <= 95%",
+            "ΔT = 40 K",
+            "σ = 250 MPa",
+            "ρ = 2700 kg/m³",
+            "ω = 100 rad/s",
+            "τ = 10 Nm",
+            "ε = 0.85",
+            "φ = 30 deg",
+            "θ = 45 deg",
+            "P_mech = τ * ω * η",
+            "fn η_carnot(T_c, T_h) = 1 - T_c / T_h",
+            "η_c = η_carnot(300 K, 600 K)",
+        ]);
+        let solved = solve_lines(&lines, &BTreeMap::new());
+        assert!(solved.errors.is_empty(), "{:?}", solved.errors);
+
+        assert!((solved.values["R1"].value - 0.18).abs() < 1e-12);
+        assert_eq!(solved.values["R1"].dimension, Dimension::RESISTANCE);
+        assert!((solved.values["R2"].value - 0.18).abs() < 1e-12);
+        assert!((solved.values["C1"].value - 10e-6).abs() < 1e-15);
+        assert!((solved.values["C2"].value - 10e-6).abs() < 1e-15);
+        assert!((solved.values["λ1"].value - 1.55e-6).abs() < 1e-15);
+        assert!((solved.values["λ2"].value - 1.55e-6).abs() < 1e-15);
+        assert!((solved.values["a"].value - 0.04).abs() < 1e-12);
+        assert!((solved.values["b"].value - 0.04).abs() < 1e-12);
+        assert!((solved.values["tiny"].value - 1e-21).abs() < 1e-35);
+        assert!((solved.values["zero_exp"].value - 1.23).abs() < 1e-12);
+        assert!((solved.values["sigma"].value - 5.670374e-8).abs() < 1e-18);
+        assert!((solved.values["pow_guard"].value - 800.0).abs() < 1e-12);
+        assert!((solved.values["sci_guard"].value - 10.0).abs() < 1e-12);
+        assert!((solved.values["big_pow"].value - 2.0_f64.powi(99)).abs() < 1e18);
+        assert!((solved.values["η"].value - 0.94).abs() < 1e-12);
+        assert!((solved.values["P_out"].value - 85.0).abs() < 1e-12);
+        assert!((solved.values["loss"].value - 6.0).abs() < 1e-12);
+        assert!((solved.values["sq_pct"].value - 0.25).abs() < 1e-12);
+        assert!((solved.values["paren_pct"].value - 0.85).abs() < 1e-12);
+        assert!(solved.constraints["19"].pass);
+        assert!((solved.values["P_mech"].value - 940.0).abs() < 1e-10);
+        assert!((solved.values["η_c"].value - 0.5).abs() < 1e-12);
+
+        // Percentage literal combined with ± percentage uncertainty
+        let unc = rows(&["eta = 90% ± 5%", "R_ds = 25 mOhm ± 10%"]);
+        let nom = solve_lines_draw(&unc, &BTreeMap::new(), 0, 10, 11);
+        let lo = solve_lines_draw(&unc, &BTreeMap::new(), 1, 10, 11);
+        let hi = solve_lines_draw(&unc, &BTreeMap::new(), 2, 10, 11);
+        assert!(nom.errors.is_empty(), "{:?}", nom.errors);
+        assert!(lo.errors.is_empty(), "{:?}", lo.errors);
+        assert!(hi.errors.is_empty(), "{:?}", hi.errors);
+        assert!((nom.values["eta"].value - 0.90).abs() < 1e-12);
+        assert!((lo.values["eta"].value - 0.855).abs() < 1e-12);
+        assert!((hi.values["eta"].value - 0.945).abs() < 1e-12);
+        assert!((lo.values["R_ds"].value - 0.0225).abs() < 1e-12);
+        assert!((hi.values["R_ds"].value - 0.0275).abs() < 1e-12);
+
+        // Formatted scientific strings round-trip cleanly
+        for q in [
+            Quantity::scalar(1e-21),
+            Quantity::new(0.04, Dimension::LENGTH),
+            Quantity::new(4700.0, Dimension::RESISTANCE),
+            Quantity::new(1.55e-6, Dimension::LENGTH),
+        ] {
+            let formatted = display(q, Some(manifold_units::NumberFormat::scientific(4)));
+            let rt = solve_lines(&rows(&[&format!("v = {formatted}")]), &BTreeMap::new());
+            assert!(rt.errors.is_empty(), "roundtrip failed for `{formatted}`: {:?}", rt.errors);
+            let rel_err = (rt.values["v"].value - q.value).abs() / q.value.abs();
+            assert!(rel_err < 1e-3, "roundtrip mismatch for `{formatted}`: got {}", rt.values["v"].value);
+            assert_eq!(rt.values["v"].dimension, q.dimension);
+        }
+    }
+
+    #[test]
+    fn single_letter_physics_variables_coexist_with_trailing_units() {
+        let lines = rows(&[
+            "m = 5 kg",
+            "N = 4",
+            "J = 0.02 kg*m^2",
+            "K = 10",
+            "W = 50 mm",
+            "s = 10 m",
+            // Trailing units on the SAME card still parse as units
+            "L = 5 m",
+            "P = 10 W",
+            "t = 2 s",
+            "k = 100 N/m",
+            "E_kin = 0.5 * m * (s / t)^2",
+            "E_rot = 0.5 * J * (10 rad/s)^2",
+            "area = W * L",
+            "scaled = K * N",
+            "P_each = P / N",
+            "omega_n = sqrt(k / m)",
+            "fn ke(m, v) = 0.5 * m * v^2",
+            "E_fn = ke(m, 4 m/s)",
+            "m_sol = solve(m * 10 m/s^2 - 50 N, m, 1 kg)",
+            "m <= 10 kg",
+        ]);
+        let solved = solve_lines(&lines, &BTreeMap::new());
+        assert!(solved.errors.is_empty(), "{:?}", solved.errors);
+
+        assert!((solved.values["m"].value - 5.0).abs() < 1e-12);
+        assert_eq!(solved.values["m"].dimension, Dimension::MASS);
+        assert!((solved.values["L"].value - 5.0).abs() < 1e-12);
+        assert_eq!(solved.values["L"].dimension, Dimension::LENGTH);
+        assert!((solved.values["P"].value - 10.0).abs() < 1e-12);
+        assert_eq!(solved.values["P"].dimension, Dimension::POWER);
+        assert!((solved.values["t"].value - 2.0).abs() < 1e-12);
+        assert_eq!(solved.values["t"].dimension, Dimension::TIME);
+        assert!((solved.values["E_kin"].value - 62.5).abs() < 1e-12);
+        assert_eq!(solved.values["E_kin"].dimension, Dimension::ENERGY);
+        assert!((solved.values["E_rot"].value - 1.0).abs() < 1e-12);
+        assert!((solved.values["area"].value - 0.25).abs() < 1e-12);
+        assert!((solved.values["scaled"].value - 40.0).abs() < 1e-12);
+        assert!((solved.values["P_each"].value - 2.5).abs() < 1e-12);
+        assert!((solved.values["omega_n"].value - (20.0_f64).sqrt()).abs() < 1e-12);
+        assert!((solved.values["E_fn"].value - 40.0).abs() < 1e-12);
+        assert!((solved.values["m_sol"].value - 5.0).abs() < 1e-11);
+        assert!(solved.constraints["19"].pass);
+
+        // Multi-letter core units remain reserved on LHS
+        for reserved in ["kg = 5", "mm = 10", "kW = 2", "degC = 25"] {
+            assert!(parse_statement(reserved).is_err(), "expected error for {reserved}");
+        }
+
+        // Backward compat: `0.05 / K` still works when `K` is not defined as a variable
+        let compat = solve_lines(
+            &rows(&["T_j = 45 °C", "P_in = 1000 W / (1 + 0.05 / K * (T_j - 25 °C))"]),
+            &BTreeMap::new(),
+        );
+        assert!(compat.errors.is_empty(), "{:?}", compat.errors);
+        assert!((compat.values["P_in"].value - 500.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn short_circuit_conditionals_logic_and_conversion_builtins() {
+        let lines = rows(&[
+            "x = 0",
+            "d = -4",
+            "inv_safe = if_gt(x, 0, 1/x, 0)",
+            "sqrt_safe = if_ge(d, 0, sqrt(d), 0)",
+            "lt_safe = if_lt(2, 1, 1/0, 42 W)",
+            "le_safe = if_le(x, 0, 7 m, 1/x)",
+            "sel_false = select(0, 1/0, 99 V)",
+            "sel_true = select(1, 99 V, sqrt(-1))",
+            "a1 = and(1, 1)",
+            "a2 = and(1, 0)",
+            "a3 = and(0, 1/0)",
+            "a4 = and(-2, 3)",
+            "o1 = or(0, 0)",
+            "o2 = or(0, -5)",
+            "o3 = or(1, 1/0)",
+            "n1 = not(0)",
+            "n2 = not(5)",
+            "n3 = not(-0.5)",
+            "Tk = abs_K(25 °C)",
+            "Tk4 = abs_K(25 °C)^4",
+            "Tk_from_F = abs_K(77 °F)",
+            "Tk_from_K = abs_K(300 K)",
+            "tc1 = to_C(300 K)",
+            "tc2 = to_C(25 °C)",
+            "tc3 = to_C(32 °F)",
+            "tf1 = to_F(25 °C)",
+            "tf2 = to_F(100 °C)",
+            "tf3 = to_F(273.15 K)",
+            "u20 = undb20(20)",
+            "u20_rt = undb20(db20(3.5))",
+            "u10 = undb10(10)",
+            "u10_rt = undb10(db10(5))",
+        ]);
+        let solved = solve_lines(&lines, &BTreeMap::new());
+        assert!(solved.errors.is_empty(), "{:?}", solved.errors);
+
+        assert_eq!(solved.values["inv_safe"].value, 0.0);
+        assert_eq!(solved.values["sqrt_safe"].value, 0.0);
+        assert_eq!(solved.values["lt_safe"].value, 42.0);
+        assert_eq!(solved.values["le_safe"].value, 7.0);
+        assert_eq!(solved.values["sel_false"].value, 99.0);
+        assert_eq!(solved.values["sel_true"].value, 99.0);
+        assert_eq!(solved.values["a1"].value, 1.0);
+        assert_eq!(solved.values["a2"].value, 0.0);
+        assert_eq!(solved.values["a3"].value, 0.0);
+        assert_eq!(solved.values["a4"].value, 1.0);
+        assert_eq!(solved.values["o1"].value, 0.0);
+        assert_eq!(solved.values["o2"].value, 1.0);
+        assert_eq!(solved.values["o3"].value, 1.0);
+        assert_eq!(solved.values["n1"].value, 1.0);
+        assert_eq!(solved.values["n2"].value, 0.0);
+        assert_eq!(solved.values["n3"].value, 0.0);
+
+        assert!((solved.values["Tk"].value - 298.15).abs() < 1e-12);
+        assert!(!solved.values["Tk"].absolute);
+        assert!((solved.values["Tk4"].value - 298.15_f64.powi(4)).abs() < 1e-3);
+        assert!((solved.values["Tk_from_F"].value - 298.15).abs() < 1e-12);
+        assert!((solved.values["Tk_from_K"].value - 300.0).abs() < 1e-12);
+        assert!((solved.values["tc1"].value - 26.85).abs() < 1e-12);
+        assert!((solved.values["tc2"].value - 25.0).abs() < 1e-12);
+        assert!(solved.values["tc3"].value.abs() < 1e-12);
+        assert!((solved.values["tf1"].value - 77.0).abs() < 1e-12);
+        assert!((solved.values["tf2"].value - 212.0).abs() < 1e-12);
+        assert!((solved.values["tf3"].value - 32.0).abs() < 1e-12);
+        assert!((solved.values["u20"].value - 10.0).abs() < 1e-12);
+        assert!((solved.values["u20_rt"].value - 3.5).abs() < 1e-12);
+        assert!((solved.values["u10"].value - 10.0).abs() < 1e-12);
+        assert!((solved.values["u10_rt"].value - 5.0).abs() < 1e-12);
+
+        // Also verify short-circuiting through evaluate_expr and evaluate_expr_draw
+        let stmt = parse_statement("y = if_gt(x, 0, 1/x, 0)").unwrap();
+        let q = evaluate_expr(
+            &stmt.expression,
+            &mut |_| Ok(Quantity::scalar(0.0)),
+            &mut |_, _| Ok(None),
+        )
+        .unwrap();
+        assert_eq!(q.value, 0.0);
+        let qd = evaluate_expr_draw(
+            &stmt.expression,
+            1,
+            10,
+            42,
+            &mut |_| Ok(Quantity::scalar(0.0)),
+            &mut |_, _| Ok(None),
+        )
+        .unwrap();
+        assert_eq!(qd.value, 0.0);
+    }
+
+    #[test]
+    fn affine_temperature_builtins_uncertainties_and_comparisons() {
+        let lines = rows(&[
+            "T_j = 75 degC",
+            "T_hi = clamp(150 degC, -40 degC, 125 degC)",
+            "T_lo = clamp(-60 degC, -40 degC, 125 degC)",
+            "T_min = min(25 degC, -10 degC, 80 degC)",
+            "T_max = max(25 degC, -10 degC, 80 degC)",
+            "R_on = interp(T_j, 25 degC, 20 mOhm, 125 degC, 36 mOhm)",
+            "R_on_K = interp(348.15 K, 25 degC, 20 mOhm, 125 degC, 36 mOhm)",
+            "T_curve = interp(50 W, 0 W, 25 degC, 100 W, 125 degC)",
+            "T_solved = solve(interp(T, 25 degC, 20 mOhm, 125 degC, 36 mOhm) - 28 mOhm, T, 50 degC)",
+            "T_lin = solve(T - 100 degC, T, 25 degC)",
+            "T_k = 300 K",
+            "T_k <= 100 degC",
+            "T_k <= 86 degF",
+            "cmp_flag = if_le(300 K, 100 degC, 1, 0)",
+        ]);
+        let solved = solve_lines(&lines, &BTreeMap::new());
+        assert!(solved.errors.is_empty(), "{:?}", solved.errors);
+
+        assert_eq!(display(solved.values["T_hi"], None), "125 °C");
+        assert!(solved.values["T_hi"].absolute);
+        assert_eq!(display(solved.values["T_lo"], None), "-40 °C");
+        assert_eq!(display(solved.values["T_min"], None), "-10 °C");
+        assert_eq!(display(solved.values["T_max"], None), "80 °C");
+        assert!((solved.values["R_on"].value - 0.028).abs() < 1e-12);
+        assert!((solved.values["R_on_K"].value - 0.028).abs() < 1e-12);
+        assert_eq!(display(solved.values["T_curve"], None), "75 °C");
+        assert!(solved.values["T_curve"].absolute);
+        assert!((solved.values["T_solved"].value - 348.15).abs() < 1e-8);
+        assert!(solved.values["T_solved"].absolute);
+        assert!((solved.values["T_lin"].value - 373.15).abs() < 1e-8);
+        assert!(solved.values["T_lin"].absolute);
+        assert!(solved.constraints["11"].pass);
+        assert!(solved.constraints["12"].pass);
+        assert_eq!(solved.values["cmp_flag"].value, 1.0);
+
+        // Affine ± temperature spread (`25 ± 5 degC`, `25 degC ± 5 degC`, `77 ± 9 degF`, `-25 ± 5 degC`)
+        // plus compound unit spread lifting (`10 ± 2 km/h`)
+        let unc = rows(&[
+            "T1 = 25 ± 5 degC",
+            "T2 = 25 degC ± 5 degC",
+            "T3 = 25 degC ± 5 K",
+            "T4 = 77 ± 9 degF",
+            "T5 = -25 ± 5 degC",
+            "Tk = 300 K ± 10%",
+            "v = 10 ± 2 km/h",
+        ]);
+        let nom = solve_lines_draw(&unc, &BTreeMap::new(), 0, 10, 7);
+        let lo = solve_lines_draw(&unc, &BTreeMap::new(), 1, 10, 7);
+        let hi = solve_lines_draw(&unc, &BTreeMap::new(), 2, 10, 7);
+        assert!(nom.errors.is_empty(), "{:?}", nom.errors);
+        assert!(lo.errors.is_empty(), "{:?}", lo.errors);
+        assert!(hi.errors.is_empty(), "{:?}", hi.errors);
+
+        for key in ["T1", "T2", "T3", "T4"] {
+            assert!(nom.values[key].absolute, "{key} should be absolute");
+            assert!((nom.values[key].value - 298.15).abs() < 1e-12, "{key} nom");
+            assert!((lo.values[key].value - 293.15).abs() < 1e-12, "{key} lo");
+            assert!((hi.values[key].value - 303.15).abs() < 1e-12, "{key} hi");
+        }
+        assert!((nom.values["T5"].value - 248.15).abs() < 1e-12);
+        assert!((lo.values["T5"].value - 243.15).abs() < 1e-12);
+        assert!((hi.values["T5"].value - 253.15).abs() < 1e-12);
+        assert!((lo.values["Tk"].value - 270.0).abs() < 1e-12);
+        assert!((hi.values["Tk"].value - 330.0).abs() < 1e-12);
+        assert!((nom.values["v"].value - 10_000.0 / 3600.0).abs() < 1e-12);
+        assert!((lo.values["v"].value - 8_000.0 / 3600.0).abs() < 1e-12);
+        assert!((hi.values["v"].value - 12_000.0 / 3600.0).abs() < 1e-12);
+
+        // Percentage tolerance on affine °C/°F is rejected cleanly in both nominal and draw modes
+        let bad_pct_nom = solve_lines(&rows(&["T = 25 degC ± 10%"]), &BTreeMap::new());
+        assert!(!bad_pct_nom.errors.is_empty());
+        let bad_pct_draw = solve_lines_draw(&rows(&["T = 25 degC ± 10%"]), &BTreeMap::new(), 1, 10, 7);
+        assert!(!bad_pct_draw.errors.is_empty());
+    }
+
+    #[test]
+    fn scale_relative_solve_and_optional_bounds() {
+        let lines = rows(&[
+            "I_sol = solve(I - 5 pA, I, 1 pA)",
+            "C_sol = solve(C - 22 pF, C, 10 pF)",
+            "C_rf = solve(1 / (2 * pi * 1 GHz * C) - 50 ohm, C, 1 pF, 0.01 pF, 100 pF)",
+            "L_nm = solve(L^2 - (500 nm)^2, L, 100 nm)",
+            "tiny = solve(x - 3e-15, x, 1e-15)",
+            "x_ln = solve(ln(x) - 2, x, 0.5, 0, 100)",
+            "x_ln_small = solve(ln(x) + 10, x, 1, 0, 100)",
+            "x_sqrt = solve(sqrt(x) - 3, x, 0.5, 0, 100)",
+            "x_lo_only = solve(ln(x) - 3, x, 1, 1e-12)",
+            "x_quintic = solve(x^5 - 2, x, 0)",
+            "I_s = 1 pA",
+            "V_t = 25.85 mV",
+            "I_target = 10 mA",
+            "V_d = solve(I_s * (exp(V / V_t) - 1) - I_target, V, 0.6 V, 0 V, 1.2 V)",
+        ]);
+        let solved = solve_lines(&lines, &BTreeMap::new());
+        assert!(solved.errors.is_empty(), "{:?}", solved.errors);
+
+        assert!(((solved.values["I_sol"].value - 5e-12) / 5e-12).abs() < 1e-10);
+        assert!(((solved.values["C_sol"].value - 22e-12) / 22e-12).abs() < 1e-10);
+        let expected_c_rf = 1.0 / (2.0 * std::f64::consts::PI * 1e9 * 50.0);
+        assert!(((solved.values["C_rf"].value - expected_c_rf) / expected_c_rf).abs() < 1e-9);
+        assert!(((solved.values["L_nm"].value - 500e-9) / 500e-9).abs() < 1e-10);
+        assert!(((solved.values["tiny"].value - 3e-15) / 3e-15).abs() < 1e-10);
+        assert!((solved.values["x_ln"].value - 2.0_f64.exp()).abs() < 1e-9);
+        assert!(((solved.values["x_ln_small"].value - (-10.0_f64).exp()) / (-10.0_f64).exp()).abs() < 1e-8);
+        assert!((solved.values["x_sqrt"].value - 9.0).abs() < 1e-9);
+        assert!((solved.values["x_lo_only"].value - 3.0_f64.exp()).abs() < 1e-9);
+        assert!((solved.values["x_quintic"].value - 2.0_f64.powf(0.2)).abs() < 1e-9);
+        let expected_vd = 0.02585 * (1.0_f64 + 1e10).ln();
+        assert!((solved.values["V_d"].value - expected_vd).abs() < 1e-9);
+        assert_eq!(solved.values["V_d"].dimension, Dimension::VOLTAGE);
+
+        // Non-converging / impossible roots MUST error rather than silently returning x0
+        for bad in [
+            "x = solve(v^2 + 1, v, 0)",
+            "x = solve(v^2 + 1e-12, v, 0)",
+            "x = solve(1e-12, v, 1)",
+            "x = solve(1 / (v - 1), v, 0.5)",
+            "x = solve(v - 5 m, v, 1 m, 0 s, 10 m)",
+            "x = solve(v - 5, v, 1, 10, 5)",
+        ] {
+            let res = solve_lines(&rows(&[bad]), &BTreeMap::new());
+            assert!(!res.errors.is_empty(), "Expected error for `{bad}`");
+        }
+    }
+
+    #[test]
+    fn cycle_diagnostics_report_full_chain() {
+        let cyc3 = solve_lines(
+            &rows(&["a = b + 1", "b = c + 1", "c = a + 1"]),
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            cyc3.errors.get("0").map(String::as_str),
+            Some("Circular dependency: a -> b -> c -> a")
+        );
+
+        let cyc_prefix = solve_lines(
+            &rows(&["x = a + 1", "a = b + 1", "b = a + 1"]),
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            cyc_prefix.errors.get("0").map(String::as_str),
+            Some("Circular dependency: a -> b -> a")
+        );
+
+        let self_cyc = solve_lines(&rows(&["a = a + 1"]), &BTreeMap::new());
+        assert_eq!(
+            self_cyc.errors.get("0").map(String::as_str),
+            Some("Circular dependency: a -> a")
+        );
+
+        let fn_cyc = solve_lines(
+            &rows(&["fn f(x) = g(x)", "fn g(x) = f(x)"]),
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            fn_cyc.errors.get("0").map(String::as_str),
+            Some("Circular function definition: f -> g -> f")
+        );
     }
 }

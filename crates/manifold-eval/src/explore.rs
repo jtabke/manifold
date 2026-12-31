@@ -12,14 +12,14 @@ use manifold_protocol::{
     ParetoResult, RollupKind, SensitivityEntry, ShadowPriceDriver, StressScenario,
     StressScenarioKind, SweepResult, SymbolLock, TornadoResult, Value, VarianceDriver,
 };
-use manifold_units::{display, reading_unit, Dimension, Quantity};
+use manifold_units::{display, format_parseable, reading_unit, Dimension, Quantity};
 
 use crate::{
     active_tab_for_card, evaluate_core, merge_cases, FastEvalContext, FastEvalOut,
     MergedCaseOverlay, PluginResultStore,
 };
 
-/// 1D parameter sweep for live `ViewKind::Plot` curves.
+/// 1D parameter sweep for live `ViewKind::Plot` curves (linear spacing).
 pub fn sweep(
     doc: &Document,
     input_card_id: &str,
@@ -29,18 +29,44 @@ pub fn sweep(
     steps: usize,
     case_ids: Option<&[CaseId]>,
 ) -> SweepResult {
+    sweep_with_scale(doc, input_card_id, input_symbol, min, max, steps, case_ids, false)
+}
+
+/// 1D parameter sweep with optional logarithmic spacing (`log_scale = true` when `min > 0 && max > 0`).
+#[allow(clippy::too_many_arguments)]
+pub fn sweep_with_scale(
+    doc: &Document,
+    input_card_id: &str,
+    input_symbol: &str,
+    min: f64,
+    max: f64,
+    steps: usize,
+    case_ids: Option<&[CaseId]>,
+    log_scale: bool,
+) -> SweepResult {
     let active = case_ids.unwrap_or(&doc.active_cases);
     let plugins = PluginResultStore::default();
     let n = steps.clamp(2, 256);
 
+    let overlay = merge_cases(doc, active);
     let base = evaluate_core(doc, active, None, &plugins, 0, 1);
-    let base_qty = base
+    let raw_base_qty = base
         .raw_card_values
         .get(input_card_id)
         .and_then(|m| m.get(input_symbol))
         .copied()
         .unwrap_or(Quantity::scalar(min));
+    let input_card = overlay
+        .added_cards
+        .iter()
+        .rev()
+        .find(|c| c.id == input_card_id)
+        .or_else(|| doc.cards.get(input_card_id));
+    let base_qty = input_card
+        .map(|c| unscale_symbol_quantity(c, input_symbol, raw_base_qty, &overlay))
+        .unwrap_or(raw_base_qty);
     let input_unit = reading_unit(base_qty);
+    let use_log = log_scale && !base_qty.absolute && min > 0.0 && max > 0.0;
 
     let mut x_values = Vec::with_capacity(n);
     let mut passing_gates = Vec::with_capacity(n);
@@ -48,7 +74,15 @@ pub fn sweep(
 
     for i in 0..n {
         let t = i as f64 / (n - 1) as f64;
-        let x = min + t * (max - min);
+        let x = if i == 0 {
+            min
+        } else if i + 1 == n {
+            max
+        } else if use_log {
+            (min.ln() + t * (max.ln() - min.ln())).exp()
+        } else {
+            min + t * (max - min)
+        };
         x_values.push(x);
 
         let sample_qty = Quantity {
@@ -152,7 +186,7 @@ pub fn sensitivity(
             if cid == target_card_id && stmt.name == target_symbol {
                 continue;
             }
-            let Some(q0) = base
+            let Some(raw_q0) = base
                 .raw_card_values
                 .get(cid)
                 .and_then(|m| m.get(&stmt.name))
@@ -160,6 +194,7 @@ pub fn sensitivity(
             else {
                 continue;
             };
+            let q0 = unscale_symbol_quantity(card, &stmt.name, raw_q0, &overlay);
             let x0 = if q0.absolute { q0.value - 273.15 } else { q0.value };
             let h = if x0.abs() > 1e-30 {
                 x0.abs() * 0.005
@@ -235,7 +270,8 @@ pub fn solve_for(
     let active = case_ids.unwrap_or(&doc.active_cases);
     let plugins = PluginResultStore::default();
     let base = evaluate_core(doc, active, None, &plugins, 0, 1);
-    let Some(base_in) = base
+    let overlay = merge_cases(doc, active);
+    let Some(raw_base_in) = base
         .raw_card_values
         .get(input_card_id)
         .and_then(|m| m.get(input_symbol))
@@ -250,8 +286,16 @@ pub fn solve_for(
             message: Some(format!("Input symbol {input_symbol} not found on {input_card_id}.")),
         };
     };
+    let input_card = overlay
+        .added_cards
+        .iter()
+        .rev()
+        .find(|c| c.id == input_card_id)
+        .or_else(|| doc.cards.get(input_card_id));
+    let base_in = input_card
+        .map(|c| unscale_symbol_quantity(c, input_symbol, raw_base_in, &overlay))
+        .unwrap_or(raw_base_in);
 
-    let overlay = merge_cases(doc, active);
     let gate_line = doc
         .cards
         .get(gate_card_id)
@@ -286,7 +330,7 @@ pub fn solve_for(
         };
     };
 
-    let eval_residual = |x: f64| -> Option<f64> {
+    let eval_residual = |x: f64| -> Option<(f64, f64)> {
         let mut ov = BTreeMap::new();
         let mut card_ov = BTreeMap::new();
         card_ov.insert(
@@ -311,11 +355,12 @@ pub fn solve_for(
             &mut |_, _| Ok(None),
         )
         .ok()?;
-        Some(actual.value - bound.value)
+        let scale = actual.value.abs().max(bound.value.abs()).max(1e-30);
+        Some((actual.value - bound.value, scale))
     };
 
     let (mut a, mut b) = (min.min(max), min.max(max));
-    let (Some(mut fa), Some(fb)) = (eval_residual(a), eval_residual(b)) else {
+    let (Some((mut fa, sa)), Some((fb, sb))) = (eval_residual(a), eval_residual(b)) else {
         return GoalSeekResult {
             converged: false,
             input_value: a,
@@ -325,7 +370,7 @@ pub fn solve_for(
             message: Some("Could not evaluate gate residual on bounds.".to_string()),
         };
     };
-    if fa.signum() == fb.signum() && fa.abs() > 1e-9 && fb.abs() > 1e-9 {
+    if fa.signum() == fb.signum() && fa.abs() > 1e-7 * sa && fb.abs() > 1e-7 * sb {
         let best = if fa.abs() < fb.abs() { a } else { b };
         return GoalSeekResult {
             converged: false,
@@ -346,15 +391,18 @@ pub fn solve_for(
 
     let mut mid = 0.5 * (a + b);
     let mut fmid = 0.0;
+    let mut smid = sa.max(sb);
     let mut iters = 0;
     for i in 1..=60 {
         iters = i;
         mid = 0.5 * (a + b);
-        let Some(fm) = eval_residual(mid) else {
+        let Some((fm, sm)) = eval_residual(mid) else {
             break;
         };
         fmid = fm;
-        if fm.abs() < 1e-9 || (b - a).abs() < 1e-9 * mid.abs().max(1.0) {
+        smid = sm;
+        let x_scale = a.abs().max(b.abs()).max(mid.abs()).max(1e-30);
+        if fm.abs() <= 1e-7 * sm || (b - a).abs() <= 1e-9 * x_scale {
             let q = Quantity {
                 value: if base_in.absolute { mid + 273.15 } else { mid },
                 dimension: base_in.dimension,
@@ -383,7 +431,7 @@ pub fn solve_for(
         absolute: base_in.absolute,
     };
     GoalSeekResult {
-        converged: fmid.abs() < 1e-4,
+        converged: fmid.abs() <= 1e-5 * smid,
         input_value: mid,
         input_formatted: display(q, None),
         residual: fmid,
@@ -430,9 +478,10 @@ pub fn pareto_explore_configured(
     let fast = FastEvalContext::new(doc, active, plugins);
     let base_fast = fast.eval_fast(None);
 
-    // 0. Discover available domain-agnostic objectives (all `rollup: sum` symbols first, then common evaluated symbols)
+    // 0. Discover available domain-agnostic objectives (all `rollup` symbols first, then shared
+    //    evaluated symbols ranked by card frequency descending, lifted to 24 extra symbols).
     let mut rollup_syms: Vec<String> = Vec::new();
-    let mut other_syms: Vec<String> = Vec::new();
+    let mut other_sym_counts: BTreeMap<String, usize> = BTreeMap::new();
     for card in doc.cards.values() {
         if let Some(m) = &card.model {
             for (sym, meta) in &m.symbols {
@@ -444,15 +493,16 @@ pub fn pareto_explore_configured(
     }
     for val_map in base_eval.raw_card_values.values() {
         for sym in val_map.keys() {
-            if !rollup_syms.contains(sym) && !other_syms.contains(sym) {
-                other_syms.push(sym.clone());
+            if !rollup_syms.contains(sym) {
+                *other_sym_counts.entry(sym.clone()).or_insert(0) += 1;
             }
         }
     }
     rollup_syms.sort();
-    other_syms.sort();
+    let mut other_syms: Vec<(String, usize)> = other_sym_counts.into_iter().collect();
+    other_syms.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let mut available_objectives = rollup_syms.clone();
-    available_objectives.extend(other_syms.into_iter().take(6));
+    available_objectives.extend(other_syms.into_iter().take(24).map(|(s, _)| s));
 
     let obj_sym = objective_symbol
         .filter(|s| !s.trim().is_empty())
@@ -460,14 +510,45 @@ pub fn pareto_explore_configured(
         .or_else(|| available_objectives.first().cloned())
         .unwrap_or_else(|| "total".to_string());
 
-    // Determine canonical reading unit and rollup mode of the chosen objective from baseline
+    // Determine canonical reading unit, dimension, affine flag, and rollup mode of the chosen
+    // objective from baseline (preferring cards that explicitly declare `SymbolMeta.rollup`).
     let mut obj_dim = manifold_units::Dimension::SCALAR;
+    let mut obj_abs = false;
+    let mut obj_dim_set = false;
     let mut obj_unit = String::new();
-    for val_map in base_eval.raw_card_values.values() {
-        if let Some(&q) = val_map.get(&obj_sym) {
-            obj_dim = q.dimension;
-            obj_unit = reading_unit(q);
-            break;
+    for (cid, card) in &doc.cards {
+        let has_rollup = card
+            .model
+            .as_ref()
+            .and_then(|m| m.symbols.get(&obj_sym))
+            .is_some_and(|s| s.rollup.is_some());
+        if has_rollup {
+            if let Some(&q) = base_eval
+                .raw_card_values
+                .get(cid)
+                .and_then(|m| m.get(&obj_sym))
+            {
+                if q.value.is_finite() {
+                    obj_dim = q.dimension;
+                    obj_abs = q.absolute;
+                    obj_dim_set = true;
+                    obj_unit = reading_unit(q);
+                    break;
+                }
+            }
+        }
+    }
+    if !obj_dim_set {
+        for val_map in base_eval.raw_card_values.values() {
+            if let Some(&q) = val_map.get(&obj_sym) {
+                if q.value.is_finite() {
+                    obj_dim = q.dimension;
+                    obj_abs = q.absolute;
+                    obj_dim_set = true;
+                    obj_unit = reading_unit(q);
+                    break;
+                }
+            }
         }
     }
     let obj_rollup = doc
@@ -476,7 +557,11 @@ pub fn pareto_explore_configured(
         .filter_map(|c| c.model.as_ref())
         .filter_map(|m| m.symbols.get(&obj_sym))
         .find_map(|s| s.rollup)
-        .unwrap_or(RollupKind::Sum);
+        .unwrap_or(if obj_abs {
+            RollupKind::Max
+        } else {
+            RollupKind::Sum
+        });
 
     let eval_overlay = |id: String,
                         summary: String,
@@ -517,19 +602,28 @@ pub fn pareto_explore_configured(
             worst_margin = 0.0;
         }
 
-        // Domain-agnostic objective aggregation across non-muted cards, respecting SymbolMeta.rollup
-        // and avoiding double-scaling when SymbolMeta.scale_by already scaled the symbol.
+        // Domain-agnostic objective aggregation across non-muted cards, enforcing strict
+        // dimensional compatibility (`q.dimension == sum.dimension`), respecting `SymbolMeta.rollup`,
+        // and avoiding double-scaling when `SymbolMeta.scale_by` already scaled the symbol.
         let mut obj_acc: Option<f64> = None;
         let mut found_dim = obj_dim;
-        let mut found_abs = false;
+        let mut found_abs = obj_abs;
+        let mut acc_dim_locked = obj_dim_set;
         for (cid, val_map) in &ev.raw_card_values {
             if muted_cards.contains(cid) || doc.cards.get(cid).map(|c| c.muted).unwrap_or(false) {
                 continue;
             }
             if let Some(&q) = val_map.get(&obj_sym) {
                 if q.value.is_finite() {
-                    found_dim = q.dimension;
-                    found_abs = q.absolute;
+                    if acc_dim_locked {
+                        if !q.dimension.same(found_dim) || q.absolute != found_abs {
+                            continue;
+                        }
+                    } else {
+                        found_dim = q.dimension;
+                        found_abs = q.absolute;
+                        acc_dim_locked = true;
+                    }
                     let card_opt = doc.cards.get(cid);
                     let scale_by = card_opt
                         .and_then(|c| c.model.as_ref())
@@ -552,7 +646,13 @@ pub fn pareto_explore_configured(
                     };
                     obj_acc = Some(match (obj_rollup, obj_acc) {
                         (RollupKind::Sum, None) => val,
-                        (RollupKind::Sum, Some(prev)) => prev + val,
+                        (RollupKind::Sum, Some(prev)) => {
+                            if found_abs {
+                                prev.max(val)
+                            } else {
+                                prev + val
+                            }
+                        }
                         (RollupKind::Max, None) => val,
                         (RollupKind::Max, Some(prev)) => prev.max(val),
                         (RollupKind::Min, None) => val,
@@ -565,7 +665,7 @@ pub fn pareto_explore_configured(
         let obj_qty = Quantity {
             value: obj_val,
             dimension: found_dim,
-            absolute: found_abs && obj_rollup != RollupKind::Sum,
+            absolute: found_abs && (obj_rollup != RollupKind::Sum || obj_acc.is_some()),
         };
 
         ParetoCandidate {
@@ -574,8 +674,8 @@ pub fn pareto_explore_configured(
             summary,
             passing_gates: ev.snapshot.passing_gates,
             total_gates: ev.snapshot.total_gates,
-            worst_margin_pct: (worst_margin * 10.0).round() / 10.0,
-            objective_value: (obj_val * 100.0).round() / 100.0,
+            worst_margin_pct: round1(worst_margin),
+            objective_value: obj_val,
             objective_formatted: display(obj_qty, None),
             overrides,
             tab_selections,
@@ -771,8 +871,19 @@ pub fn pareto_explore_configured(
         cid_seq += 1;
     }
 
-    // Family C: Alternate Card tabs
-    for (card_id, name, tab_id, tab_name) in alt_tabs.iter().take(4) {
+    // Family C: Alternate Card tabs (prioritize cards upstream of binding gates / high fanout, up to 16)
+    let binding_upstream = fast.upstream_cards_for_cards(
+        binding_targets.iter().map(|(cid, _, _)| cid.as_str()),
+    );
+    alt_tabs.sort_by(|a, b| {
+        let a_up = usize::from(binding_upstream.contains(&a.0));
+        let b_up = usize::from(binding_upstream.contains(&b.0));
+        b_up.cmp(&a_up)
+            .then_with(|| fast.downstream_card_count(&b.0).cmp(&fast.downstream_card_count(&a.0)))
+            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    for (card_id, name, tab_id, tab_name) in alt_tabs.iter().take(16) {
         let mut ts = BTreeMap::new();
         ts.insert(card_id.clone(), tab_id.clone());
         let short = name.split_whitespace().next().unwrap_or(card_id);
@@ -788,12 +899,13 @@ pub fn pareto_explore_configured(
     }
 
     // Family D: Continuous tunable scalar knobs (up to 5 top shadow-price drivers across 6 steps
-    // + 2-knob combinations of top 2 drivers, deduplicated cleanly by override map).
+    // + 2-knob combinations of top 2 drivers, supporting °C and zero-valued knobs, unscaled for
+    // multiplicity, clamping dimensionless (0, 1) fractions safely to [0, 1], with machine-parseable overrides).
+    let overlay_ref = fast.overlay();
     let mut tunable_drivers: Vec<(&ShadowPriceDriver, Quantity)> = Vec::new();
     for drv in shadow_prices.iter().take(5) {
-        let is_sacred = doc
-            .cards
-            .get(&drv.card_id)
+        let card_opt = doc.cards.get(&drv.card_id);
+        let is_sacred = card_opt
             .and_then(|c| c.model.as_ref())
             .and_then(|m| m.symbols.get(&drv.symbol))
             .map(|s| s.lock == manifold_protocol::SymbolLock::Sacred)
@@ -801,12 +913,15 @@ pub fn pareto_explore_configured(
         if is_sacred {
             continue;
         }
-        if let Some(&q) = base_eval
+        if let Some(&raw_q) = base_eval
             .raw_card_values
             .get(&drv.card_id)
             .and_then(|m| m.get(&drv.symbol))
         {
-            if q.value.is_finite() && q.value.abs() > 1e-30 && !q.absolute {
+            let q = card_opt
+                .map(|c| unscale_symbol_quantity(c, &drv.symbol, raw_q, overlay_ref))
+                .unwrap_or(raw_q);
+            if q.value.is_finite() {
                 tunable_drivers.push((drv, q));
             }
         }
@@ -817,19 +932,16 @@ pub fn pareto_explore_configured(
     seen_overrides.insert(BTreeMap::new());
 
     for &(drv, q) in &tunable_drivers {
-        for &mult in &[0.75_f64, 0.85, 0.92, 1.08, 1.15, 1.30] {
-            let scaled = Quantity {
-                value: q.value * mult,
-                dimension: q.dimension,
-                absolute: false,
-            };
-            let expr = display(scaled, None);
+        for &delta_frac in &[-0.25_f64, -0.15, -0.08, 0.08, 0.15, 0.30] {
+            let scaled = pareto_step_quantity(q, delta_frac);
+            let expr = format_parseable_quantity(scaled);
+            let pretty = display(scaled, None);
             let mut ov = BTreeMap::new();
-            ov.insert(format!("{}.{}", drv.card_id, drv.symbol), expr.clone());
+            ov.insert(format!("{}.{}", drv.card_id, drv.symbol), expr);
             if seen_overrides.insert(ov.clone()) {
                 all_candidates.push(eval_overlay(
                     format!("p-{cid_seq}"),
-                    format!("{} = {expr}", drv.symbol),
+                    format!("{} = {pretty}", drv.symbol),
                     ov,
                     BTreeMap::new(),
                     Vec::new(),
@@ -844,27 +956,21 @@ pub fn pareto_explore_configured(
     if tunable_drivers.len() >= 2 {
         let (d0, q0) = tunable_drivers[0];
         let (d1, q1) = tunable_drivers[1];
-        for &m0 in &[0.80_f64, 0.92, 1.10, 1.25] {
-            for &m1 in &[0.80_f64, 0.92, 1.10, 1.25] {
-                let s0 = Quantity {
-                    value: q0.value * m0,
-                    dimension: q0.dimension,
-                    absolute: false,
-                };
-                let s1 = Quantity {
-                    value: q1.value * m1,
-                    dimension: q1.dimension,
-                    absolute: false,
-                };
-                let e0 = display(s0, None);
-                let e1 = display(s1, None);
+        for &f0 in &[-0.20_f64, -0.08, 0.10, 0.25] {
+            for &f1 in &[-0.20_f64, -0.08, 0.10, 0.25] {
+                let s0 = pareto_step_quantity(q0, f0);
+                let s1 = pareto_step_quantity(q1, f1);
+                let e0 = format_parseable_quantity(s0);
+                let e1 = format_parseable_quantity(s1);
+                let p0 = display(s0, None);
+                let p1 = display(s1, None);
                 let mut ov = BTreeMap::new();
-                ov.insert(format!("{}.{}", d0.card_id, d0.symbol), e0.clone());
-                ov.insert(format!("{}.{}", d1.card_id, d1.symbol), e1.clone());
+                ov.insert(format!("{}.{}", d0.card_id, d0.symbol), e0);
+                ov.insert(format!("{}.{}", d1.card_id, d1.symbol), e1);
                 if seen_overrides.insert(ov.clone()) {
                     all_candidates.push(eval_overlay(
                         format!("p-{cid_seq}"),
-                        format!("{} = {e0}, {} = {e1}", d0.symbol, d1.symbol),
+                        format!("{} = {p0}, {} = {p1}", d0.symbol, d1.symbol),
                         ov,
                         BTreeMap::new(),
                         Vec::new(),
@@ -877,8 +983,8 @@ pub fn pareto_explore_configured(
     }
 
     // Family D2: Deterministic stratified Latin Hypercube Sampling (24 multi-knob samples)
-    // across the top 4 non-`Sacred` continuous knobs via `FastEvalContext::eval_fast_pruned`,
-    // followed by local coordinate-descent polish on the top 2 knee points.
+    // across the top 4 non-`Sacred` continuous knobs (including °C & zero-valued knobs!)
+    // via `FastEvalContext::eval_fast_pruned`, followed by local coordinate-descent polish.
     let mut lhs_knobs: Vec<TunableKnob> = Vec::new();
     let all_tunable = collect_tunable_knobs(doc, &fast, &base_fast);
     for drv in &shadow_prices {
@@ -889,9 +995,7 @@ pub fn pareto_explore_configured(
             .iter()
             .find(|k| k.card_id == drv.card_id && k.symbol == drv.symbol)
         {
-            if !k.base_qty.absolute && k.reading.abs() > 1e-30 {
-                lhs_knobs.push(k.clone());
-            }
+            lhs_knobs.push(k.clone());
         }
     }
     // Top up to 4 knobs from remaining non-Sacred tunable knobs when fewer than 4 shadow-price
@@ -900,11 +1004,9 @@ pub fn pareto_explore_configured(
         if lhs_knobs.len() >= 4 {
             break;
         }
-        if !k.base_qty.absolute
-            && k.reading.abs() > 1e-30
-            && !lhs_knobs
-                .iter()
-                .any(|e| e.card_id == k.card_id && e.symbol == k.symbol)
+        if !lhs_knobs
+            .iter()
+            .any(|e| e.card_id == k.card_id && e.symbol == k.symbol)
         {
             lhs_knobs.push(k.clone());
         }
@@ -929,10 +1031,11 @@ pub fn pareto_explore_configured(
                     .entry(k.card_id.clone())
                     .or_default()
                     .insert(k.symbol.clone(), q);
-                let fmt = display(q, None);
-                str_ov.insert(format!("{}.{}", k.card_id, k.symbol), fmt.clone());
+                let parseable = format_parseable_quantity(q);
+                let pretty = display(q, None);
+                str_ov.insert(format!("{}.{}", k.card_id, k.symbol), parseable);
                 if parts.len() < 2 {
-                    parts.push(format!("{}={fmt}", k.symbol));
+                    parts.push(format!("{}={pretty}", k.symbol));
                 }
             }
             if lhs_knobs.len() > 2 {
@@ -944,7 +1047,8 @@ pub fn pareto_explore_configured(
             // Domain-agnostic objective aggregation combining dirty recomputed cards + clean baseline cards
             let mut obj_acc: Option<f64> = None;
             let mut found_dim = obj_dim;
-            let mut found_abs = false;
+            let mut found_abs = obj_abs;
+            let mut acc_dim_locked = obj_dim_set;
             for (cid, base_map) in &base_eval.raw_card_values {
                 if overlay.muted_cards.contains(cid)
                     || doc.cards.get(cid).map(|c| c.muted).unwrap_or(false)
@@ -954,12 +1058,25 @@ pub fn pareto_explore_configured(
                 let val_map = ev.raw_card_values.get(cid).unwrap_or(base_map);
                 if let Some(&q) = val_map.get(&obj_sym) {
                     if q.value.is_finite() {
-                        found_dim = q.dimension;
-                        found_abs = q.absolute;
+                        if acc_dim_locked {
+                            if !q.dimension.same(found_dim) || q.absolute != found_abs {
+                                continue;
+                            }
+                        } else {
+                            found_dim = q.dimension;
+                            found_abs = q.absolute;
+                            acc_dim_locked = true;
+                        }
                         let val = q.value;
                         obj_acc = Some(match (obj_rollup, obj_acc) {
                             (RollupKind::Sum, None) => val,
-                            (RollupKind::Sum, Some(prev)) => prev + val,
+                            (RollupKind::Sum, Some(prev)) => {
+                                if found_abs {
+                                    prev.max(val)
+                                } else {
+                                    prev + val
+                                }
+                            }
                             (RollupKind::Max, None) => val,
                             (RollupKind::Max, Some(prev)) => prev.max(val),
                             (RollupKind::Min, None) => val,
@@ -972,7 +1089,7 @@ pub fn pareto_explore_configured(
             let obj_qty = Quantity {
                 value: obj_val,
                 dimension: found_dim,
-                absolute: found_abs && obj_rollup != RollupKind::Sum,
+                absolute: found_abs && (obj_rollup != RollupKind::Sum || obj_acc.is_some()),
             };
             let cand = ParetoCandidate {
                 id,
@@ -981,7 +1098,7 @@ pub fn pareto_explore_configured(
                 passing_gates: ev.passing_gates,
                 total_gates: ev.total_gates,
                 worst_margin_pct: round1(worst_margin),
-                objective_value: round2(obj_val),
+                objective_value: obj_val,
                 objective_formatted: display(obj_qty, None),
                 overrides: str_ov.clone(),
                 tab_selections: BTreeMap::new(),
@@ -991,7 +1108,7 @@ pub fn pareto_explore_configured(
             (cand, str_ov)
         };
 
-        // 24 deterministic stratified Latin Hypercube samples across [0.65, 1.35] per knob
+        // 24 deterministic stratified Latin Hypercube samples across knob bounds
         const LHS_SAMPLES: usize = 24;
         let dim = lhs_knobs.len();
         let mut perms: Vec<Vec<usize>> = Vec::with_capacity(dim);
@@ -1023,8 +1140,8 @@ pub fn pareto_explore_configured(
                 .map(|(perm, knob)| {
                     let stratum = perm[s];
                     let u = (stratum as f64 + 0.5) / (LHS_SAMPLES as f64);
-                    let mult = 0.65 + u * (1.35 - 0.65);
-                    knob.reading * mult
+                    let (lo, hi) = pareto_knob_bounds(knob.base_qty, 0.35);
+                    lo + u * (hi - lo)
                 })
                 .collect();
             let (cand, str_ov) = eval_knob_vec(&readings, format!("p-{cid_seq}"), "LHS");
@@ -1052,7 +1169,8 @@ pub fn pareto_explore_configured(
             .collect();
         let obj_min = obj_scores.iter().copied().fold(f64::INFINITY, f64::min);
         let obj_max = obj_scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let obj_span = (obj_max - obj_min).max(1e-6);
+        let obj_scale = obj_min.abs().max(obj_max.abs()).max(1e-30);
+        let obj_span = (obj_max - obj_min).max(obj_scale * 1e-12);
 
         let mut ranked_indices: Vec<(usize, f64)> = lhs_pool
             .iter()
@@ -1081,9 +1199,14 @@ pub fn pareto_explore_configured(
             }
             let (ref r, ref c) = lhs_pool[idx];
             let too_close = knee_seeds.iter().any(|(_, prev)| {
+                let pair_scale = prev
+                    .objective_value
+                    .abs()
+                    .max(c.objective_value.abs())
+                    .max(1e-30);
                 prev.passing_gates == c.passing_gates
                     && (prev.worst_margin_pct - c.worst_margin_pct).abs() < 0.5
-                    && (prev.objective_value - c.objective_value).abs() < 1e-2
+                    && (prev.objective_value - c.objective_value).abs() < 1e-4 * pair_scale
             });
             if !too_close {
                 knee_seeds.push((r.clone(), c.clone()));
@@ -1097,27 +1220,32 @@ pub fn pareto_explore_configured(
             }
             let cur_obj = cur.objective_value * obj_dir;
             let cand_obj = cand.objective_value * obj_dir;
+            let pair_scale = cand_obj.abs().max(cur_obj.abs()).max(1e-30);
+            let imp_eps = 1e-4 * pair_scale;
+            let tie_eps = 1e-9 * pair_scale;
             if cand.total_gates > 0 && cand.passing_gates == cand.total_gates {
                 // Both feasible: prefer better objective without losing feasibility, or better margin at same objective
-                (cand_obj > cur_obj + 1e-3 && cand.worst_margin_pct >= cur.worst_margin_pct - 0.5)
-                    || (cand_obj >= cur_obj - 1e-6 && cand.worst_margin_pct > cur.worst_margin_pct + 0.25)
+                (cand_obj > cur_obj + imp_eps && cand.worst_margin_pct >= cur.worst_margin_pct - 0.5)
+                    || (cand_obj >= cur_obj - tie_eps
+                        && cand.worst_margin_pct > cur.worst_margin_pct + 0.25)
             } else {
                 // Infeasible or no gates: improve margin or objective without regressing the other
-                (cand.worst_margin_pct > cur.worst_margin_pct + 0.25 && cand_obj >= cur_obj - 1e-3)
-                    || (cand_obj > cur_obj + 1e-3 && cand.worst_margin_pct >= cur.worst_margin_pct - 0.1)
+                (cand.worst_margin_pct > cur.worst_margin_pct + 0.25 && cand_obj >= cur_obj - imp_eps)
+                    || (cand_obj > cur_obj + imp_eps
+                        && cand.worst_margin_pct >= cur.worst_margin_pct - 0.1)
             }
         };
 
         for (mut cur_r, mut cur_cand) in knee_seeds {
             for &step_frac in &[0.05_f64, 0.02_f64] {
                 for d in 0..dim {
-                    let nom = lhs_knobs[d].reading;
-                    let lo = (nom * 0.60).min(nom * 1.40);
-                    let hi = (nom * 0.60).max(nom * 1.40);
-                    let step = nom.abs() * step_frac;
+                    let q_base = lhs_knobs[d].base_qty;
+                    let (lo, hi) = pareto_knob_bounds(q_base, 0.40);
+                    let k_scale = (hi - lo).abs().max(1e-30);
+                    let step = k_scale * 0.5 * step_frac / 0.40;
                     for &dir in &[1.0_f64, -1.0_f64] {
                         let next_val = (cur_r[d] + dir * step).clamp(lo, hi);
-                        if (next_val - cur_r[d]).abs() <= 1e-12 * nom.abs().max(1.0) {
+                        if (next_val - cur_r[d]).abs() <= 1e-12 * k_scale {
                             continue;
                         }
                         let mut trial_r = cur_r.clone();
@@ -1177,7 +1305,8 @@ pub fn pareto_explore_configured(
 
     let evaluated_count = all_candidates.len() as u32;
 
-    // 3. Non-dominated Pareto filtering (maximize pass_ratio & worst_margin_pct, minimize or maximize objective_value)
+    // 3. Non-dominated Pareto filtering (maximize pass_ratio & worst_margin_pct, minimize or maximize
+    //    objective_value) using scale-relative tolerances so micro/nano/giga physics never collapse!
     let obj_dir = if maximize { 1.0_f64 } else { -1.0_f64 };
     let pass_ratio = |c: &ParetoCandidate| -> f64 {
         if c.total_gates == 0 {
@@ -1196,20 +1325,28 @@ pub fn pareto_explore_configured(
             }
             let rb = pass_ratio(b);
             let ob = b.objective_value * obj_dir;
+            let pair_scale = oa.abs().max(ob.abs()).max(1e-30);
+            let tie_eps = 1e-9 * pair_scale;
+            let imp_eps = 1e-4 * pair_scale;
             let ge_all = rb >= ra - 1e-6
                 && b.worst_margin_pct >= a.worst_margin_pct - 1e-6
-                && ob >= oa - 1e-6;
+                && ob >= oa - tie_eps;
             let gt_any = rb > ra + 1e-6
                 || b.worst_margin_pct > a.worst_margin_pct + 0.5
-                || ob > oa + 1e-3;
+                || ob > oa + imp_eps;
             ge_all && gt_any
         });
         if !dominated {
             let dup = frontier.iter().any(|f| {
+                let pair_scale = f
+                    .objective_value
+                    .abs()
+                    .max(a.objective_value.abs())
+                    .max(1e-30);
                 f.passing_gates == a.passing_gates
                     && f.total_gates == a.total_gates
                     && (f.worst_margin_pct - a.worst_margin_pct).abs() < 0.5
-                    && (f.objective_value - a.objective_value).abs() < 1e-2
+                    && (f.objective_value - a.objective_value).abs() < 1e-4 * pair_scale
             });
             if !dup {
                 frontier.push(a.clone());
@@ -1282,6 +1419,75 @@ struct TunableKnob {
     symbol: String,
     base_qty: Quantity,
     reading: f64,
+}
+
+/// Format any physical `Quantity` into a guaranteed ASCII, machine-parseable string suitable
+/// for `Case.overrides` via `manifold_units::format_parseable`.
+#[inline]
+pub(crate) fn format_parseable_quantity(q: Quantity) -> String {
+    format_parseable(q)
+}
+
+/// Strictly non-negative physical dimensions (geometric sizes, mass, passive component values,
+/// time/frequency, material properties). Signed quantities (current, voltage, force, power,
+/// energy/torque, velocity, charge, gauge pressure, flow rates, temperatures, scalars) are NOT
+/// included so inverse solvers can cross zero freely!
+fn is_strictly_positive_dim(dim: Dimension) -> bool {
+    let positive_dims: &[Dimension] = &[
+        Dimension::MASS,
+        Dimension::LENGTH,
+        Dimension::from_4(0.0, 2.0, 0.0, 0.0), // m^2 area
+        Dimension::VOLUME,
+        Dimension::TIME,
+        Dimension::FREQUENCY,
+        Dimension::RESISTANCE,
+        Dimension::CAPACITANCE,
+        Dimension::INDUCTANCE,
+        Dimension::CONDUCTANCE,
+        Dimension::AMOUNT,
+        Dimension::LUMINOUS,
+        Dimension::from_4(-1.0, -2.0, 3.0, 1.0), // K/W thermal resistance
+        Dimension::from_4(1.0, 2.0, -2.0, -1.0), // J/K heat capacity
+        Dimension::from_4(1.0, -3.0, 0.0, 0.0),  // kg/m^3 density
+    ];
+    positive_dims.iter().any(|&d| dim.same(d))
+}
+
+/// Bounds `(lo, hi)` in reading units for Pareto continuous exploration (`half_span` is e.g. `0.35`
+/// for ±35% LHS or `0.40` for ±40% polish). Supports `°C` knobs, zero-valued knobs, and safely
+/// clamps dimensionless fractions originally in `(0, 1)` to `[0, 1]`.
+fn pareto_knob_bounds(q: Quantity, half_span: f64) -> (f64, f64) {
+    let cur = quantity_reading(q);
+    if q.absolute {
+        let delta = 100.0 * half_span;
+        ((cur - delta).max(-273.0), cur + delta)
+    } else if cur.abs() <= 1e-30 {
+        (-1.0, 1.0)
+    } else if q.dimension.is_dimensionless() && cur > 0.0 && cur < 1.0 {
+        let lo = (cur * (1.0 - half_span)).max(0.0);
+        let hi = (cur * (1.0 + half_span)).min(1.0);
+        (lo, hi)
+    } else {
+        let a = cur * (1.0 - half_span);
+        let b = cur * (1.0 + half_span);
+        (a.min(b), a.max(b))
+    }
+}
+
+/// Single fractional step around `q` for Pareto Family D, supporting `°C`, zero-valued knobs,
+/// and dimensionless `(0, 1)` fraction clamping to `[0, 1]`.
+fn pareto_step_quantity(q: Quantity, delta_frac: f64) -> Quantity {
+    let cur = quantity_reading(q);
+    let next_r = if q.absolute {
+        (cur + 100.0 * delta_frac).max(-273.0)
+    } else if cur.abs() <= 1e-30 {
+        delta_frac
+    } else if q.dimension.is_dimensionless() && cur > 0.0 && cur < 1.0 {
+        (cur * (1.0 + delta_frac)).clamp(0.0, 1.0)
+    } else {
+        cur * (1.0 + delta_frac)
+    };
+    quantity_from_reading(q, next_r)
 }
 
 fn quantity_reading(q: Quantity) -> f64 {
@@ -1492,12 +1698,56 @@ fn rank_knobs_by_shadow_price(
         Some(fast.upstream_cards_for_cards(target_gates.iter().map(|(cid, _, _, _)| cid.as_str())))
     };
 
-    const MAX_SENSITIVITY_KNOBS: usize = 48;
+    // Prioritize candidate knobs by reverse-graph hop distance to failing/tightest target gates
+    // (and higher downstream fan-out) instead of alphabetical card_id cutoff!
+    let mut gate_hop_dist: BTreeMap<String, usize> = BTreeMap::new();
+    if !target_gates.is_empty() {
+        let mut queue: VecDeque<String> = VecDeque::new();
+        for (cid, _, _, _) in &target_gates {
+            if !gate_hop_dist.contains_key(cid) {
+                gate_hop_dist.insert(cid.clone(), 0);
+                queue.push_back(cid.clone());
+            }
+        }
+        while let Some(cur) = queue.pop_front() {
+            let d = gate_hop_dist[&cur];
+            for link in doc.links.values().chain(fast.overlay().added_links.iter()) {
+                if link.muted || !matches!(link.kind, LinkKind::Flow { .. }) {
+                    continue;
+                }
+                if link.to.card_id() == cur {
+                    let from = link.from.card_id().to_string();
+                    if !gate_hop_dist.contains_key(&from) {
+                        gate_hop_dist.insert(from.clone(), d + 1);
+                        queue.push_back(from);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut knob_order: Vec<usize> = (0..knobs.len()).collect();
+    knob_order.sort_by(|&a, &b| {
+        let ka = &knobs[a];
+        let kb = &knobs[b];
+        let da = gate_hop_dist.get(&ka.card_id).copied().unwrap_or(usize::MAX);
+        let db = gate_hop_dist.get(&kb.card_id).copied().unwrap_or(usize::MAX);
+        da.cmp(&db)
+            .then_with(|| {
+                fast.downstream_card_count(&kb.card_id)
+                    .cmp(&fast.downstream_card_count(&ka.card_id))
+            })
+            .then_with(|| ka.card_id.cmp(&kb.card_id))
+            .then_with(|| ka.symbol.cmp(&kb.symbol))
+    });
+
+    const MAX_SENSITIVITY_KNOBS: usize = 96;
     let mut evaluated_knobs = 0usize;
     let mut scores: Vec<(usize, f64, String)> = Vec::with_capacity(knobs.len());
     let mut total_score = 0.0_f64;
 
-    for (idx, knob) in knobs.iter().enumerate() {
+    for idx in knob_order {
+        let knob = &knobs[idx];
         if target_gates.is_empty()
             || evaluated_knobs >= MAX_SENSITIVITY_KNOBS
             || upstream_cone
@@ -2011,13 +2261,12 @@ pub fn back_solve_with_plugins(
         };
         let mut lo_x = k.reading - scale * max_u;
         let hi_x = k.reading + scale * max_u;
-        // Positivity clamp for non-affine, non-dimensionless, non-angle positive physical quantities
-        if k.reading > 0.0
-            && !k.base_qty.absolute
-            && !k.base_qty.dimension.is_dimensionless()
-            && !k.base_qty.dimension.same(Dimension::ANGLE)
-        {
-            let min_pos = k.reading * 0.01;
+        if k.base_qty.absolute {
+            if lo_x < -273.0 {
+                lo_x = -273.0;
+            }
+        } else if k.reading > 0.0 && is_strictly_positive_dim(k.base_qty.dimension) {
+            let min_pos = k.reading * 1e-4;
             if lo_x < min_pos {
                 lo_x = min_pos;
             }
@@ -2192,13 +2441,20 @@ pub fn back_solve_with_plugins(
         let before_formatted = display(k.base_qty, None);
         let after_formatted = display(new_qty, None);
         let delta_pct = if k.base_qty.absolute {
-            round1(new_reading - k.reading)
+            if k.base_qty.value.abs() > 1e-30 {
+                round1(((new_qty.value - k.base_qty.value) / k.base_qty.value.abs()) * 100.0)
+            } else {
+                0.0
+            }
         } else if k.reading.abs() > 1e-30 {
-            round1(((new_reading - k.reading) / k.reading) * 100.0)
+            round1(((new_reading - k.reading) / k.reading.abs()) * 100.0)
         } else {
             round1(u[j] * 100.0)
         };
-        overrides.insert(format!("{}.{}", k.card_id, k.symbol), after_formatted.clone());
+        overrides.insert(
+            format!("{}.{}", k.card_id, k.symbol),
+            format_parseable_quantity(new_qty),
+        );
         adjustments.push(BackSolveAdjustment {
             card_id: k.card_id.clone(),
             card_name: k.card_name.clone(),
@@ -2518,7 +2774,10 @@ pub fn adversarial_stress_with_plugins(
             for &(idx, use_high, _) in &chosen {
                 let u = &uncertain[idx];
                 let q = if use_high { u.high } else { u.low };
-                str_overrides.insert(format!("{}.{}", u.card_id, u.symbol), display(q, None));
+                str_overrides.insert(
+                    format!("{}.{}", u.card_id, u.symbol),
+                    format_parseable_quantity(q),
+                );
                 if culprits.len() < 4 {
                     culprits.push(format!("{}.{}", u.card_name, u.symbol));
                 }
@@ -2893,8 +3152,10 @@ pub fn calibrate_with_plugins(
         }
         let measured_reading = quantity_reading(measured_qty);
         let before_reading = quantity_reading(before_qty);
-        let denom = if measured_reading.abs() > 1e-12 {
+        let denom = if measured_reading.abs() > 1e-30 {
             measured_reading.abs()
+        } else if before_reading.abs() > 1e-30 {
+            before_reading.abs()
         } else {
             1.0
         };
@@ -3064,14 +3325,19 @@ pub fn calibrate_with_plugins(
             .iter()
             .map(|rt| (rt.measured_reading - mean_y).powi(2))
             .sum();
-        if ss_tot > 1e-24 {
+        let max_y_abs = resolved_targets
+            .iter()
+            .map(|rt| rt.measured_reading.abs().max(rt.before_reading.abs()))
+            .fold(0.0_f64, f64::max);
+        let scale_sq = (max_y_abs * max_y_abs).max(1e-300);
+        if ss_tot > 1e-24 * scale_sq {
             let r2 = 1.0 - ss_res / ss_tot;
             if r2.is_finite() {
                 (r2 * 10_000.0).round() / 10_000.0
             } else {
                 0.0
             }
-        } else if ss_res < 1e-18 {
+        } else if ss_res <= 1e-18 * scale_sq {
             1.0
         } else {
             0.0
@@ -3124,12 +3390,12 @@ pub fn calibrate_with_plugins(
         };
         let mut lo_x = k.reading - scale * max_u;
         let hi_x = k.reading + scale * max_u;
-        if k.reading > 0.0
-            && !k.base_qty.absolute
-            && !k.base_qty.dimension.is_dimensionless()
-            && !k.base_qty.dimension.same(Dimension::ANGLE)
-        {
-            let min_pos = k.reading * 0.01;
+        if k.base_qty.absolute {
+            if lo_x < -273.0 {
+                lo_x = -273.0;
+            }
+        } else if k.reading > 0.0 && is_strictly_positive_dim(k.base_qty.dimension) {
+            let min_pos = k.reading * 1e-4;
             if lo_x < min_pos {
                 lo_x = min_pos;
             }
@@ -3332,13 +3598,20 @@ pub fn calibrate_with_plugins(
         let before_formatted = display(k.base_qty, None);
         let after_formatted = display(new_qty, None);
         let delta_pct = if k.base_qty.absolute {
-            round1(new_reading - k.reading)
+            if k.base_qty.value.abs() > 1e-30 {
+                round1(((new_qty.value - k.base_qty.value) / k.base_qty.value.abs()) * 100.0)
+            } else {
+                0.0
+            }
         } else if k.reading.abs() > 1e-30 {
-            round1(((new_reading - k.reading) / k.reading) * 100.0)
+            round1(((new_reading - k.reading) / k.reading.abs()) * 100.0)
         } else {
             round1(u[j] * 100.0)
         };
-        overrides.insert(format!("{}.{}", k.card_id, k.symbol), after_formatted.clone());
+        overrides.insert(
+            format!("{}.{}", k.card_id, k.symbol),
+            format_parseable_quantity(new_qty),
+        );
         adjustments.push(BackSolveAdjustment {
             card_id: k.card_id.clone(),
             card_name: k.card_name.clone(),
@@ -4767,5 +5040,600 @@ mod tests {
                 w[1].objective_value
             );
         }
+    }
+
+    #[test]
+    fn microscale_pareto_no_collapse_celsius_zero_efficiency_clamp_and_dim_guard() {
+        let eng = GraphEngine::new("micro-pareto");
+        let mut doc = eng.document().clone();
+        let mut syms = BTreeMap::new();
+        syms.insert(
+            "P_loss".to_string(),
+            SymbolMeta {
+                rollup: Some(RollupKind::Sum),
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "stage".to_string(),
+            Card {
+                id: "stage".to_string(),
+                name: "Micro Sensor Stage".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 0.0, width: 260.0, height: 180.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "R_on = 15 mOhm".to_string(),
+                            "I_bias = 0.02 A".to_string(),
+                            "eff = 0.85".to_string(),
+                            "T_amb = 25 °C".to_string(),
+                            "offset = 0".to_string(),
+                            "P_loss = I_bias^2 * R_on / eff".to_string(), // ~7.06 µW (< 1e-5 W!)
+                            "V_sig = I_bias * R_on * eff + (T_amb - 25 °C) * 1e-6 V/K + offset * 1e-5 V".to_string(),
+                            "V_sig >= 2.5e-4 V".to_string(),
+                        ],
+                        note: None,
+                    }],
+                    symbols: syms,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        // Add a second card with same symbol name `P_loss` in incompatible units (m, not W!)
+        // to verify dimensional guard never sums W + m!
+        doc.cards.insert(
+            "other".to_string(),
+            Card {
+                id: "other".to_string(),
+                name: "Length Card".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 300.0, y: 0.0, width: 220.0, height: 120.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["P_loss = 50 m".to_string()],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        let res = pareto_explore(&doc, None, Some("P_loss"));
+        // Baseline must be ~7.06e-6 W (NOT rounded to 0.00 and NOT summed with 50 m!)
+        assert!(
+            res.baseline.objective_value > 1e-6 && res.baseline.objective_value < 1e-4,
+            "microscale objective collapsed or summed incompatible dims: {}",
+            res.baseline.objective_value
+        );
+        assert!(
+            res.frontier.len() >= 3,
+            "microscale Pareto collapsed to {} point(s): {:?}",
+            res.frontier.len(),
+            res.frontier
+        );
+        // Every generated override must be pure ASCII and parse cleanly with zero case_errors,
+        // and dimensionless `eff` (originally 0.85) must stay clamped in [0, 1]!
+        for cand in &res.frontier {
+            for (k, expr) in &cand.overrides {
+                assert!(expr.is_ascii(), "non-ASCII override {k}={expr}");
+                if k == "stage.eff" {
+                    let v: f64 = expr.parse().expect("numeric eff override");
+                    assert!(
+                        (0.0..=1.0).contains(&v),
+                        "efficiency knob escaped [0, 1]: {v}"
+                    );
+                }
+            }
+            let mut verify = doc.clone();
+            verify.cases.push(Case {
+                id: "probe".into(),
+                name: "Probe".into(),
+                status: CaseStatus::Draft,
+                author: None,
+                kind: CaseKind::Overlay,
+                overrides: cand.overrides.clone(),
+                tab_selections: cand.tab_selections.clone(),
+                muted_cards: cand.muted_cards.clone(),
+                active_counts: cand.active_counts.clone(),
+                added_cards: vec![],
+                added_links: vec![],
+            });
+            let snap = crate::evaluate_active(&verify, Some(&["probe".into()]), &PluginResultStore::default());
+            assert!(
+                snap.case_errors.is_empty(),
+                "generated Pareto override failed to parse: {:?} -> {:?}",
+                cand.overrides,
+                snap.case_errors
+            );
+        }
+    }
+
+    #[test]
+    fn sweep_log_scale_multiplicity_unscaling_in_sensitivity_and_microscale_solve_for() {
+        use manifold_protocol::{Link, LinkAnchor};
+
+        let eng = GraphEngine::new("sweep-sens-solve");
+        let mut doc = eng.document().clone();
+        let mut syms = BTreeMap::new();
+        syms.insert(
+            "P_unit".to_string(),
+            SymbolMeta {
+                scale_by: MultiplicityScale::ActiveCount,
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "gen".to_string(),
+            Card {
+                id: "gen".to_string(),
+                name: "Gen".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 0.0, width: 220.0, height: 120.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 4.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["P_unit = 10 kW".to_string()],
+                        note: None,
+                    }],
+                    symbols: syms,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        doc.cards.insert(
+            "bus".to_string(),
+            Card {
+                id: "bus".to_string(),
+                name: "Bus".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 280.0, y: 0.0, width: 220.0, height: 120.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["P_tot = P_in".to_string()],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        doc.links.insert(
+            "l1".to_string(),
+            Link {
+                id: "l1".to_string(),
+                from: LinkAnchor::Symbol { card_id: "gen".into(), symbol: "P_unit".into() },
+                to: LinkAnchor::Symbol { card_id: "bus".into(), symbol: "P_in".into() },
+                kind: LinkKind::Flow { label: None },
+                muted: false,
+                waypoints: vec![],
+            },
+        );
+
+        // 1. sensitivity() unscales 4x card: d(P_tot)/d(P_unit) == 4.0 and elasticity == 1.0 (NOT 16x!)
+        let sens = sensitivity(&doc, "bus", "P_tot", None);
+        assert_eq!(sens.len(), 1);
+        assert!(
+            (sens[0].derivative - 4.0).abs() < 1e-6,
+            "expected derivative 4.0, got {}",
+            sens[0].derivative
+        );
+        assert!(
+            (sens[0].elasticity - 1.0).abs() < 1e-6,
+            "expected elasticity 1.0, got {}",
+            sens[0].elasticity
+        );
+
+        // 2. sweep_with_scale(..., log_scale = true) generates geometric steps [1, 10, 100, 1000]
+        let sw = sweep_with_scale(&doc, "gen", "P_unit", 1.0, 1000.0, 4, None, true);
+        assert_eq!(sw.x_values.len(), 4);
+        assert!((sw.x_values[0] - 1.0).abs() < 1e-9);
+        assert!((sw.x_values[1] - 10.0).abs() < 1e-9);
+        assert!((sw.x_values[2] - 100.0).abs() < 1e-9);
+        assert!((sw.x_values[3] - 1000.0).abs() < 1e-9);
+
+        // 3. solve_for() on microscale (1e-9) gate converges cleanly with scale-relative tol
+        doc.cards.insert(
+            "tiny".to_string(),
+            Card {
+                id: "tiny".to_string(),
+                name: "Tiny".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 200.0, width: 220.0, height: 120.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "c = 1e-10 F".to_string(),
+                            "v = 10 V".to_string(),
+                            "q = c * v".to_string(),
+                            "q <= 2.5e-9 A*s".to_string(),
+                        ],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        let gs = solve_for(&doc, "tiny", 3, "tiny", "c", 1e-10, 5e-10, None);
+        assert!(gs.converged, "microscale solve_for failed: {gs:?}");
+        assert!(
+            ((gs.input_value - 2.5e-10) / 2.5e-10).abs() < 1e-5,
+            "expected 2.5e-10 F, got {:e}",
+            gs.input_value
+        );
+    }
+
+    #[test]
+    fn back_solve_signed_zero_crossing_kelvin_delta_pct_and_femto_calibrate() {
+        // 1. Signed current crossing zero + absolute temperature Kelvin delta_pct
+        let eng = GraphEngine::new("signed-backsolve");
+        let mut doc = eng.document().clone();
+        doc.cards.insert(
+            "ctrl".to_string(),
+            Card {
+                id: "ctrl".to_string(),
+                name: "Bias Controller".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 0.0, width: 240.0, height: 140.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "I_bias = 2 A".to_string(),
+                            "I_out = I_bias + 5 A".to_string(),
+                            "I_out <= 2 A".to_string(), // requires I_bias <= -3 A (must cross zero!)
+                        ],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        let bs = back_solve(&doc, None, None, Some(2.0), Some(400.0), None);
+        assert!(bs.converged, "signed current failed to cross zero: {bs:?}");
+        let fitted_i = parse_measured_quantity(&bs.overrides["ctrl.I_bias"]).unwrap();
+        assert!(
+            fitted_i.value < -2.9,
+            "expected negative I_bias < -2.9 A, got {}",
+            fitted_i.value
+        );
+
+        // Absolute temperature delta_pct must be Kelvin-relative percentage, not raw °C!
+        let eng_t = GraphEngine::new("abs-temp-delta");
+        let mut doc_t = eng_t.document().clone();
+        doc_t.cards.insert(
+            "oven".to_string(),
+            Card {
+                id: "oven".to_string(),
+                name: "Chamber".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 0.0, width: 240.0, height: 140.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["T_set = 0 °C".to_string(), "T_set >= 27.315 °C".to_string()],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        let bs_t = back_solve(&doc_t, None, None, Some(0.0), Some(50.0), None);
+        assert!(bs_t.converged, "temp back_solve failed: {bs_t:?}");
+        let ov_t = &bs_t.overrides["oven.T_set"];
+        assert!(ov_t.is_ascii() && ov_t.contains("degC"), "expected ASCII degC override, got {ov_t}");
+        let adj_t = &bs_t.adjustments[0];
+        // ~+27.315 K / 273.15 K ≈ +10.0% (NOT raw 27.3!)
+        assert!(
+            adj_t.delta_pct > 9.0 && adj_t.delta_pct < 12.0,
+            "expected Kelvin-relative ~10% delta_pct, got {}",
+            adj_t.delta_pct
+        );
+
+        // 2. Femtofarad calibration (`< 1e-12` targets): denom and R^2 must not collapse!
+        let eng_f = GraphEngine::new("femto-cal");
+        let mut doc_f = eng_f.document().clone();
+        doc_f.cards.insert(
+            "mems".to_string(),
+            Card {
+                id: "mems".to_string(),
+                name: "MEMS Cap".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 0.0, width: 240.0, height: 140.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "gain = 1".to_string(),
+                            "c0 = 1e-15 F".to_string(),
+                            "c_out = gain * c0".to_string(),
+                        ],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        // True c0 = 1.6e-15 F across gain = 1, 2, 3
+        let targets = vec![
+            CalibrateTarget {
+                card_id: "mems".into(),
+                symbol: "c_out".into(),
+                measured: "1.6e-15 F".into(),
+                operating_overrides: BTreeMap::from([("mems.gain".into(), "1".into())]),
+            },
+            CalibrateTarget {
+                card_id: "mems".into(),
+                symbol: "c_out".into(),
+                measured: "3.2e-15 F".into(),
+                operating_overrides: BTreeMap::from([("mems.gain".into(), "2".into())]),
+            },
+            CalibrateTarget {
+                card_id: "mems".into(),
+                symbol: "c_out".into(),
+                measured: "4.8e-15 F".into(),
+                operating_overrides: BTreeMap::from([("mems.gain".into(), "3".into())]),
+            },
+        ];
+        let cal = calibrate(&doc_f, &targets, Some(&[("mems".into(), "c0".into())]), Some(100.0), None);
+        assert!(cal.converged, "femtofarad calibrate failed: {cal:?}");
+        assert!(cal.r_squared > 0.999, "expected R^2 > 0.999, got {}", cal.r_squared);
+        let fitted_c0 = parse_measured_quantity(&cal.overrides["mems.c0"]).unwrap();
+        assert!(
+            ((fitted_c0.value - 1.6e-15) / 1.6e-15).abs() < 1e-3,
+            "expected 1.6e-15 F, got {:e}",
+            fitted_c0.value
+        );
+    }
+
+    #[test]
+    fn hundred_card_graph_prioritizes_gate_upstream_knobs_without_alphabetical_starvation() {
+        use manifold_protocol::{Link, LinkAnchor};
+
+        let eng = GraphEngine::new("hundred-card-priority");
+        let mut doc = eng.document().clone();
+        // Create 80 cards `a_00..a_79` each with 2 knobs that feed into `z_99` via a shared bus
+        // with tiny weight, PLUS `z_98` directly feeding `z_99` with dominant weight!
+        // Previously MAX_SENSITIVITY_KNOBS = 48 in alphabetical order starved `z_98` and `z_99`!
+        for i in 0..80usize {
+            let cid = format!("a_{i:02}");
+            doc.cards.insert(
+                cid.clone(),
+                Card {
+                    id: cid.clone(),
+                    name: format!("Upstream {i:02}"),
+                    parent_id: None,
+                    revision: 1,
+                    bounds: Rect { x: 0.0, y: (i as f64) * 20.0, width: 180.0, height: 100.0 },
+                    planes: default_planes(),
+                    tags: vec![],
+                    muted: false,
+                    count: 1.0,
+                    active_count: None,
+                    visual: None,
+                    model: Some(ModelLayer {
+                        active_tab: "t1".to_string(),
+                        tabs: vec![Tab {
+                            id: "t1".to_string(),
+                            name: "Base".to_string(),
+                            fidelity: TabFidelity::Equations,
+                            lines: vec!["k1 = 1 W".into(), "k2 = 1 W".into(), "out = 0.001 * (k1 + k2)".into()],
+                            note: None,
+                        }],
+                        symbols: BTreeMap::new(),
+                        iterative: false,
+                    }),
+                    data: None,
+                    markup: vec![],
+                    metadata: BTreeMap::new(),
+                },
+            );
+            // Chain a_00 -> ... -> z_98 so a_* have hop distance >= 2 while z_98 has hop 1 and z_99 has hop 0!
+            doc.links.insert(
+                format!("la_{i:02}"),
+                Link {
+                    id: format!("la_{i:02}"),
+                    from: LinkAnchor::Symbol { card_id: cid, symbol: "out".into() },
+                    to: LinkAnchor::Symbol { card_id: "z_98".into(), symbol: "p_bg".into() },
+                    kind: LinkKind::Flow { label: None },
+                    muted: false,
+                    waypoints: vec![],
+                },
+            );
+        }
+        doc.cards.insert(
+            "z_98".to_string(),
+            Card {
+                id: "z_98".to_string(),
+                name: "Primary Driver".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 300.0, y: 0.0, width: 200.0, height: 120.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["p_main = 70 W".into(), "p_out = p_main + p_bg".into()],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        doc.cards.insert(
+            "z_99".to_string(),
+            Card {
+                id: "z_99".to_string(),
+                name: "Target Gate".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 560.0, y: 0.0, width: 200.0, height: 120.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["p_req = 100 W".into(), "p_in >= p_req".into()],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        doc.links.insert(
+            "lz".to_string(),
+            Link {
+                id: "lz".to_string(),
+                from: LinkAnchor::Symbol { card_id: "z_98".into(), symbol: "p_out".into() },
+                to: LinkAnchor::Symbol { card_id: "z_99".into(), symbol: "p_in".into() },
+                kind: LinkKind::Flow { label: None },
+                muted: false,
+                waypoints: vec![],
+            },
+        );
+
+        let bs = back_solve(&doc, None, None, Some(2.0), Some(50.0), None);
+        assert!(bs.converged, "100-card graph back_solve starved z_98/z_99: {bs:?}");
+        assert!(
+            bs.overrides.contains_key("z_98.p_main") || bs.overrides.contains_key("z_99.p_req"),
+            "expected z_98/z_99 to be prioritized over a_00..a_79, got {:?}",
+            bs.overrides
+        );
     }
 }

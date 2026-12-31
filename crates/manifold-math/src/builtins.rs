@@ -18,9 +18,10 @@ pub fn builtin_arity(name: &str) -> Option<(usize, usize)> {
     let arity = match name {
         "sqrt" | "abs" | "sin" | "cos" | "tan" | "exp" | "ln" | "log10" | "asin" | "acos"
         | "atan" | "sinh" | "cosh" | "tanh" | "floor" | "ceil" | "round" | "cbrt" | "step"
-        | "db20" | "db10" => (1, 1),
-        "atan2" | "z_mag" | "z_phase" | "norm2" | "state" | "prev" => (2, 2),
-        "clamp" | "select" | "smoothstep" | "norm3" | "solve" => (3, 3),
+        | "db20" | "db10" | "undb20" | "undb10" | "not" | "abs_K" | "to_C" | "to_F" => (1, 1),
+        "atan2" | "z_mag" | "z_phase" | "norm2" | "state" | "prev" | "and" | "or" => (2, 2),
+        "clamp" | "select" | "smoothstep" | "norm3" => (3, 3),
+        "solve" => (3, 5),
         "if_lt" | "if_le" | "if_gt" | "if_ge" | "z_rlc_mag" | "z_rlc_phase" | "z_par_mag"
         | "dot2" | "cross_z" => (4, 4),
         "dot3" => (6, 6),
@@ -67,8 +68,37 @@ pub fn call_builtin(name: &str, args: &[Quantity]) -> Result<Quantity, MathError
         )));
     }
 
-    // Piecewise functions that allow affine temperatures in branches/comparisons
+    // Functions that allow affine temperatures (°C/°F) in branches, bounds, or conversions
     match name {
+        "abs_K" => {
+            let t = args[0];
+            if !t.dimension.same(Dimension::TEMPERATURE) {
+                return Err(MathError::Eval(
+                    "abs_K requires a temperature argument (K, °C, or °F).".to_string(),
+                ));
+            }
+            return Ok(Quantity::new(finite(t.value)?, Dimension::TEMPERATURE));
+        }
+        "to_C" => {
+            let t = args[0];
+            if !t.dimension.same(Dimension::TEMPERATURE) {
+                return Err(MathError::Eval(
+                    "to_C requires a temperature argument (K, °C, or °F).".to_string(),
+                ));
+            }
+            return Ok(Quantity::scalar(finite(t.value - 273.15)?));
+        }
+        "to_F" => {
+            let t = args[0];
+            if !t.dimension.same(Dimension::TEMPERATURE) {
+                return Err(MathError::Eval(
+                    "to_F requires a temperature argument (K, °C, or °F).".to_string(),
+                ));
+            }
+            return Ok(Quantity::scalar(finite(
+                (t.value - 273.15) * 9.0 / 5.0 + 32.0,
+            )?));
+        }
         "step" => {
             let x = args[0];
             if x.absolute {
@@ -93,11 +123,6 @@ pub fn call_builtin(name: &str, args: &[Quantity]) -> Result<Quantity, MathError
                     "select branches must share the same units.".to_string(),
                 ));
             }
-            if a.absolute != b.absolute {
-                return Err(MathError::Eval(
-                    "select branches must use matching temperature conventions.".to_string(),
-                ));
-            }
             finite(cond.value)?;
             finite(a.value)?;
             finite(b.value)?;
@@ -110,19 +135,9 @@ pub fn call_builtin(name: &str, args: &[Quantity]) -> Result<Quantity, MathError
                     "{name} compared values must share the same units."
                 )));
             }
-            if x.absolute != y.absolute {
-                return Err(MathError::Eval(format!(
-                    "{name} compared values must use matching temperature conventions."
-                )));
-            }
             if !a.dimension.same(b.dimension) {
                 return Err(MathError::Eval(format!(
                     "{name} branches must share the same units."
-                )));
-            }
-            if a.absolute != b.absolute {
-                return Err(MathError::Eval(format!(
-                    "{name} branches must use matching temperature conventions."
                 )));
             }
             let xv = finite(x.value)?;
@@ -145,11 +160,6 @@ pub fn call_builtin(name: &str, args: &[Quantity]) -> Result<Quantity, MathError
                     "smoothstep needs arguments with matching units.".to_string(),
                 ));
             }
-            if e0.absolute != e1.absolute || e0.absolute != x.absolute {
-                return Err(MathError::Eval(
-                    "smoothstep needs matching temperature conventions.".to_string(),
-                ));
-            }
             let span = finite(e1.value)? - finite(e0.value)?;
             if span == 0.0 {
                 return Err(MathError::Eval(
@@ -159,6 +169,115 @@ pub fn call_builtin(name: &str, args: &[Quantity]) -> Result<Quantity, MathError
             let raw = (finite(x.value)? - e0.value) / span;
             let t = raw.clamp(0.0, 1.0);
             return Ok(Quantity::scalar(finite(t * t * (3.0 - 2.0 * t))?));
+        }
+        "min" | "max" => {
+            let first = args[0];
+            let mut best = finite(first.value)?;
+            for &q in &args[1..] {
+                if !first.dimension.same(q.dimension) {
+                    return Err(MathError::Eval(format!(
+                        "{name} needs arguments with compatible units."
+                    )));
+                }
+                let v = finite(q.value)?;
+                if (name == "min" && v < best) || (name == "max" && v > best) {
+                    best = v;
+                }
+            }
+            return Ok(Quantity {
+                value: best,
+                dimension: first.dimension,
+                absolute: first.absolute,
+            });
+        }
+        "clamp" => {
+            let (x, lo, hi) = (args[0], args[1], args[2]);
+            if !x.dimension.same(lo.dimension) || !x.dimension.same(hi.dimension) {
+                return Err(MathError::Eval(
+                    "clamp needs arguments with matching units.".to_string(),
+                ));
+            }
+            let (xv, lov, hiv) = (finite(x.value)?, finite(lo.value)?, finite(hi.value)?);
+            if lov > hiv {
+                return Err(MathError::Eval(
+                    "clamp lower bound must not exceed upper bound.".to_string(),
+                ));
+            }
+            return Ok(Quantity {
+                value: xv.clamp(lov, hiv),
+                dimension: x.dimension,
+                absolute: x.absolute,
+            });
+        }
+        "interp" => {
+            if args.len() < 5 || args.len() % 2 == 0 {
+                return Err(MathError::Eval(
+                    "interp needs x followed by 2–16 (x_i, y_i) datasheet curve pairs.".to_string(),
+                ));
+            }
+            let x = args[0];
+            let xv = finite(x.value)?;
+            let x_dim = x.dimension;
+            let y_dim = args[2].dimension;
+            let y_abs = args[2].absolute;
+            let n_knots = (args.len() - 1) / 2;
+            let mut prev_x = f64::NEG_INFINITY;
+            for k in 0..n_knots {
+                let xi = args[1 + 2 * k];
+                let yi = args[2 + 2 * k];
+                if !xi.dimension.same(x_dim) {
+                    return Err(MathError::Eval(
+                        "interp x-knots must share the same units as x.".to_string(),
+                    ));
+                }
+                if !yi.dimension.same(y_dim) {
+                    return Err(MathError::Eval(
+                        "interp y-knots must share matching units.".to_string(),
+                    ));
+                }
+                let xiv = finite(xi.value)?;
+                finite(yi.value)?;
+                if xiv <= prev_x {
+                    return Err(MathError::Eval(
+                        "interp x-knots must be strictly increasing.".to_string(),
+                    ));
+                }
+                prev_x = xiv;
+            }
+            if xv <= args[1].value {
+                return Ok(Quantity {
+                    value: finite(args[2].value)?,
+                    dimension: y_dim,
+                    absolute: y_abs,
+                });
+            }
+            let last_idx = 1 + 2 * (n_knots - 1);
+            if xv >= args[last_idx].value {
+                return Ok(Quantity {
+                    value: finite(args[last_idx + 1].value)?,
+                    dimension: y_dim,
+                    absolute: y_abs,
+                });
+            }
+            for k in 0..(n_knots - 1) {
+                let x0 = args[1 + 2 * k].value;
+                let y0 = args[2 + 2 * k].value;
+                let x1 = args[1 + 2 * (k + 1)].value;
+                let y1 = args[2 + 2 * (k + 1)].value;
+                if xv <= x1 {
+                    let t = (xv - x0) / (x1 - x0);
+                    return Ok(Quantity {
+                        value: finite(y0 + t * (y1 - y0))?,
+                        dimension: y_dim,
+                        absolute: y_abs,
+                    });
+                }
+            }
+            return Ok(Quantity {
+                value: finite(args[last_idx + 1].value)?,
+                dimension: y_dim,
+                absolute: y_abs,
+            });
         }
         _ => {}
     }
@@ -258,21 +377,24 @@ pub fn call_builtin(name: &str, args: &[Quantity]) -> Result<Quantity, MathError
             let mult = if name == "db20" { 20.0 } else { 10.0 };
             Ok(Quantity::scalar(finite(mult * n.log10())?))
         }
-        "min" | "max" => {
-            let first = args[0];
-            let mut best = finite(first.value)?;
-            for &q in &args[1..] {
-                if !first.dimension.same(q.dimension) {
-                    return Err(MathError::Eval(format!(
-                        "{name} needs arguments with compatible units."
-                    )));
-                }
-                let v = finite(q.value)?;
-                if (name == "min" && v < best) || (name == "max" && v > best) {
-                    best = v;
-                }
-            }
-            Ok(Quantity::new(best, first.dimension))
+        "undb20" | "undb10" => {
+            let n = bare(name, args[0])?;
+            let div = if name == "undb20" { 20.0 } else { 10.0 };
+            Ok(Quantity::scalar(finite(10.0_f64.powf(n / div))?))
+        }
+        "and" => {
+            let a = finite(args[0].value)?;
+            let b = finite(args[1].value)?;
+            Ok(Quantity::scalar(if a != 0.0 && b != 0.0 { 1.0 } else { 0.0 }))
+        }
+        "or" => {
+            let a = finite(args[0].value)?;
+            let b = finite(args[1].value)?;
+            Ok(Quantity::scalar(if a != 0.0 || b != 0.0 { 1.0 } else { 0.0 }))
+        }
+        "not" => {
+            let a = finite(args[0].value)?;
+            Ok(Quantity::scalar(if a == 0.0 { 1.0 } else { 0.0 }))
         }
         "atan2" => {
             let (a, b) = (args[0], args[1]);
@@ -290,74 +412,6 @@ pub fn call_builtin(name: &str, args: &[Quantity]) -> Result<Quantity, MathError
                 finite(a.value.atan2(b.value))?,
                 Dimension::ANGLE,
             ))
-        }
-        "clamp" => {
-            let (x, lo, hi) = (args[0], args[1], args[2]);
-            if !x.dimension.same(lo.dimension) || !x.dimension.same(hi.dimension) {
-                return Err(MathError::Eval(
-                    "clamp needs arguments with matching units.".to_string(),
-                ));
-            }
-            let (xv, lov, hiv) = (finite(x.value)?, finite(lo.value)?, finite(hi.value)?);
-            if lov > hiv {
-                return Err(MathError::Eval(
-                    "clamp lower bound must not exceed upper bound.".to_string(),
-                ));
-            }
-            Ok(Quantity::new(xv.clamp(lov, hiv), x.dimension))
-        }
-        "interp" => {
-            if args.len() < 5 || args.len() % 2 == 0 {
-                return Err(MathError::Eval(
-                    "interp needs x followed by 2–16 (x_i, y_i) datasheet curve pairs.".to_string(),
-                ));
-            }
-            let x = args[0];
-            let xv = finite(x.value)?;
-            let x_dim = x.dimension;
-            let y_dim = args[2].dimension;
-            let n_knots = (args.len() - 1) / 2;
-            let mut prev_x = f64::NEG_INFINITY;
-            for k in 0..n_knots {
-                let xi = args[1 + 2 * k];
-                let yi = args[2 + 2 * k];
-                if !xi.dimension.same(x_dim) {
-                    return Err(MathError::Eval(
-                        "interp x-knots must share the same units as x.".to_string(),
-                    ));
-                }
-                if !yi.dimension.same(y_dim) {
-                    return Err(MathError::Eval(
-                        "interp y-knots must share matching units.".to_string(),
-                    ));
-                }
-                let xiv = finite(xi.value)?;
-                finite(yi.value)?;
-                if xiv <= prev_x {
-                    return Err(MathError::Eval(
-                        "interp x-knots must be strictly increasing.".to_string(),
-                    ));
-                }
-                prev_x = xiv;
-            }
-            if xv <= args[1].value {
-                return Ok(Quantity::new(finite(args[2].value)?, y_dim));
-            }
-            let last_idx = 1 + 2 * (n_knots - 1);
-            if xv >= args[last_idx].value {
-                return Ok(Quantity::new(finite(args[last_idx + 1].value)?, y_dim));
-            }
-            for k in 0..(n_knots - 1) {
-                let x0 = args[1 + 2 * k].value;
-                let y0 = args[2 + 2 * k].value;
-                let x1 = args[1 + 2 * (k + 1)].value;
-                let y1 = args[2 + 2 * (k + 1)].value;
-                if xv <= x1 {
-                    let t = (xv - x0) / (x1 - x0);
-                    return Ok(Quantity::new(finite(y0 + t * (y1 - y0))?, y_dim));
-                }
-            }
-            Ok(Quantity::new(finite(args[last_idx + 1].value)?, y_dim))
         }
         "z_mag" | "norm2" => {
             let (a, b) = (args[0], args[1]);

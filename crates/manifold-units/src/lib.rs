@@ -10,12 +10,12 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use format::{
-    automatic_reading, display, display_in_unit, format_reading, reading_unit, typeset_unit,
-    unit_label, FormatMode, NumberFormat, Reading,
+    automatic_reading, display, display_in_unit, format_parseable, format_reading, reading_unit,
+    typeset_unit, unit_label, FormatMode, NumberFormat, Reading,
 };
 pub use registry::{
-    is_bracket_only_unit, is_core_unit, is_known_unit, lookup_unit, parse_unit_expression,
-    scale_unit_value, unscale_unit_value,
+    is_bracket_only_unit, is_core_unit, is_known_unit, list_common_units, lookup_unit,
+    parse_unit_expression, scale_unit_value, unscale_unit_value,
 };
 
 /// Base SI dimension names in canonical order.
@@ -37,7 +37,8 @@ impl Dimension {
     pub const CURRENT: Self = Self([0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
     pub const AMOUNT: Self = Self([0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
     pub const LUMINOUS: Self = Self([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
-    pub const ANGLE: Self = Self([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    /// Coherent dimensionless plane angle (SI `rad = m/m = 1`).
+    pub const ANGLE: Self = Self::SCALAR;
 
     pub const FORCE: Self = Self([1.0, 1.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     pub const ENERGY: Self = Self([1.0, 2.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
@@ -50,10 +51,12 @@ impl Dimension {
     pub const INDUCTANCE: Self = Self([1.0, 2.0, -2.0, 0.0, -2.0, 0.0, 0.0, 0.0]);
     pub const CHARGE: Self = Self([0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
     pub const VOLUME: Self = Self([0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    pub const VOLUME_FLOW: Self = Self([0.0, 3.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     pub const VELOCITY: Self = Self([0.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     pub const MAGNETIC_FLUX_DENSITY: Self = Self([1.0, 0.0, -2.0, 0.0, -1.0, 0.0, 0.0, 0.0]);
     pub const MAGNETIC_FLUX: Self = Self([1.0, 2.0, -2.0, 0.0, -1.0, 0.0, 0.0, 0.0]);
     pub const CONDUCTANCE: Self = Self([-1.0, -2.0, 3.0, 0.0, 2.0, 0.0, 0.0, 0.0]);
+    pub const ILLUMINANCE: Self = Self([0.0, -2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
 
     pub const fn new(exponents: [f64; 8]) -> Self {
         Self(exponents)
@@ -228,31 +231,33 @@ impl Quantity {
             if !self.dimension.same(Dimension::TEMPERATURE) {
                 return Err(UnitError::DimensionMismatch {
                     expected: "°C".to_string(),
-                    actual: unit_label(self),
+                    actual: display_unit_for_error(self),
                 });
             }
             if !self.absolute {
                 return Err(UnitError::TemperatureConventionMismatch);
             }
-            return Ok(self.value - 273.15);
+            let c = self.value - 273.15;
+            return Ok(if c.abs() <= 1e-12 { 0.0 } else { c });
         }
         if trimmed == "°F" || trimmed == "degF" {
             if !self.dimension.same(Dimension::TEMPERATURE) {
                 return Err(UnitError::DimensionMismatch {
                     expected: "°F".to_string(),
-                    actual: unit_label(self),
+                    actual: display_unit_for_error(self),
                 });
             }
             if !self.absolute {
                 return Err(UnitError::TemperatureConventionMismatch);
             }
-            return Ok((self.value - 273.15) * 9.0 / 5.0 + 32.0);
+            let f = (self.value - 273.15) * 9.0 / 5.0 + 32.0;
+            return Ok(if f.abs() <= 1e-12 { 0.0 } else { f });
         }
         let u = parse_unit_expression(trimmed)?;
         if !self.dimension.same(u.dimension) {
             return Err(UnitError::DimensionMismatch {
                 expected: trimmed.to_string(),
-                actual: unit_label(self),
+                actual: display_unit_for_error(self),
             });
         }
         let result = unscale_unit_value(self.value, u.value);
@@ -264,7 +269,10 @@ impl Quantity {
 
     pub fn checked_add(self, rhs: Self) -> Result<Self, UnitError> {
         if !self.dimension.same(rhs.dimension) {
-            return Err(UnitError::AddMismatch);
+            return Err(UnitError::AddMismatch(
+                display_unit_for_error(self),
+                display_unit_for_error(rhs),
+            ));
         }
         if self.absolute && rhs.absolute {
             return Err(UnitError::AddTwoAbsoluteTemperatures);
@@ -282,7 +290,10 @@ impl Quantity {
 
     pub fn checked_sub(self, rhs: Self) -> Result<Self, UnitError> {
         if !self.dimension.same(rhs.dimension) {
-            return Err(UnitError::AddMismatch);
+            return Err(UnitError::AddMismatch(
+                display_unit_for_error(self),
+                display_unit_for_error(rhs),
+            ));
         }
         if !self.absolute && rhs.absolute {
             return Err(UnitError::SubAbsoluteFromRelative);
@@ -346,7 +357,10 @@ impl Quantity {
         if self.absolute || rhs.absolute {
             return Err(UnitError::AbsoluteTemperatureInProduct);
         }
-        if !rhs.dimension.is_dimensionless() || rhs.value.abs() > 12.0 {
+        if !rhs.dimension.is_dimensionless()
+            || !rhs.value.is_finite()
+            || (!self.dimension.is_dimensionless() && rhs.value.abs() > 12.0)
+        {
             return Err(UnitError::InvalidExponent);
         }
         let exp = rhs.value;
@@ -364,6 +378,15 @@ impl Quantity {
             dimension,
             absolute: false,
         })
+    }
+}
+
+fn display_unit_for_error(q: Quantity) -> String {
+    let u = reading_unit(q);
+    if u.is_empty() {
+        "dimensionless".to_string()
+    } else {
+        u
     }
 }
 
@@ -460,8 +483,8 @@ pub enum UnitError {
     UnsupportedUnit(String),
     #[error("Invalid unit expression: {0}")]
     InvalidUnitExpression(String),
-    #[error("Units do not match across addition or subtraction.")]
-    AddMismatch,
+    #[error("Cannot add or subtract incompatible units: {0} and {1}.")]
+    AddMismatch(String, String),
     #[error("Unit mismatch: expected {expected}, got {actual}.")]
     DimensionMismatch { expected: String, actual: String },
     #[error("Cannot convert a relative temperature difference (K) into an absolute temperature scale (°C/°F).")]
@@ -476,7 +499,7 @@ pub enum UnitError {
     AbsoluteTemperatureInProduct,
     #[error("Division by zero.")]
     DivisionByZero,
-    #[error("Powers need a dimensionless exponent from −12 to 12.")]
+    #[error("Powers need a dimensionless exponent (and between −12 and 12 for quantities with units).")]
     InvalidExponent,
     #[error("The result is not a finite real number.")]
     NonFinite,
@@ -720,5 +743,462 @@ mod tests {
         let ppm = Quantity::from_unit(250.0, "ppm").unwrap();
         assert_eq!(ppm.dimension, Dimension::SCALAR);
         assert!((ppm.value - 250e-6).abs() < 1e-15);
+    }
+
+    #[test]
+    fn rotational_physics_rad_coherence() {
+        use std::f64::consts::PI;
+
+        // rad, deg, sr are coherent dimensionless; rpm and rad/s have Dimension::FREQUENCY (s^-1)
+        let rad = Quantity::from_unit(1.0, "rad").unwrap();
+        assert_eq!(rad.dimension, Dimension::SCALAR);
+        assert_eq!(rad.dimension, Dimension::ANGLE);
+        assert_eq!(rad.value, 1.0);
+
+        let deg180 = Quantity::from_unit(180.0, "deg").unwrap();
+        assert_eq!(deg180.dimension, Dimension::SCALAR);
+        assert!((deg180.value - PI).abs() < 1e-15);
+        assert!((deg180.to_unit("rad").unwrap() - PI).abs() < 1e-15);
+
+        let omega_rpm = Quantity::from_unit(3000.0, "rpm").unwrap();
+        assert_eq!(omega_rpm.dimension, Dimension::FREQUENCY);
+        assert!((omega_rpm.value - 100.0 * PI).abs() < 1e-12);
+        assert!((omega_rpm.to_unit("rad/s").unwrap() - 100.0 * PI).abs() < 1e-12);
+
+        let omega_rads = Quantity::from_unit(100.0 * PI, "rad/s").unwrap();
+        assert_eq!(omega_rads.dimension, Dimension::FREQUENCY);
+        assert!((omega_rads.to_unit("rpm").unwrap() - 3000.0).abs() < 1e-12);
+
+        // P = tau * omega: 10 Nm * 3000 rpm == 1000*pi W
+        let tau = Quantity::from_unit(10.0, "Nm").unwrap();
+        let power = tau.checked_mul(omega_rpm).unwrap();
+        assert_eq!(power.dimension, Dimension::POWER);
+        assert!((power.to_unit("W").unwrap() - 1000.0 * PI).abs() < 1e-9);
+
+        // v = omega * r -> m/s
+        let r = Quantity::from_unit(0.1, "m").unwrap();
+        let vel = omega_rpm.checked_mul(r).unwrap();
+        assert_eq!(vel.dimension, Dimension::VELOCITY);
+        assert!((vel.to_unit("m/s").unwrap() - 10.0 * PI).abs() < 1e-12);
+
+        // X_L = omega * L -> ohm
+        let omega_ac = Quantity::from_unit(1000.0, "rad/s").unwrap();
+        let l = Quantity::from_unit(10.0, "mH").unwrap();
+        let xl = omega_ac.checked_mul(l).unwrap();
+        assert_eq!(xl.dimension, Dimension::RESISTANCE);
+        assert!((xl.to_unit("ohm").unwrap() - 10.0).abs() < 1e-12);
+        assert!((xl.to_unit("Ohm").unwrap() - 10.0).abs() < 1e-12);
+
+        // K_t == K_e: Nm/A and V/(rad/s) have identical dimensions and SI scale
+        let kt = Quantity::from_unit(0.25, "Nm/A").unwrap();
+        let ke = Quantity::from_unit(0.25, "V/(rad/s)").unwrap();
+        assert_eq!(kt.dimension, ke.dimension);
+        assert!((kt.value - ke.value).abs() < 1e-15);
+        assert!((kt.to_unit("V/(rad/s)").unwrap() - 0.25).abs() < 1e-15);
+        assert!((ke.to_unit("Nm/A").unwrap() - 0.25).abs() < 1e-15);
+        assert!((kt.checked_sub(ke).unwrap().value).abs() < 1e-15);
+    }
+
+    #[test]
+    fn systematic_si_prefixes_unicode_and_hardware_units() {
+        // Systematic SI prefixes across base & derived units
+        let cases: &[(&str, f64, Dimension)] = &[
+            ("Mg", 1e3, Dimension::MASS),
+            ("ug", 1e-9, Dimension::MASS),
+            ("dag", 1e-2, Dimension::MASS),
+            ("Ohm", 1.0, Dimension::RESISTANCE),
+            ("mΩ", 1e-3, Dimension::RESISTANCE),
+            ("mOhm", 1e-3, Dimension::RESISTANCE),
+            ("uOhm", 1e-6, Dimension::RESISTANCE),
+            ("µΩ", 1e-6, Dimension::RESISTANCE),
+            ("μΩ", 1e-6, Dimension::RESISTANCE),
+            ("m\u{2126}", 1e-3, Dimension::RESISTANCE),
+            ("GOhm", 1e9, Dimension::RESISTANCE),
+            ("nC", 1e-9, Dimension::CHARGE),
+            ("uC", 1e-6, Dimension::CHARGE),
+            ("pC", 1e-12, Dimension::CHARGE),
+            ("uF", 1e-6, Dimension::CAPACITANCE),
+            ("µF", 1e-6, Dimension::CAPACITANCE),
+            ("μF", 1e-6, Dimension::CAPACITANCE),
+            ("nH", 1e-9, Dimension::INDUCTANCE),
+            ("mNm", 1e-3, Dimension::ENERGY),
+            ("cNm", 1e-2, Dimension::ENERGY),
+            ("kNm", 1e3, Dimension::ENERGY),
+            ("nA", 1e-9, Dimension::CURRENT),
+            ("pA", 1e-12, Dimension::CURRENT),
+            ("kA", 1e3, Dimension::CURRENT),
+            ("uV", 1e-6, Dimension::VOLTAGE),
+            ("nV", 1e-9, Dimension::VOLTAGE),
+            ("mJ", 1e-3, Dimension::ENERGY),
+            ("uJ", 1e-6, Dimension::ENERGY),
+            ("GJ", 1e9, Dimension::ENERGY),
+            ("mWh", 3.6, Dimension::ENERGY),
+            ("MWh", 3.6e9, Dimension::ENERGY),
+            ("mN", 1e-3, Dimension::FORCE),
+            ("daN", 10.0, Dimension::FORCE),
+            ("mrad", 1e-3, Dimension::SCALAR),
+            ("GW", 1e9, Dimension::POWER),
+            ("nW", 1e-9, Dimension::POWER),
+            ("pW", 1e-12, Dimension::POWER),
+            ("mPa", 1e-3, Dimension::PRESSURE),
+            ("hPa", 1e2, Dimension::PRESSURE),
+            ("pm", 1e-12, Dimension::LENGTH),
+            ("fm", 1e-15, Dimension::LENGTH),
+            ("am", 1e-18, Dimension::LENGTH),
+            ("dm", 1e-1, Dimension::LENGTH),
+            ("dam", 1e1, Dimension::LENGTH),
+            ("hm", 1e2, Dimension::LENGTH),
+            ("Em", 1e18, Dimension::LENGTH),
+            ("Pm", 1e15, Dimension::LENGTH),
+            ("ks", 1e3, Dimension::TIME),
+            ("THz", 1e12, Dimension::FREQUENCY),
+            ("mK", 1e-3, Dimension::TEMPERATURE),
+            ("uS", 1e-6, Dimension::CONDUCTANCE),
+            ("mT", 1e-3, Dimension::MAGNETIC_FLUX_DENSITY),
+            ("uWb", 1e-6, Dimension::MAGNETIC_FLUX),
+            ("keV", 1.602_176_634e-16, Dimension::ENERGY),
+            ("MeV", 1.602_176_634e-13, Dimension::ENERGY),
+            ("GeV", 1.602_176_634e-10, Dimension::ENERGY),
+            ("kVA", 1e3, Dimension::POWER),
+            ("kVAR", 1e3, Dimension::POWER),
+        ];
+        for &(unit, expected_val, expected_dim) in cases {
+            let q = lookup_unit(unit).unwrap_or_else(|| panic!("expected unit `{unit}` to resolve"));
+            assert_eq!(q.dimension, expected_dim, "dimension mismatch for `{unit}`");
+            let rel = (q.value - expected_val).abs() / expected_val.abs().max(1e-30);
+            assert!(
+                rel < 1e-12,
+                "value mismatch for `{unit}`: got {}, expected {expected_val}",
+                q.value
+            );
+        }
+
+        // Reject double prefix on kg
+        assert!(lookup_unit("kkg").is_none());
+        assert!(lookup_unit("mkg").is_none());
+
+        // Hardware & everyday units
+        let mil = Quantity::from_unit(1000.0, "mil").unwrap();
+        assert!((mil.to_unit("in").unwrap() - 1.0).abs() < 1e-12);
+        let thou = Quantity::from_unit(1000.0, "thou").unwrap();
+        assert!((thou.to_unit("in").unwrap() - 1.0).abs() < 1e-12);
+
+        let mi = Quantity::from_unit(1.0, "mi").unwrap();
+        assert!((mi.value - 1609.344).abs() < 1e-12);
+
+        let cfm = Quantity::from_unit(1.0, "cfm").unwrap();
+        assert_eq!(cfm.dimension, Dimension::VOLUME_FLOW);
+        assert!((cfm.value - 0.3048_f64.powi(3) / 60.0).abs() < 1e-15);
+
+        let gpm = Quantity::from_unit(1.0, "gpm").unwrap();
+        assert_eq!(gpm.dimension, Dimension::VOLUME_FLOW);
+        assert!((gpm.to_unit("LPM").unwrap() - 3.785411784).abs() < 1e-9);
+
+        let lpm = Quantity::from_unit(60.0, "LPM").unwrap();
+        assert!((lpm.value - 1e-3).abs() < 1e-15);
+
+        assert!((Quantity::from_unit(1.0, "KB").unwrap().to_unit("B").unwrap() - 1e3).abs() < 1e-12);
+        assert!((Quantity::from_unit(1.0, "MB").unwrap().to_unit("KB").unwrap() - 1e3).abs() < 1e-12);
+        assert!((Quantity::from_unit(1.0, "GB").unwrap().to_unit("MB").unwrap() - 1e3).abs() < 1e-12);
+        assert!((Quantity::from_unit(1.0, "TB").unwrap().to_unit("GB").unwrap() - 1e3).abs() < 1e-12);
+
+        for db_unit in ["dB", "dBm", "dBW", "dBi", "ea", "USD", "sr"] {
+            let q = Quantity::from_unit(12.0, db_unit).unwrap();
+            assert_eq!(q.dimension, Dimension::SCALAR);
+            assert_eq!(q.value, 12.0);
+        }
+
+        let va = Quantity::from_unit(500.0, "VA").unwrap();
+        assert_eq!(va.dimension, Dimension::POWER);
+        assert_eq!(va.value, 500.0);
+        let var = Quantity::from_unit(300.0, "VAR").unwrap();
+        assert_eq!(var.dimension, Dimension::POWER);
+        assert_eq!(var.value, 300.0);
+
+        let inh2o = Quantity::from_unit(1.0, "inH2O").unwrap();
+        assert_eq!(inh2o.dimension, Dimension::PRESSURE);
+        assert!((inh2o.value - 249.08891).abs() < 1e-9);
+
+        let mmhg = Quantity::from_unit(1.0, "mmHg").unwrap();
+        assert_eq!(mmhg.dimension, Dimension::PRESSURE);
+        assert!((mmhg.value - 133.322387415).abs() < 1e-9);
+
+        let psig = Quantity::from_unit(15.0, "psig").unwrap();
+        let psia = Quantity::from_unit(15.0, "psia").unwrap();
+        assert!((psig.to_unit("psi").unwrap() - 15.0).abs() < 1e-12);
+        assert!((psia.to_unit("psi").unwrap() - 15.0).abs() < 1e-12);
+
+        let flux = Quantity::from_unit(1000.0, "lm").unwrap();
+        let area = Quantity::from_unit(2.0, "m^2").unwrap();
+        let illum = flux.checked_div(area).unwrap();
+        assert_eq!(illum.dimension, Dimension::ILLUMINANCE);
+        assert!((illum.to_unit("lx").unwrap() - 500.0).abs() < 1e-12);
+
+        let ang1 = Quantity::from_unit(10.0, "Å").unwrap();
+        let ang2 = Quantity::from_unit(10.0, "\u{212B}").unwrap();
+        assert!((ang1.to_unit("nm").unwrap() - 1.0).abs() < 1e-12);
+        assert!((ang2.to_unit("nm").unwrap() - 1.0).abs() < 1e-12);
+        assert!(parse_unit_expression("1/Å").is_ok());
+
+        // Autocomplete common unit list: non-empty, unique, every entry valid in from_unit
+        let common = list_common_units();
+        assert!(common.len() > 80);
+        let mut seen = std::collections::HashSet::new();
+        for &u in common {
+            assert!(seen.insert(u), "duplicate unit `{u}` in list_common_units");
+            assert!(
+                Quantity::from_unit(1.0, u).is_ok(),
+                "list_common_units entry `{u}` failed Quantity::from_unit"
+            );
+        }
+    }
+
+    #[test]
+    fn electrical_si_prefix_formatting() {
+        assert_eq!(display(Quantity::from_unit(10.0, "uF").unwrap(), None), "10 µF");
+        assert_eq!(display(Quantity::from_unit(100.0, "pF").unwrap(), None), "100 pF");
+        assert_eq!(display(Quantity::from_unit(100.0, "nH").unwrap(), None), "100 nH");
+        assert_eq!(display(Quantity::from_unit(4.7, "uH").unwrap(), None), "4.7 µH");
+        assert_eq!(display(Quantity::from_unit(50.0, "nC").unwrap(), None), "50 nC");
+        assert_eq!(display(Quantity::from_unit(25.0, "mT").unwrap(), None), "25 mT");
+        assert_eq!(display(Quantity::from_unit(15.0, "uWb").unwrap(), None), "15 µWb");
+        assert_eq!(display(Quantity::from_unit(2.5, "mS").unwrap(), None), "2.5 mS");
+    }
+
+    #[test]
+    fn format_parseable_ascii_round_trip() {
+        let samples = vec![
+            Quantity::scalar(0.0),
+            Quantity::scalar(-0.0),
+            Quantity::scalar(1.0),
+            Quantity::scalar(-42.5),
+            Quantity::scalar(1e-15),
+            Quantity::scalar(1e15),
+            Quantity::scalar(1.23456789e-15),
+            Quantity::scalar(-9.87654321e14),
+            Quantity::from_celsius(0.0),
+            Quantity::from_celsius(25.0),
+            Quantity::from_celsius(-40.0),
+            Quantity::from_celsius(100.0),
+            Quantity::from_fahrenheit(77.0),
+            Quantity::from_unit(1e-15, "W").unwrap(),
+            Quantity::from_unit(1e15, "W").unwrap(),
+            Quantity::from_unit(4.7, "kΩ").unwrap(),
+            Quantity::from_unit(25.0, "mΩ").unwrap(),
+            Quantity::from_unit(10.0, "µF").unwrap(),
+            Quantity::from_unit(100.0, "pF").unwrap(),
+            Quantity::from_unit(100.0, "nH").unwrap(),
+            Quantity::from_unit(50.0, "nC").unwrap(),
+            Quantity::from_unit(6.45, "Mg").unwrap(),
+            Quantity::from_unit(10.0, "Nm").unwrap(),
+            Quantity::from_unit(60.0, "W/(m^2*K)").unwrap(),
+            Quantity::from_unit(0.8, "K/W").unwrap(),
+            Quantity::from_unit(2.5, "mS").unwrap(),
+            Quantity::from_unit(15.0, "uWb").unwrap(),
+            Quantity::from_unit(25.0, "mT").unwrap(),
+            Quantity::from_unit(500.0, "lx").unwrap(),
+            Quantity::from_unit(3000.0, "rpm").unwrap(),
+            // Fractional & high-power custom dimensions
+            Quantity::new(3.5, Dimension::from_4(0.0, 0.5, 0.0, 0.0)),
+            Quantity::new(2.0, Dimension::from_4(0.0, 15.0, -14.0, 0.0)),
+        ];
+
+        for q in samples {
+            let formatted = format_parseable(q);
+            assert!(
+                formatted.is_ascii(),
+                "format_parseable produced non-ASCII `{formatted}` for {q:?}"
+            );
+            assert!(
+                !formatted.contains('×'),
+                "format_parseable must never contain `×`: `{formatted}`"
+            );
+
+            if q.dimension.is_dimensionless() {
+                let parsed: f64 = formatted
+                    .parse()
+                    .unwrap_or_else(|e| panic!("failed parsing scalar `{formatted}`: {e}"));
+                let expected = if q.value == 0.0 { 0.0 } else { q.value };
+                let tol = expected.abs() * 1e-10 + 1e-15;
+                assert!(
+                    (parsed - expected).abs() <= tol,
+                    "scalar mismatch for `{formatted}`: got {parsed}, expected {expected}"
+                );
+            } else {
+                let (val_str, unit_str) = formatted
+                    .split_once(' ')
+                    .unwrap_or_else(|| panic!("expected `val unit`, got `{formatted}`"));
+                let val: f64 = val_str
+                    .parse()
+                    .unwrap_or_else(|e| panic!("failed parsing value `{val_str}` in `{formatted}`: {e}"));
+                if q.absolute {
+                    assert_eq!(unit_str, "degC");
+                } else {
+                    let parsed_u = parse_unit_expression(unit_str).unwrap_or_else(|e| {
+                        panic!("parse_unit_expression failed on `{unit_str}` from `{formatted}`: {e}")
+                    });
+                    assert_eq!(parsed_u.dimension, q.dimension);
+                    assert!(!is_bracket_only_unit(unit_str));
+                }
+                let roundtripped = Quantity::from_unit(val, unit_str).unwrap_or_else(|e| {
+                    panic!("Quantity::from_unit failed on `{formatted}`: {e}")
+                });
+                assert_eq!(roundtripped.dimension, q.dimension);
+                assert_eq!(roundtripped.absolute, q.absolute);
+                let tol = q.value.abs() * 1e-10 + 1e-12;
+                assert!(
+                    (roundtripped.value - q.value).abs() <= tol,
+                    "round-trip mismatch for `{formatted}`: got {}, expected {}",
+                    roundtripped.value,
+                    q.value
+                );
+            }
+        }
+
+        // Exact expected forms for representative inputs
+        assert_eq!(format_parseable(Quantity::from_celsius(25.0)), "25 degC");
+        assert_eq!(format_parseable(Quantity::from_unit(4.7, "kΩ").unwrap()), "4700 ohm");
+        assert_eq!(format_parseable(Quantity::from_unit(10.0, "µF").unwrap()), "1e-5 F");
+        assert_eq!(format_parseable(Quantity::from_unit(6.45, "Mg").unwrap()), "6450 kg");
+        assert_eq!(format_parseable(Quantity::from_unit(1e-15, "W").unwrap()), "1e-15 W");
+        assert_eq!(format_parseable(Quantity::from_unit(1e15, "W").unwrap()), "1e15 W");
+        assert_eq!(format_parseable(Quantity::scalar(f64::NAN)), "0");
+    }
+
+    #[test]
+    fn dimensionless_arbitrary_exponents_and_dimensioned_bounds() {
+        // Arbitrary finite powers on dimensionless scalars
+        let p16 = Quantity::scalar(2.0).checked_pow(Quantity::scalar(16.0)).unwrap();
+        assert_eq!(p16.value, 65_536.0);
+        assert_eq!(p16.dimension, Dimension::SCALAR);
+
+        let p24 = Quantity::scalar(2.0).checked_pow(Quantity::scalar(24.0)).unwrap();
+        assert_eq!(p24.value, 16_777_216.0);
+
+        let compound = Quantity::scalar(1.05).checked_pow(Quantity::scalar(20.0)).unwrap();
+        assert!((compound.value - 1.05_f64.powi(20)).abs() < 1e-12);
+
+        let tiny = Quantity::scalar(10.0).checked_pow(Quantity::scalar(-15.0)).unwrap();
+        assert!((tiny.value - 1e-15).abs() < 1e-27);
+
+        let neg_odd = Quantity::scalar(-2.0).checked_pow(Quantity::scalar(15.0)).unwrap();
+        assert_eq!(neg_odd.value, -32_768.0);
+
+        // Overflow returns NonFinite
+        assert_eq!(
+            Quantity::scalar(10.0).checked_pow(Quantity::scalar(400.0)),
+            Err(UnitError::NonFinite)
+        );
+        // Non-finite exponent rejected
+        assert_eq!(
+            Quantity::scalar(1.0).checked_pow(Quantity::scalar(f64::NAN)),
+            Err(UnitError::InvalidExponent)
+        );
+        assert_eq!(
+            Quantity::scalar(1.0).checked_pow(Quantity::scalar(f64::INFINITY)),
+            Err(UnitError::InvalidExponent)
+        );
+
+        // Dimensioned bases still enforce |exp| <= 12
+        let meter = Quantity::from_unit(2.0, "m").unwrap();
+        assert!(meter.checked_pow(Quantity::scalar(12.0)).is_ok());
+        assert_eq!(
+            meter.checked_pow(Quantity::scalar(13.0)),
+            Err(UnitError::InvalidExponent)
+        );
+        assert_eq!(
+            meter.checked_pow(Quantity::scalar(-13.0)),
+            Err(UnitError::InvalidExponent)
+        );
+        // Dimensioned exponent always rejected
+        assert_eq!(
+            Quantity::scalar(2.0).checked_pow(meter),
+            Err(UnitError::InvalidExponent)
+        );
+    }
+
+    #[test]
+    fn helpful_add_mismatch_error_messages() {
+        let len = Quantity::from_unit(10.0, "m").unwrap();
+        let mass = Quantity::from_unit(5.0, "kg").unwrap();
+        let err = len.checked_add(mass).unwrap_err();
+        assert_eq!(err, UnitError::AddMismatch("m".to_string(), "kg".to_string()));
+        let msg = err.to_string();
+        assert!(msg.contains("m") && msg.contains("kg"), "got `{msg}`");
+
+        let v = Quantity::from_unit(12.0, "V").unwrap();
+        let a = Quantity::from_unit(2.0, "A").unwrap();
+        let err_va = v.checked_sub(a).unwrap_err();
+        assert_eq!(err_va, UnitError::AddMismatch("V".to_string(), "A".to_string()));
+        assert!(err_va.to_string().contains("V") && err_va.to_string().contains("A"));
+
+        let err_dimless = Quantity::scalar(10.0).checked_add(len).unwrap_err();
+        assert_eq!(
+            err_dimless,
+            UnitError::AddMismatch("dimensionless".to_string(), "m".to_string())
+        );
+    }
+
+    #[test]
+    fn affine_temperature_safety_and_display_in_unit() {
+        let k300 = Quantity::from_unit(300.0, "K").unwrap();
+        let c100 = Quantity::from_celsius(100.0);
+        let c25 = Quantity::from_celsius(25.0);
+        let dk5 = Quantity::from_unit(5.0, "K").unwrap();
+
+        // 300 K vs 100 °C: Kelvin conversion succeeds for absolute °C; relative K cannot convert to °C or subtract °C
+        assert!((c100.to_unit("K").unwrap() - 373.15).abs() < 1e-12);
+        assert!(c100.to_unit("K").unwrap() > k300.to_unit("K").unwrap());
+        assert_eq!(k300.to_unit("°C"), Err(UnitError::TemperatureConventionMismatch));
+        assert_eq!(
+            display_in_unit(k300, "degC", None),
+            Err(UnitError::TemperatureConventionMismatch)
+        );
+        assert_eq!(k300.checked_sub(c100), Err(UnitError::SubAbsoluteFromRelative));
+
+        // Commutative 25 °C + 5 K and 5 K + 25 °C
+        let sum1 = c25.checked_add(dk5).unwrap();
+        let sum2 = dk5.checked_add(c25).unwrap();
+        assert!(sum1.absolute && sum2.absolute);
+        assert!((sum1.to_unit("°C").unwrap() - 30.0).abs() < 1e-12);
+        assert!((sum2.to_unit("°C").unwrap() - 30.0).abs() < 1e-12);
+
+        // Near-zero Fahrenheit / Celsius round-trip dust snaps cleanly to 0
+        let f0 = Quantity::from_fahrenheit(0.0);
+        assert_eq!(f0.to_unit("degF").unwrap(), 0.0);
+        assert_eq!(display_in_unit(f0, "degF", None).unwrap(), "0 °F");
+        let c0 = Quantity::from_celsius(0.1)
+            .checked_sub(Quantity::from_unit(0.1, "K").unwrap())
+            .unwrap();
+        assert_eq!(display(c0, None), "0 °C");
+
+        // Reliable display_in_unit for degF, K, psi, Nm, rpm, kWh
+        assert_eq!(display_in_unit(c100, "degF", None).unwrap(), "212 °F");
+        assert_eq!(display_in_unit(c25, " degF ", None).unwrap(), "77 °F");
+        assert_eq!(
+            display_in_unit(c100, "K", Some(NumberFormat::fixed(2))).unwrap(),
+            "373.15 K"
+        );
+        assert_eq!(
+            display_in_unit(Quantity::from_unit(1.0, "atm").unwrap(), "psi", Some(NumberFormat::fixed(2))).unwrap(),
+            "14.70 psi"
+        );
+        assert_eq!(
+            display_in_unit(Quantity::from_unit(10.0, "J").unwrap(), "Nm", None).unwrap(),
+            "10 Nm"
+        );
+        assert_eq!(
+            display_in_unit(
+                Quantity::from_unit(100.0 * std::f64::consts::PI, "rad/s").unwrap(),
+                "rpm",
+                None
+            )
+            .unwrap(),
+            "3000 rpm"
+        );
+        assert_eq!(
+            display_in_unit(Quantity::from_unit(3.6, "MJ").unwrap(), "kWh", None).unwrap(),
+            "1 kWh"
+        );
     }
 }

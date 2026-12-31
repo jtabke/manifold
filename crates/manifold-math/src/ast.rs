@@ -1,5 +1,6 @@
 //! AST, statement, and error types for Manifold engineering math.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use manifold_units::{is_core_unit, Quantity, UnitError};
@@ -7,6 +8,24 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::builtins::is_builtin_function;
+
+/// Multi-letter core units and affine temperatures remain reserved as unit names,
+/// whereas single-letter physics symbols (`m`, `N`, `J`, `K`, `W`, `s`) may be defined
+/// as variables, function parameters, or `solve()` unknowns while still working as
+/// trailing units (`5 m`, `10 W`, `2 s`).
+pub(crate) fn is_reserved_unit_name(name: &str) -> bool {
+    name == "degC" || name == "degF" || (is_core_unit(name) && name.len() > 1)
+}
+
+/// Normalize Unicode variants (`μ` U+03BC -> `µ` U+00B5, `Ω` U+2126 -> `Ω` U+03A9)
+/// when looking up unit tokens in `manifold-units`.
+pub(crate) fn canonicalize_unit_token(name: &str) -> Cow<'_, str> {
+    if name.contains('μ') || name.contains('Ω') {
+        Cow::Owned(name.replace('μ', "µ").replace('Ω', "Ω"))
+    } else {
+        Cow::Borrowed(name)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BinaryOp {
@@ -120,19 +139,21 @@ pub fn references(expr: &Expr) -> Vec<String> {
 fn collect_refs(expr: &Expr, out: &mut BTreeSet<String>) {
     match expr {
         Expr::Name { name, param } => {
-            if !*param && !is_core_unit(name) && name != "degC" && name != "degF" {
+            if !*param && !is_reserved_unit_name(name) {
                 out.insert(name.clone());
             }
         }
         Expr::Call { name, args } => {
-            if name == "solve" && args.len() == 3 {
+            if name == "solve" && (3..=5).contains(&args.len()) {
                 let mut inner = BTreeSet::new();
                 collect_refs(&args[0], &mut inner);
                 if let Expr::Name { name: var_name, .. } = &args[1] {
                     inner.remove(var_name);
                 }
                 out.extend(inner);
-                collect_refs(&args[2], out);
+                for a in &args[2..] {
+                    collect_refs(a, out);
+                }
                 return;
             }
             if name == "prev" && args.len() == 2 {
@@ -172,7 +193,6 @@ fn is_numeric_literal(expr: &Expr) -> bool {
 pub fn is_unit_expression(expr: &Expr) -> bool {
     match expr {
         Expr::Unit(_) => true,
-        Expr::Name { name, .. } => is_core_unit(name) || name == "degC" || name == "degF",
         Expr::Binary {
             op: BinaryOp::Pow,
             left,

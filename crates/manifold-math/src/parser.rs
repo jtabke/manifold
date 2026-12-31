@@ -2,9 +2,11 @@
 
 use std::collections::HashSet;
 
-use manifold_units::{is_bracket_only_unit, is_core_unit, is_known_unit};
+use manifold_units::{is_bracket_only_unit, is_known_unit};
 
-use crate::ast::{BinaryOp, Expr, MathError, Relation, Statement};
+use crate::ast::{
+    canonicalize_unit_token, is_reserved_unit_name, BinaryOp, Expr, MathError, Relation, Statement,
+};
 use crate::builtins::{builtin_arity, is_builtin_function, lookup_constant};
 
 const MAX_SOURCE_LEN: usize = 1200;
@@ -15,13 +17,21 @@ fn is_reserved_js_name(name: &str) -> bool {
     matches!(name, "__proto__" | "constructor" | "prototype")
 }
 
+fn is_ident_start(c: char) -> bool {
+    c.is_alphabetic() || c == '_' || matches!(c, 'µ' | 'μ' | 'Ω' | 'Ω')
+}
+
+fn is_ident_continue(c: char) -> bool {
+    c.is_alphabetic() || c.is_ascii_digit() || c == '_' || matches!(c, 'µ' | 'μ' | 'Ω' | 'Ω')
+}
+
 fn is_valid_ident(s: &str) -> bool {
     let mut chars = s.chars();
     match chars.next() {
-        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        Some(c) if is_ident_start(c) => {}
         _ => return false,
     }
-    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    chars.all(is_ident_continue)
 }
 
 /// Strip inline `# ...` or `// ...` comments from a calculation line.
@@ -45,19 +55,209 @@ pub fn is_comment_or_blank(text: &str) -> bool {
     strip_comment(text).trim().is_empty()
 }
 
+fn superscript_char(c: char) -> Option<char> {
+    match c {
+        '⁺' => Some('+'),
+        '⁻' => Some('-'),
+        '⁰' => Some('0'),
+        '¹' => Some('1'),
+        '²' => Some('2'),
+        '³' => Some('3'),
+        '⁴' => Some('4'),
+        '⁵' => Some('5'),
+        '⁶' => Some('6'),
+        '⁷' => Some('7'),
+        '⁸' => Some('8'),
+        '⁹' => Some('9'),
+        _ => None,
+    }
+}
+
+fn expand_unicode_superscripts(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(first) = superscript_char(c) {
+            if !out.ends_with('^') {
+                out.push('^');
+            }
+            out.push(first);
+            while let Some(&next) = chars.peek() {
+                if let Some(mapped) = superscript_char(next) {
+                    out.push(mapped);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Collapse formatted scientific literals like `4 × 10^-2` or `1.5 × 10^(-3)` into `4e-2` / `1.5e-3`,
+/// while converting all other `×` glyphs to `*`.
+fn collapse_sci_times_ten(s: &str) -> String {
+    if !s.contains('×') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let ch = s[i..].chars().next().unwrap();
+        if ch == '×' {
+            let after_idx = i + ch.len_utf8();
+            if let Some((trim_len, exp_str, consumed_after)) =
+                try_match_sci_times_ten(&out, &s[after_idx..])
+            {
+                out.truncate(trim_len);
+                out.push('e');
+                out.push_str(&exp_str);
+                i = after_idx + consumed_after;
+                continue;
+            }
+            out.push('*');
+            i = after_idx;
+        } else {
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn try_match_sci_times_ten(before: &str, after: &str) -> Option<(usize, String, usize)> {
+    // 1. Inspect the token immediately preceding `×` (skipping spaces/tabs).
+    let trimmed = before.trim_end_matches([' ', '\t']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut num_start = bytes.len();
+    let mut dot_count = 0usize;
+    let mut has_digit = false;
+    while num_start > 0 {
+        let b = bytes[num_start - 1];
+        if b.is_ascii_digit() {
+            has_digit = true;
+            num_start -= 1;
+        } else if b == b'.' && dot_count == 0 {
+            dot_count += 1;
+            num_start -= 1;
+        } else {
+            break;
+        }
+    }
+    if !has_digit {
+        return None;
+    }
+    // Reject if the number is actually part of an identifier, exponent, or existing scientific literal.
+    if num_start > 0 {
+        let prefix = &trimmed[..num_start];
+        let prev_char = prefix.chars().next_back().unwrap();
+        if is_ident_continue(prev_char) || prev_char == '.' || prev_char == '^' {
+            return None;
+        }
+        if prev_char == '+' || prev_char == '-' {
+            let before_sign = &prefix[..prefix.len() - prev_char.len_utf8()];
+            if let Some(e_char) = before_sign.chars().next_back() {
+                if e_char == 'e' || e_char == 'E' {
+                    let before_e = &before_sign[..before_sign.len() - e_char.len_utf8()];
+                    if let Some(d) = before_e.chars().next_back() {
+                        if d.is_ascii_digit() || d == '.' {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(prev_non_ws) = prefix.trim_end_matches([' ', '\t']).chars().next_back() {
+            if prev_non_ws == '^' {
+                return None;
+            }
+        }
+    }
+
+    // 2. Match `[ws] 10 [ws] ^ [ws] [( [ws]] [+-]? [0-9]+ [[ws] )]`.
+    let ab = after.as_bytes();
+    let mut p = 0;
+    while p < ab.len() && (ab[p] == b' ' || ab[p] == b'\t') {
+        p += 1;
+    }
+    if !after[p..].starts_with("10") {
+        return None;
+    }
+    p += 2;
+    while p < ab.len() && (ab[p] == b' ' || ab[p] == b'\t') {
+        p += 1;
+    }
+    if p >= ab.len() || ab[p] != b'^' {
+        return None;
+    }
+    p += 1;
+    while p < ab.len() && (ab[p] == b' ' || ab[p] == b'\t') {
+        p += 1;
+    }
+    let has_paren = if p < ab.len() && ab[p] == b'(' {
+        p += 1;
+        while p < ab.len() && (ab[p] == b' ' || ab[p] == b'\t') {
+            p += 1;
+        }
+        true
+    } else {
+        false
+    };
+    let mut exp = String::new();
+    if p < ab.len() && (ab[p] == b'+' || ab[p] == b'-') {
+        exp.push(ab[p] as char);
+        p += 1;
+    }
+    let digits_start = p;
+    while p < ab.len() && ab[p].is_ascii_digit() {
+        exp.push(ab[p] as char);
+        p += 1;
+    }
+    if p == digits_start {
+        return None;
+    }
+    if has_paren {
+        while p < ab.len() && (ab[p] == b' ' || ab[p] == b'\t') {
+            p += 1;
+        }
+        if p >= ab.len() || ab[p] != b')' {
+            return None;
+        }
+        p += 1;
+    } else if p < ab.len() && (ab[p] == b'.' || ab[p].is_ascii_digit()) {
+        return None;
+    }
+    // Reject if followed by `^` (right-associative power chain like `1 × 10^2^3`).
+    let mut lookahead = p;
+    while lookahead < ab.len() && (ab[lookahead] == b' ' || ab[lookahead] == b'\t') {
+        lookahead += 1;
+    }
+    if lookahead < ab.len() && ab[lookahead] == b'^' {
+        return None;
+    }
+
+    Some((trimmed.len(), exp, p))
+}
+
 fn normalize_source(text: &str) -> String {
-    strip_comment(text)
+    let basic = strip_comment(text)
         .trim()
         .replace('≤', "<=")
         .replace('≥', ">=")
         .replace(":=", "=")
-        .replace('²', "^2")
-        .replace('³', "^3")
-        .replace(['×', '·'], "*")
+        .replace('·', "*")
         .replace('−', "-")
         .replace("°C", "degC")
         .replace("°F", "degF")
-        .replace("+-", "±")
+        .replace("+-", "±");
+    let expanded = expand_unicode_superscripts(&basic);
+    collapse_sci_times_ten(&expanded)
 }
 
 /// Parse a named statement (`Q := 800 W`, `T <= 100 °C`, `fn f(x) = x^2`).
@@ -112,11 +312,11 @@ fn parse_statement_inner(text: &str, allow_user_calls: bool) -> Result<Statement
         for p in &parsed_params {
             if !is_valid_ident(p) {
                 return Err(MathError::Parse(
-                    "Use valid ASCII parameter names in function definitions.".to_string(),
+                    "Use valid parameter names in function definitions.".to_string(),
                 ));
             }
             if is_reserved_js_name(p)
-                || is_core_unit(p)
+                || is_reserved_unit_name(p)
                 || lookup_constant(p).is_some()
                 || is_builtin_function(p)
             {
@@ -151,7 +351,7 @@ fn parse_statement_inner(text: &str, allow_user_calls: bool) -> Result<Statement
     if is_reserved_js_name(&name) || name.starts_with("__expr_") {
         return Err(MathError::Parse("That name is reserved.".to_string()));
     }
-    if is_core_unit(&name) {
+    if is_reserved_unit_name(&name) {
         return Err(MathError::Parse(format!("{name} is reserved for a unit.")));
     }
     if lookup_constant(&name).is_some() || is_builtin_function(&name) {
@@ -166,6 +366,7 @@ fn parse_statement_inner(text: &str, allow_user_calls: bool) -> Result<Statement
         pos: 0,
         depth: 0,
         deferred_function: false,
+        in_uncertain_spread: false,
         param_set,
         can_call_user_functions: allow_user_calls || params.is_some(),
     };
@@ -210,14 +411,18 @@ fn split_relation(s: &str) -> Option<(Relation, &str)> {
 }
 
 fn split_named_statement(raw: &str) -> Option<(String, Relation, &str)> {
-    let bytes = raw.as_bytes();
-    let mut idx = 0;
-    if idx >= bytes.len() || !(bytes[idx].is_ascii_alphabetic() || bytes[idx] == b'_') {
+    let mut chars = raw.char_indices();
+    let (_, first) = chars.next()?;
+    if !is_ident_start(first) {
         return None;
     }
-    idx += 1;
-    while idx < bytes.len() && (bytes[idx].is_ascii_alphanumeric() || bytes[idx] == b'_') {
-        idx += 1;
+    let mut idx = first.len_utf8();
+    for (pos, ch) in chars {
+        if is_ident_continue(ch) {
+            idx = pos + ch.len_utf8();
+        } else {
+            break;
+        }
     }
     let name = raw[..idx].to_string();
     let rest = raw[idx..].trim_start();
@@ -246,64 +451,63 @@ fn tokenize(body: &str) -> Result<Vec<Token>, MathError> {
     let mut tokens = Vec::new();
     let bytes = body.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() {
-            i += 1;
+    while i < body.len() {
+        let ch = body[i..].chars().next().unwrap();
+        if ch.is_whitespace() {
+            i += ch.len_utf8();
             continue;
         }
-        let tok = match b {
-            b'+' => {
+        let tok = match ch {
+            '+' => {
                 i += 1;
                 Token::Plus
             }
-            b'-' => {
+            '-' => {
                 i += 1;
                 Token::Minus
             }
-            b'%' => {
+            '%' => {
                 i += 1;
                 Token::Percent
             }
-            0xC2 if i + 1 < bytes.len() && bytes[i + 1] == 0xB1 => {
-                // UTF-8 encoding of '±' (U+00B1)
-                i += 2;
+            '±' => {
+                i += ch.len_utf8();
                 Token::PlusMinus
             }
-            b'*' => {
+            '*' => {
                 i += 1;
                 Token::Star
             }
-            b'/' => {
+            '/' => {
                 i += 1;
                 Token::Slash
             }
-            b'^' => {
+            '^' => {
                 i += 1;
                 Token::Caret
             }
-            b'(' => {
+            '(' => {
                 i += 1;
                 Token::LParen
             }
-            b')' => {
+            ')' => {
                 i += 1;
                 Token::RParen
             }
-            b',' => {
+            ',' => {
                 i += 1;
                 Token::Comma
             }
-            b'[' => {
+            '[' => {
                 let start = i + 1;
                 let mut end = start;
                 while end < bytes.len() && bytes[end] != b']' {
                     end += 1;
                 }
                 if end >= bytes.len() {
+                    let snippet: String = body[i..].chars().take(12).collect();
                     return Err(MathError::Parse(format!(
-                        "Unrecognized notation near “{}”.",
-                        &body[i..body.len().min(i + 12)]
+                        "Unrecognized notation near “{snippet}”."
                     )));
                 }
                 let inner = &body[start..end];
@@ -315,7 +519,7 @@ fn tokenize(body: &str) -> Result<Vec<Token>, MathError> {
                 i = end + 1;
                 Token::BracketUnit(inner.to_string())
             }
-            b'0'..=b'9' | b'.' => {
+            '0'..='9' | '.' => {
                 let start = i;
                 let mut has_dot = false;
                 let mut has_digit = false;
@@ -333,9 +537,9 @@ fn tokenize(body: &str) -> Result<Vec<Token>, MathError> {
                     }
                 }
                 if !has_digit {
+                    let snippet: String = body[start..].chars().take(12).collect();
                     return Err(MathError::Parse(format!(
-                        "Unrecognized notation near “{}”.",
-                        &body[start..body.len().min(start + 12)]
+                        "Unrecognized notation near “{snippet}”."
                     )));
                 }
                 if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
@@ -359,13 +563,16 @@ fn tokenize(body: &str) -> Result<Vec<Token>, MathError> {
                 })?;
                 Token::Number(val)
             }
-            c if c.is_ascii_alphabetic() || c == b'_' => {
+            c if is_ident_start(c) => {
                 let start = i;
-                i += 1;
-                while i < bytes.len()
-                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
-                {
-                    i += 1;
+                i += c.len_utf8();
+                while i < body.len() {
+                    let next = body[i..].chars().next().unwrap();
+                    if is_ident_continue(next) {
+                        i += next.len_utf8();
+                    } else {
+                        break;
+                    }
                 }
                 Token::Ident(body[start..i].to_string())
             }
@@ -391,6 +598,7 @@ struct Parser {
     pos: usize,
     depth: usize,
     deferred_function: bool,
+    in_uncertain_spread: bool,
     param_set: HashSet<String>,
     can_call_user_functions: bool,
 }
@@ -401,7 +609,11 @@ impl Parser {
     }
 
     fn is_suffix_unit(&self, name: &str) -> bool {
-        !self.param_set.contains(name) && is_known_unit(name) && !is_bracket_only_unit(name)
+        if self.param_set.contains(name) {
+            return false;
+        }
+        let canon = canonicalize_unit_token(name);
+        is_known_unit(&canon) && !is_bracket_only_unit(&canon)
     }
 
     fn is_unit_tree(&self, e: &Expr) -> bool {
@@ -428,26 +640,59 @@ impl Parser {
         if is_num_expr(e) || matches!(e, Expr::Constant(_)) {
             return true;
         }
-        matches!(
-            e,
+        match e {
+            Expr::UnaryNeg(inner) => self.is_literal(inner),
+            Expr::Binary {
+                op: BinaryOp::Pow,
+                left,
+                right,
+            } => is_num_expr(left) && is_num_expr(right),
             Expr::Binary {
                 op: BinaryOp::Mul | BinaryOp::Div,
                 left,
                 right,
-            } if self.is_literal(left) && self.is_unit_tree(right)
-        )
+            } => self.is_literal(left) && self.is_unit_tree(right),
+            _ => false,
+        }
     }
 
     fn is_trailing_literal(&self, e: &Expr) -> bool {
-        self.is_literal(e)
-            || matches!(
-                e,
-                Expr::Binary {
-                    op: BinaryOp::Mul,
-                    right,
-                    ..
-                } if self.is_trailing_literal(right)
-            )
+        if self.is_literal(e) {
+            return true;
+        }
+        match e {
+            Expr::UnaryNeg(inner) => self.is_trailing_literal(inner),
+            Expr::Binary {
+                op: BinaryOp::Mul,
+                left,
+                right,
+            } => {
+                self.is_trailing_literal(right)
+                    || (self.is_trailing_literal(left) && self.is_unit_tree(right))
+            }
+            Expr::Binary {
+                op: BinaryOp::Div,
+                left,
+                right,
+            } => self.is_trailing_literal(left) && self.is_unit_tree(right),
+            _ => false,
+        }
+    }
+
+    /// True when `e` ends in a numeric literal that already has at least one unit attached
+    /// (e.g. `0.115 Nm`, `60 km`, `10 V`, `20 lbf`, `60 W/(m^2*K)`), so trailing `*`/`/`
+    /// unit chains like `0.115 Nm/A` or `20 lbf*in` resolve as compound units without turning
+    /// plain variable expressions like `2 * m`, `1 / h`, or `P / A` into units.
+    fn is_trailing_unit_literal(&self, e: &Expr) -> bool {
+        match e {
+            Expr::UnaryNeg(inner) => self.is_trailing_unit_literal(inner),
+            Expr::Binary {
+                op: BinaryOp::Mul | BinaryOp::Div,
+                left,
+                right,
+            } => self.is_trailing_literal(left) && self.is_unit_tree(right),
+            _ => false,
+        }
     }
 
     fn parse_sum(&mut self) -> Result<Expr, MathError> {
@@ -474,7 +719,11 @@ impl Parser {
         let left = self.parse_product()?;
         if matches!(self.peek(), Some(Token::PlusMinus)) {
             self.pos += 1;
-            let spread = self.parse_product()?;
+            let prev = self.in_uncertain_spread;
+            self.in_uncertain_spread = true;
+            let spread_res = self.parse_product();
+            self.in_uncertain_spread = prev;
+            let spread = spread_res?;
             let is_percent = if matches!(self.peek(), Some(Token::Percent)) {
                 self.pos += 1;
                 true
@@ -511,6 +760,7 @@ impl Parser {
             };
             let mut right = self.parse_power()?;
             if ((implicit && self.is_trailing_literal(&left))
+                || (!implicit && self.is_trailing_unit_literal(&left))
                 || (self.deferred_function && has_function_unit(&right) && self.is_literal(&left)))
                 && self.is_unit_tree(&right)
             {
@@ -558,23 +808,43 @@ impl Parser {
             Token::Minus => Ok(Expr::UnaryNeg(Box::new(self.parse_power()?))),
             Token::Plus => self.parse_primary(),
             Token::LParen => {
-                let value = self.parse_sum()?;
+                let prev = self.in_uncertain_spread;
+                self.in_uncertain_spread = false;
+                let value_res = self.parse_sum();
+                self.in_uncertain_spread = prev;
+                let value = value_res?;
                 if !matches!(self.peek(), Some(Token::RParen)) {
                     return Err(MathError::Parse(
                         "A closing parenthesis is missing.".to_string(),
                     ));
                 }
                 self.pos += 1;
+                if !self.in_uncertain_spread && matches!(self.peek(), Some(Token::Percent)) {
+                    self.pos += 1;
+                    return Ok(Expr::Binary {
+                        op: BinaryOp::Div,
+                        left: Box::new(value),
+                        right: Box::new(Expr::Number(100.0)),
+                    });
+                }
                 Ok(value)
             }
-            Token::Number(n) => Ok(Expr::Number(n)),
+            Token::Number(n) => {
+                if !self.in_uncertain_spread && matches!(self.peek(), Some(Token::Percent)) {
+                    self.pos += 1;
+                    Ok(Expr::Number(n / 100.0))
+                } else {
+                    Ok(Expr::Number(n))
+                }
+            }
             Token::BracketUnit(unit_name) => {
-                if !is_known_unit(&unit_name) && unit_name != "degC" && unit_name != "degF" {
+                let canon = canonicalize_unit_token(&unit_name);
+                if !is_known_unit(&canon) && canon != "degC" && canon != "degF" {
                     return Err(MathError::Parse(
                         "Unsupported engineering unit.".to_string(),
                     ));
                 }
-                Ok(Expr::Unit(unit_name))
+                Ok(Expr::Unit(canon.into_owned()))
             }
             Token::Ident(name) => {
                 if is_reserved_js_name(&name) {
@@ -611,15 +881,13 @@ impl Parser {
                             let valid_var = matches!(
                                 &args[1],
                                 Expr::Name { name: v, .. }
-                                    if !is_core_unit(v)
-                                        && v != "degC"
-                                        && v != "degF"
+                                    if !is_reserved_unit_name(v)
                                         && lookup_constant(v).is_none()
                                         && !is_builtin_function(v)
                             );
                             if !valid_var {
                                 return Err(MathError::Parse(
-                                    "solve(residual, var, guess) requires a variable name as its second argument."
+                                    "solve(residual, var, guess[, lo[, hi]]) requires a variable name as its second argument."
                                         .to_string(),
                                 ));
                             }
@@ -627,9 +895,7 @@ impl Parser {
                             let valid_sym = matches!(
                                 &args[0],
                                 Expr::Name { name: s, .. }
-                                    if !is_core_unit(s)
-                                        && s != "degC"
-                                        && s != "degF"
+                                    if !is_reserved_unit_name(s)
                                         && lookup_constant(s).is_none()
                                         && !is_builtin_function(s)
                             );
@@ -642,7 +908,7 @@ impl Parser {
                         }
                         return Ok(Expr::Call { name, args });
                     }
-                    if !is_known_unit(&name) {
+                    if !is_known_unit(&canonicalize_unit_token(&name)) {
                         return Err(MathError::Parse(format!(
                             "Use parentheses and arguments for {name}."
                         )));
@@ -673,7 +939,7 @@ impl Parser {
                     }
                     let can_be_user_fn = self.can_call_user_functions
                         && !self.param_set.contains(&name)
-                        && !is_core_unit(&name)
+                        && !is_reserved_unit_name(&name)
                         && lookup_constant(&name).is_none();
                     let preceded_by_number = self.pos >= 2
                         && matches!(self.tokens.get(self.pos - 2), Some(Token::Number(_)));
@@ -742,7 +1008,9 @@ fn is_num_expr(e: &Expr) -> bool {
 
 fn has_function_unit(e: &Expr) -> bool {
     match e {
-        Expr::Name { name, .. } => is_known_unit(name) && is_builtin_function(name),
+        Expr::Name { name, .. } => {
+            is_known_unit(&canonicalize_unit_token(name)) && is_builtin_function(name)
+        }
         Expr::Binary { left, right, .. } => has_function_unit(left) || has_function_unit(right),
         _ => false,
     }
@@ -750,7 +1018,7 @@ fn has_function_unit(e: &Expr) -> bool {
 
 fn mark_units(e: Expr) -> Expr {
     match e {
-        Expr::Name { name, .. } => Expr::Unit(name),
+        Expr::Name { name, .. } => Expr::Unit(canonicalize_unit_token(&name).into_owned()),
         Expr::Binary { op, left, right } => Expr::Binary {
             op,
             left: Box::new(mark_units(*left)),

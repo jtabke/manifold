@@ -19,13 +19,14 @@ use manifold_math::{
 };
 use manifold_protocol::{
     ArtifactRef, Card, CardEval, CardId, CardStatus, CardTelemetry, Case, CaseId, CaseKind,
-    CommandBatch, CompareCell, CompareColumn, CompareMatrix, CompareRow, CompareRowKind, Document,
-    EvaluatedSnapshot, GateDelta, GateEval, IssueSeverity, Link, LinkAnchor, LinkEval, LinkKind,
-    LinkStatus, MultiplicityScale, PluginEvalResponse, Proposal, ProposalDiff, RollupKind,
-    SemanticChange, StaleLink, SymbolEval, Tab, TabFidelity, ValidationIssue, Value,
+    Command, CommandBatch, CompareCell, CompareColumn, CompareMatrix, CompareRow, CompareRowKind,
+    Document, EvaluatedSnapshot, GateDelta, GateEval, IssueSeverity, Link, LinkAnchor, LinkEval,
+    LinkKind, LinkStatus, MultiplicityScale, PluginEvalResponse, Proposal, ProposalDiff,
+    RollupKind, SemanticChange, StaleLink, SymbolEval, SymbolLock, Tab, TabFidelity,
+    ValidationIssue, Value,
 };
 use manifold_units::{
-    display, parse_unit_expression, reading_unit, unit_label, Dimension, Quantity,
+    display, display_in_unit, parse_unit_expression, reading_unit, unit_label, Dimension, Quantity,
 };
 use sha2::{Digest, Sha256};
 
@@ -33,10 +34,21 @@ pub use explore::{
     adversarial_stress, adversarial_stress_with_plugins, back_solve, back_solve_with_plugins,
     calibrate, calibrate_with_plugins, feasible_map_2d, feasible_map_2d_with_plugins,
     pareto_explore, pareto_explore_configured, pareto_explore_with_plugins, sensitivity,
-    solve_for, sweep, variance_tornado, variance_tornado_with_plugins,
+    solve_for, sweep, sweep_with_scale, variance_tornado, variance_tornado_with_plugins,
 };
 
 const ENSEMBLE_DRAWS: usize = 64;
+
+/// Format a quantity using an explicit display unit from `SymbolMeta.unit` if dimensionally
+/// compatible, falling back to automatic engineering formatting (`display`).
+pub(crate) fn format_symbol_quantity(q: Quantity, preferred_unit: Option<&str>) -> String {
+    if let Some(u) = preferred_unit.map(str::trim).filter(|u| !u.is_empty()) {
+        if let Ok(s) = display_in_unit(q, u, None) {
+            return s;
+        }
+    }
+    display(q, None)
+}
 
 /// Content-addressed cache of out-of-process compute plugin results.
 #[derive(Debug, Clone, Default)]
@@ -102,20 +114,7 @@ pub fn resolve_plugin_card_inputs(
     let internal = evaluate_with_ensemble(doc, active, None, plugins);
     let mut inputs: BTreeMap<String, Quantity> = BTreeMap::new();
 
-    // 1. Case overrides
-    let tab_refs = collect_tab_symbols(tab);
-    for (sym, &q) in &overlay.global_overrides {
-        if tab_refs.contains(sym) {
-            inputs.insert(sym.clone(), q);
-        }
-    }
-    if let Some(scoped) = overlay.scoped_overrides.get(card_id) {
-        for (sym, &q) in scoped {
-            inputs.insert(sym.clone(), q);
-        }
-    }
-
-    // 2. Incoming Flow Links (aggregated identically to eval_single_card, respecting Case links & muted cards)
+    // 1. Incoming Flow Links FIRST (Local Literal < Flow Link < Case Override)
     let mut bus_buckets: BTreeMap<String, Vec<Quantity>> = BTreeMap::new();
     let eff_links = doc.links.values().chain(overlay.added_links.iter());
     for link in eff_links {
@@ -183,6 +182,19 @@ pub fn resolve_plugin_card_inputs(
         }
         if ok {
             inputs.insert(dst_sym, acc);
+        }
+    }
+
+    // 2. Case overrides (global, then card-scoped) take precedence over incoming Flow links
+    let tab_refs = collect_tab_symbols(tab);
+    for (sym, &q) in &overlay.global_overrides {
+        if tab_refs.contains(sym) {
+            inputs.insert(sym.clone(), q);
+        }
+    }
+    if let Some(scoped) = overlay.scoped_overrides.get(card_id) {
+        for (sym, &q) in scoped {
+            inputs.insert(sym.clone(), q);
         }
     }
 
@@ -347,6 +359,108 @@ pub fn prepare_edit_with_plugins(
 
     let gate_deltas = compute_gate_deltas(&before, &after);
     let mut issues = Vec::new();
+    let mut sacred_warned: BTreeSet<(String, String)> = BTreeSet::new();
+
+    // 1. Enforce SymbolLock::Sacred on evaluated value changes
+    for (cid, card) in &engine.document().cards {
+        let Some(model) = &card.model else {
+            continue;
+        };
+        for (sym, meta) in &model.symbols {
+            if meta.lock != SymbolLock::Sacred {
+                continue;
+            }
+            let before_sym = before.cards.get(cid).and_then(|c| c.symbols.get(sym));
+            let after_sym = after.cards.get(cid).and_then(|c| c.symbols.get(sym));
+            let changed = match (before_sym, after_sym) {
+                (Some(bs), Some(as_)) => bs.formatted != as_.formatted,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if changed && sacred_warned.insert((cid.clone(), sym.clone())) {
+                let b_txt = before_sym.map(|s| s.formatted.as_str()).unwrap_or("—");
+                let a_txt = after_sym.map(|s| s.formatted.as_str()).unwrap_or("removed");
+                issues.push(ValidationIssue {
+                    severity: IssueSeverity::Warning,
+                    code: "sacred_symbol_modified".to_string(),
+                    message: format!(
+                        "Sacred symbol '{sym}' on '{}' changed ({b_txt} -> {a_txt}).",
+                        card.name
+                    ),
+                    card_id: Some(cid.clone()),
+                    link_id: None,
+                });
+            }
+        }
+    }
+
+    // 2. Enforce SymbolLock::Sacred on Case overrides staged in this batch (even for inactive Cases)
+    for cmd in &batch.commands {
+        if let Command::UpsertCase { case } = cmd {
+            let existing_case = engine
+                .document()
+                .cases
+                .iter()
+                .find(|c| c.id == case.id);
+            for (k, expr) in &case.overrides {
+                let prev_expr = existing_case.and_then(|c| c.overrides.get(k));
+                if prev_expr == Some(expr) {
+                    continue;
+                }
+                if let Some((target_cid, sym)) = k.split_once('.') {
+                    let is_sacred = engine
+                        .document()
+                        .cards
+                        .get(target_cid)
+                        .or_else(|| candidate_doc.cards.get(target_cid))
+                        .and_then(|c| c.model.as_ref())
+                        .and_then(|m| m.symbols.get(sym))
+                        .is_some_and(|s| s.lock == SymbolLock::Sacred);
+                    if is_sacred && sacred_warned.insert((target_cid.to_string(), sym.to_string()))
+                    {
+                        let card_name = engine
+                            .document()
+                            .cards
+                            .get(target_cid)
+                            .or_else(|| candidate_doc.cards.get(target_cid))
+                            .map(|c| c.name.as_str())
+                            .unwrap_or(target_cid);
+                        issues.push(ValidationIssue {
+                            severity: IssueSeverity::Warning,
+                            code: "sacred_symbol_modified".to_string(),
+                            message: format!(
+                                "Case '{}' overrides sacred symbol '{sym}' on '{card_name}' to '{expr}'.",
+                                case.name
+                            ),
+                            card_id: Some(target_cid.to_string()),
+                            link_id: None,
+                        });
+                    }
+                } else {
+                    for (cid, card) in &engine.document().cards {
+                        let is_sacred = card
+                            .model
+                            .as_ref()
+                            .and_then(|m| m.symbols.get(k))
+                            .is_some_and(|s| s.lock == SymbolLock::Sacred);
+                        if is_sacred && sacred_warned.insert((cid.clone(), k.clone())) {
+                            issues.push(ValidationIssue {
+                                severity: IssueSeverity::Warning,
+                                code: "sacred_symbol_modified".to_string(),
+                                message: format!(
+                                    "Case '{}' overrides sacred symbol '{k}' on '{}' to '{expr}'.",
+                                    case.name, card.name
+                                ),
+                                card_id: Some(cid.clone()),
+                                link_id: None,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     for link in &after.links {
         if !matches!(link.status, LinkStatus::Ok | LinkStatus::Muted) {
             issues.push(ValidationIssue {
@@ -362,6 +476,44 @@ pub fn prepare_edit_with_plugins(
         }
     }
     for (cid, c) in &after.cards {
+        match &c.status {
+            CardStatus::Error { message } => {
+                issues.push(ValidationIssue {
+                    severity: IssueSeverity::Warning,
+                    code: "card_error".to_string(),
+                    message: message.clone(),
+                    card_id: Some(cid.clone()),
+                    link_id: None,
+                });
+            }
+            CardStatus::PendingPlugin {
+                plugin_id,
+                input_hash,
+            } => {
+                issues.push(ValidationIssue {
+                    severity: IssueSeverity::Warning,
+                    code: "pending_plugin".to_string(),
+                    message: format!(
+                        "Card awaits compute plugin '{plugin_id}' execution (hash {}).",
+                        &input_hash[..input_hash.len().min(12)]
+                    ),
+                    card_id: Some(cid.clone()),
+                    link_id: None,
+                });
+            }
+            _ => {}
+        }
+        for (sym, sym_eval) in &c.symbols {
+            if let Some(err) = &sym_eval.error {
+                issues.push(ValidationIssue {
+                    severity: IssueSeverity::Warning,
+                    code: "symbol_unit_error".to_string(),
+                    message: format!("Symbol {sym}: {err}"),
+                    card_id: Some(cid.clone()),
+                    link_id: None,
+                });
+            }
+        }
         for (line_idx, msg) in &c.errors {
             issues.push(ValidationIssue {
                 severity: IssueSeverity::Warning,
@@ -370,6 +522,32 @@ pub fn prepare_edit_with_plugins(
                 card_id: Some(cid.clone()),
                 link_id: None,
             });
+        }
+        // Surface material tight-margin regression on passing gates (keeping protocol unchanged)
+        if let Some(c_before) = before.cards.get(cid) {
+            for g_after in &c.gates {
+                if let (true, Some(after_m)) = (g_after.pass, g_after.margin_pct) {
+                    if let Some(before_m) = c_before
+                        .gates
+                        .iter()
+                        .find(|gb| gb.raw == g_after.raw && gb.pass)
+                        .and_then(|gb| gb.margin_pct)
+                    {
+                        if after_m < 5.0 && (before_m - after_m) > 1.0 {
+                            issues.push(ValidationIssue {
+                                severity: IssueSeverity::Warning,
+                                code: "tight_gate_margin".to_string(),
+                                message: format!(
+                                    "Gate '{}' margin tightened from {:.1}% to {:.1}%.",
+                                    g_after.raw, before_m, after_m
+                                ),
+                                card_id: Some(cid.clone()),
+                                link_id: None,
+                            });
+                        }
+                    }
+                }
+            }
         }
     }
     for (sym, msg) in &after.case_errors {
@@ -508,11 +686,14 @@ fn evaluate_with_ensemble(
             }
         }
         for g in &ce.gates {
-            per_card_gate_fails.insert((cid.clone(), g.line_index), usize::from(!g.pass));
+            // Exclude Draw 0 (nominal), Draw 1 (-3σ), and Draw 2 (+3σ) from fail_prob:
+            // count failures strictly over genuine LHS draws (3..ENSEMBLE_DRAWS).
+            per_card_gate_fails.insert((cid.clone(), g.line_index), 0);
         }
     }
 
     let fast = FastEvalContext::new_for_ensemble(doc, active_cases, plugins);
+    let lhs_draws = ENSEMBLE_DRAWS.saturating_sub(3).max(1);
     for draw in 1..ENSEMBLE_DRAWS {
         let ev = fast.eval_fast_draw(transient_overrides, draw, ENSEMBLE_DRAWS);
         for (cid, val_map) in &ev.raw_card_values {
@@ -522,23 +703,32 @@ fn evaluate_with_ensemble(
                 }
             }
         }
-        for g in &ev.gates {
-            if !g.pass {
-                *per_card_gate_fails
-                    .entry((g.card_id.clone(), g.line_index))
-                    .or_insert(0) += 1;
+        if draw >= 3 {
+            for g in &ev.gates {
+                if !g.pass {
+                    *per_card_gate_fails
+                        .entry((g.card_id.clone(), g.line_index))
+                        .or_insert(0) += 1;
+                }
             }
         }
     }
 
     // Upgrade varying symbols to Value::Ensemble (with std_dev, p05, p95) and populate gate fail_prob + card telemetry
+    let overlay = merge_cases(doc, active_cases);
     for (cid, ce) in &mut nominal.snapshot.cards {
+        let card_opt = overlay
+            .added_cards
+            .iter()
+            .rev()
+            .find(|c| c.id == *cid)
+            .or_else(|| doc.cards.get(cid));
         for (sym, se) in &mut ce.symbols {
             if let Some(draws) = per_card_sym_draws.get(&(cid.clone(), sym.clone())) {
                 if draws.len() > 1 {
                     let min = draws.iter().copied().fold(f64::INFINITY, f64::min);
                     let max = draws.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                    if (max - min).abs() > 1e-12 * max.abs().max(1.0) {
+                    if (max - min).abs() > 1e-12 * max.abs().max(min.abs()).max(1e-30) {
                         if let Value::Scalar {
                             value: nom,
                             unit,
@@ -581,11 +771,15 @@ fn evaluate_with_ensemble(
                                 dimension: min_q.dimension,
                                 absolute: *absolute,
                             };
+                            let pref_unit = card_opt
+                                .and_then(|c| c.model.as_ref())
+                                .and_then(|m| m.symbols.get(sym))
+                                .and_then(|meta| meta.unit.as_deref());
                             se.formatted = format!(
                                 "{} [{}..{}]",
                                 se.formatted,
-                                display(min_q, None),
-                                display(max_q, None)
+                                format_symbol_quantity(min_q, pref_unit),
+                                format_symbol_quantity(max_q, pref_unit)
                             );
                             se.value = Value::Ensemble {
                                 nominal: *nom,
@@ -609,7 +803,7 @@ fn evaluate_with_ensemble(
                 .get(&(cid.clone(), g.line_index))
                 .copied()
                 .unwrap_or(0);
-            g.fail_prob = fails as f64 / ENSEMBLE_DRAWS as f64;
+            g.fail_prob = fails as f64 / lhs_draws as f64;
             worst_fail = worst_fail.max(g.fail_prob);
         }
         ce.telemetry.fail_prob = worst_fail;
@@ -684,6 +878,34 @@ fn card_balance_and_external_refs(
     (balances, external_refs)
 }
 
+/// Evaluate a `CaseKind::Sequence` up to and including `step_index`, returning the TRUE
+/// integrated (RK4 `state()`, `prev()`, and cumulative rate-integral) snapshot at that step.
+pub fn evaluate_sequence_step(
+    doc: &Document,
+    case_id: &str,
+    step_index: usize,
+    plugins: &PluginResultStore,
+) -> EvaluatedSnapshot {
+    let base_cases = vec![case_id.to_string()];
+    if let Some(seq_case) = doc.cases.iter().find(|c| c.id == case_id) {
+        if let CaseKind::Sequence { steps } = &seq_case.kind {
+            if !steps.is_empty() {
+                let end = (step_index + 1).min(steps.len());
+                let mut internal = evaluate_sequence_internal(
+                    doc,
+                    &base_cases,
+                    &steps[..end],
+                    plugins,
+                    true,
+                );
+                internal.snapshot.stale_links = detect_stale_links(doc);
+                return internal.snapshot;
+            }
+        }
+    }
+    evaluate_active(doc, Some(&base_cases), plugins)
+}
+
 /// Evaluate an ordered Mission Phase Sequence (`[(Phase A, dt1), (Phase B, dt2), ...]`),
 /// generically integrating per-time rate balances across phases, carrying accumulated state
 /// into downstream steps that reference it, populating `sparkline` telemetry, and checking
@@ -697,8 +919,24 @@ fn evaluate_sequence(
     steps: &[manifold_protocol::SequenceStep],
     plugins: &PluginResultStore,
 ) -> InternalEval {
+    evaluate_sequence_internal(doc, base_cases, steps, plugins, false)
+}
+
+fn evaluate_sequence_internal(
+    doc: &Document,
+    base_cases: &[CaseId],
+    steps: &[manifold_protocol::SequenceStep],
+    plugins: &PluginResultStore,
+    target_step_only_gates: bool,
+) -> InternalEval {
     if sequence_has_state_or_prev(doc, base_cases, steps) {
-        return evaluate_sequence_stateful(doc, base_cases, steps, plugins);
+        return evaluate_sequence_stateful_internal(
+            doc,
+            base_cases,
+            steps,
+            plugins,
+            target_step_only_gates,
+        );
     }
 
     let mut step_evals = Vec::with_capacity(steps.len());
@@ -800,6 +1038,8 @@ fn evaluate_sequence(
     // and cumulative integrated quantities.
     let mut last = step_evals.pop().unwrap().1;
     let all_steps: Vec<(f64, InternalEval)> = step_evals;
+    let mut total_gates: u32 = 0;
+    let mut passing_gates: u32 = 0;
     for (cid, ce) in &mut last.snapshot.cards {
         let mut trace = Vec::new();
         for (_, ev) in &all_steps {
@@ -823,20 +1063,23 @@ fn evaluate_sequence(
         if trace.len() >= 2 {
             let min = trace.iter().copied().fold(f64::INFINITY, f64::min);
             let max = trace.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let span = (max - min).max(1e-12);
+            let scale = min.abs().max(max.abs()).max(1e-30);
+            let span = (max - min).max(1e-15 * scale);
             ce.telemetry.sparkline = trace.iter().map(|v| (v - min) / span).collect();
         }
-        // Preserve worst-case gate failures across all phases in the Sequence
-        for (_, ev) in &all_steps {
-            if let Some(prev_ce) = ev.snapshot.cards.get(cid) {
-                for (g_idx, pg) in prev_ce.gates.iter().enumerate() {
-                    if let Some(lg) = ce.gates.get_mut(g_idx) {
-                        if !pg.pass && lg.pass {
-                            *lg = pg.clone();
-                        } else if pg.pass == lg.pass {
-                            if let (Some(pm), Some(lm)) = (pg.margin_pct, lg.margin_pct) {
-                                if pm < lm {
-                                    *lg = pg.clone();
+        // Preserve worst-case gate failures across all phases when evaluating the full Sequence
+        if !target_step_only_gates {
+            for (_, ev) in &all_steps {
+                if let Some(prev_ce) = ev.snapshot.cards.get(cid) {
+                    for (g_idx, pg) in prev_ce.gates.iter().enumerate() {
+                        if let Some(lg) = ce.gates.get_mut(g_idx) {
+                            if !pg.pass && lg.pass {
+                                *lg = pg.clone();
+                            } else if pg.pass == lg.pass {
+                                if let (Some(pm), Some(lm)) = (pg.margin_pct, lg.margin_pct) {
+                                    if pm < lm {
+                                        *lg = pg.clone();
+                                    }
                                 }
                             }
                         }
@@ -844,15 +1087,40 @@ fn evaluate_sequence(
                 }
             }
         }
+        // Recompute card telemetry and snapshot gate totals from merged gates
+        if ce.status != CardStatus::Muted {
+            let mut min_slack: Option<f64> = None;
+            for g in &ce.gates {
+                if let Some(m) = g.margin_pct {
+                    let ratio = m / 100.0;
+                    min_slack = Some(min_slack.map_or(ratio, |prev| prev.min(ratio)));
+                }
+                total_gates += 1;
+                if g.pass {
+                    passing_gates += 1;
+                }
+            }
+            ce.telemetry.slack_ratio = min_slack;
+            ce.telemetry.fail_prob = if ce.gates.iter().any(|g| !g.pass) {
+                1.0
+            } else {
+                0.0
+            };
+        }
         // Attach accumulated integrated quantities for this card
+        let card_opt = doc.cards.get(cid);
         if let Some(card_ints) = running_integrals.get(cid) {
             for (int_name, &q_int) in card_ints {
+                let pref_unit = card_opt
+                    .and_then(|c| c.model.as_ref())
+                    .and_then(|m| m.symbols.get(int_name))
+                    .and_then(|meta| meta.unit.as_deref());
                 ce.symbols.insert(
                     int_name.clone(),
                     SymbolEval {
                         symbol: int_name.clone(),
                         value: quantity_to_value(q_int),
-                        formatted: display(q_int, None),
+                        formatted: format_symbol_quantity(q_int, pref_unit),
                         error: None,
                     },
                 );
@@ -863,6 +1131,8 @@ fn evaluate_sequence(
             }
         }
     }
+    last.snapshot.total_gates = total_gates;
+    last.snapshot.passing_gates = passing_gates;
     last.snapshot.active_cases = base_cases.to_vec();
     last
 }
@@ -981,6 +1251,43 @@ struct StateDecl {
     card_id: CardId,
     sym: String,
     rate_expr: Expr,
+    rate_raw: Option<String>,
+}
+
+fn extract_state_rate_raw(line: &str) -> Option<String> {
+    let cleaned = manifold_math::strip_comment(line);
+    let idx = cleaned.find("state(")?;
+    let args_start = idx + "state(".len();
+    let mut depth = 1usize;
+    let mut comma_pos = None;
+    let mut close_pos = None;
+    let mut in_quote: Option<char> = None;
+    for (offset, ch) in cleaned[args_start..].char_indices() {
+        if let Some(q) = in_quote {
+            if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => in_quote = Some(ch),
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close_pos = Some(args_start + offset);
+                    break;
+                }
+            }
+            ',' if depth == 1 && comma_pos.is_none() => {
+                comma_pos = Some(args_start + offset);
+            }
+            _ => {}
+        }
+    }
+    let c = comma_pos?;
+    let e = close_pos?;
+    Some(cleaned[c + 1..e].trim().to_string())
 }
 
 fn extract_step_stateful_decls(
@@ -1019,6 +1326,7 @@ fn extract_step_stateful_decls(
                         card_id: cid.to_string(),
                         sym: stmt.name.clone(),
                         rate_expr: args[1].clone(),
+                        rate_raw: extract_state_rate_raw(line),
                     });
                     continue;
                 }
@@ -1079,11 +1387,12 @@ fn record_worst_gates(worst_gates: &mut BTreeMap<(CardId, u32), FastGate>, gates
 
 /// Stateful Sub-Stepped RK4 Transient Integrator for Sequences containing `state(init, rate)`
 /// or `prev(sym, init)`.
-fn evaluate_sequence_stateful(
+fn evaluate_sequence_stateful_internal(
     doc: &Document,
     base_cases: &[CaseId],
     steps: &[manifold_protocol::SequenceStep],
     plugins: &PluginResultStore,
+    target_step_only_gates: bool,
 ) -> InternalEval {
     const SUBSTEPS: usize = 16;
     const MAX_SUBDIV: usize = 4;
@@ -1106,6 +1415,7 @@ fn evaluate_sequence_stateful(
 
     let mut state_vals: BTreeMap<(CardId, String), Quantity> = BTreeMap::new();
     let mut trajectories: BTreeMap<(CardId, String), StateTrajectory> = BTreeMap::new();
+    let mut diverged_cards: BTreeMap<CardId, String> = BTreeMap::new();
 
     for decl in &step0_states {
         if let Some(&q) = init_eval
@@ -1139,6 +1449,7 @@ fn evaluate_sequence_stateful(
         stack.push(step.case_id.clone());
         let step_overlay = merge_cases(doc, &stack);
         let (step_state_decls, step_prev_syms) = extract_step_stateful_decls(doc, &step_overlay);
+        let should_record_gates = !target_step_only_gates || step_idx + 1 == steps.len();
 
         // Initialize any newly-appearing state symbols in later steps
         let has_new_state = step_state_decls
@@ -1206,30 +1517,45 @@ fn evaluate_sequence_stateful(
             let ev = fast.eval_fast_fresh(Some(&transient));
             let mut rates = BTreeMap::new();
             for decl in &step_state_decls {
+                let key = (decl.card_id.clone(), decl.sym.clone());
                 let rate_name = format!("__rate_{}", decl.sym);
-                let r = ev
+                let r = match ev
                     .raw_card_values
                     .get(&decl.card_id)
                     .and_then(|m| m.get(&rate_name))
-                    .map(|q| q.value)
-                    .filter(|v| v.is_finite())
-                    .unwrap_or(0.0);
-                rates.insert((decl.card_id.clone(), decl.sym.clone()), r);
+                {
+                    Some(q) => q.value,
+                    None if y_map.contains_key(&key) => f64::NAN,
+                    None => 0.0,
+                };
+                rates.insert(key, r);
             }
             (rates, ev)
         };
 
         let add_scaled = |base: &BTreeMap<(CardId, String), Quantity>,
                           k: &BTreeMap<(CardId, String), f64>,
-                          scale: f64|
+                          scale: f64,
+                          diverged: &mut BTreeMap<CardId, String>,
+                          cur_t: f64|
          -> BTreeMap<(CardId, String), Quantity> {
             let mut out = base.clone();
             for decl in &step_state_decls {
+                if diverged.contains_key(&decl.card_id) {
+                    continue;
+                }
                 let key = (decl.card_id.clone(), decl.sym.clone());
                 if let (Some(q), Some(&rk)) = (out.get_mut(&key), k.get(&key)) {
                     let v = q.value + scale * rk;
                     if v.is_finite() {
                         q.value = v;
+                    } else {
+                        diverged.entry(decl.card_id.clone()).or_insert_with(|| {
+                            format!(
+                                "Transient ODE diverged (stiff step) while integrating '{}' at t = {:.3} s.",
+                                decl.sym, cur_t
+                            )
+                        });
                     }
                 }
             }
@@ -1238,26 +1564,46 @@ fn evaluate_sequence_stateful(
 
         let final_step_ev = if step_state_decls.is_empty() || step.duration_s <= 0.0 {
             let (_, ev) = eval_at_state(&state_vals);
-            record_worst_gates(&mut worst_gates, &ev.gates);
+            if should_record_gates {
+                record_worst_gates(&mut worst_gates, &ev.gates);
+            }
             t += step.duration_s.max(0.0);
             ev
         } else {
             let dt_base = step.duration_s / (SUBSTEPS as f64);
             for _sub in 0..SUBSTEPS {
                 let (mut k1, ev_start) = eval_at_state(&state_vals);
-                record_worst_gates(&mut worst_gates, &ev_start.gates);
+                if should_record_gates {
+                    record_worst_gates(&mut worst_gates, &ev_start.gates);
+                }
 
                 let mut max_ratio = 0.0_f64;
                 for decl in &step_state_decls {
+                    if diverged_cards.contains_key(&decl.card_id) {
+                        continue;
+                    }
                     let key = (decl.card_id.clone(), decl.sym.clone());
                     if let (Some(q), Some(&r1)) = (state_vals.get(&key), k1.get(&key)) {
-                        let ratio = (r1 * dt_base).abs() / q.value.abs().max(1.0);
+                        if !r1.is_finite() {
+                            diverged_cards.entry(decl.card_id.clone()).or_insert_with(|| {
+                                format!(
+                                    "Transient ODE diverged (stiff step) while integrating '{}' at t = {:.3} s.",
+                                    decl.sym, t
+                                )
+                            });
+                            continue;
+                        }
+                        let ratio = (r1 * dt_base).abs() / q.value.abs().max(1e-30);
                         if ratio.is_finite() {
                             max_ratio = max_ratio.max(ratio);
+                        } else {
+                            max_ratio = f64::INFINITY;
                         }
                     }
                 }
-                let n_sub = if max_ratio > 0.5 {
+                let n_sub = if !max_ratio.is_finite() {
+                    MAX_SUBDIV
+                } else if max_ratio > 0.5 {
                     ((max_ratio / 0.5).ceil() as usize).clamp(2, MAX_SUBDIV)
                 } else {
                     1
@@ -1265,19 +1611,25 @@ fn evaluate_sequence_stateful(
                 let h = dt_base / (n_sub as f64);
 
                 for micro in 0..n_sub {
+                    let cur_t = t + (micro as f64) * h;
                     if micro > 0 {
                         let (k1_new, ev_m) = eval_at_state(&state_vals);
-                        record_worst_gates(&mut worst_gates, &ev_m.gates);
+                        if should_record_gates {
+                            record_worst_gates(&mut worst_gates, &ev_m.gates);
+                        }
                         k1 = k1_new;
                     }
-                    let y1 = add_scaled(&state_vals, &k1, 0.5 * h);
+                    let y1 = add_scaled(&state_vals, &k1, 0.5 * h, &mut diverged_cards, cur_t);
                     let (k2, _) = eval_at_state(&y1);
-                    let y2 = add_scaled(&state_vals, &k2, 0.5 * h);
+                    let y2 = add_scaled(&state_vals, &k2, 0.5 * h, &mut diverged_cards, cur_t);
                     let (k3, _) = eval_at_state(&y2);
-                    let y3 = add_scaled(&state_vals, &k3, h);
+                    let y3 = add_scaled(&state_vals, &k3, h, &mut diverged_cards, cur_t);
                     let (k4, _) = eval_at_state(&y3);
 
                     for decl in &step_state_decls {
+                        if diverged_cards.contains_key(&decl.card_id) {
+                            continue;
+                        }
                         let key = (decl.card_id.clone(), decl.sym.clone());
                         if let Some(q) = state_vals.get_mut(&key) {
                             let r1 = k1.get(&key).copied().unwrap_or(0.0);
@@ -1287,6 +1639,13 @@ fn evaluate_sequence_stateful(
                             let next_v = q.value + (h / 6.0) * (r1 + 2.0 * r2 + 2.0 * r3 + r4);
                             if next_v.is_finite() {
                                 q.value = next_v;
+                            } else {
+                                diverged_cards.entry(decl.card_id.clone()).or_insert_with(|| {
+                                    format!(
+                                        "Transient ODE diverged (stiff step) while integrating '{}' at t = {:.3} s.",
+                                        decl.sym, cur_t
+                                    )
+                                });
                             }
                         }
                     }
@@ -1309,7 +1668,9 @@ fn evaluate_sequence_stateful(
             }
 
             let (_, ev_end) = eval_at_state(&state_vals);
-            record_worst_gates(&mut worst_gates, &ev_end.gates);
+            if should_record_gates {
+                record_worst_gates(&mut worst_gates, &ev_end.gates);
+            }
             ev_end
         };
 
@@ -1395,9 +1756,17 @@ fn evaluate_sequence_stateful(
             if ce.telemetry.sparkline.is_empty() && y_vals.len() >= 2 {
                 let min = y_vals.iter().copied().fold(f64::INFINITY, f64::min);
                 let max = y_vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let span = (max - min).max(1e-12);
+                let scale = min.abs().max(max.abs()).max(1e-30);
+                let span = (max - min).max(1e-15 * scale);
                 ce.telemetry.sparkline = y_vals.iter().map(|v| (v - min) / span).collect();
             }
+        }
+    }
+
+    // Surface RK4 ODE divergence explicitly on affected cards
+    for (cid, message) in diverged_cards {
+        if let Some(ce) = last.snapshot.cards.get_mut(&cid) {
+            ce.status = CardStatus::Error { message };
         }
     }
 
@@ -1727,7 +2096,7 @@ impl AndersonAccelerator {
 
         let f: Vec<f64> = (0..n).map(|i| g[i] - x[i]).collect();
         let scales: Vec<f64> = (0..n)
-            .map(|i| g[i].abs().max(x[i].abs()).max(1.0))
+            .map(|i| g[i].abs().max(x[i].abs()).max(1e-30))
             .collect();
         let f_norm = (0..n)
             .map(|i| (f[i] / scales[i]).abs())
@@ -2054,9 +2423,14 @@ pub(crate) fn evaluate_core(
         }
         let from_id = link.from.card_id();
         let to_id = link.to.card_id();
-        if model_card_ids.contains(from_id) && model_card_ids.contains(to_id) {
-            deps_of.entry(to_id).or_default().push(from_id);
-            incoming_links.entry(to_id).or_default().push(idx);
+        if model_card_ids.contains(to_id) {
+            if model_card_ids.contains(from_id) {
+                deps_of.entry(to_id).or_default().push(from_id);
+                incoming_links.entry(to_id).or_default().push(idx);
+            } else if eff_cards.get(from_id).is_some_and(|c| c.data.is_some()) {
+                // Allow pure DataLayer cards (`model: None, data: Some(...)`) to link to Model cards
+                incoming_links.entry(to_id).or_default().push(idx);
+            }
         }
     }
 
@@ -2194,7 +2568,7 @@ pub(crate) fn evaluate_core(
                                             && pq.absolute == cq.absolute
                                         {
                                             let diff = (cq.value - pq.value).abs();
-                                            let scale = cq.value.abs().max(1.0);
+                                            let scale = cq.value.abs().max(pq.value.abs()).max(1e-30);
                                             max_rel = max_rel.max(diff / scale);
                                             any = true;
                                         }
@@ -2352,6 +2726,7 @@ fn eval_single_card(
     }
 
     let mut overrides: BTreeMap<String, Quantity> = BTreeMap::new();
+    let mut link_bound_symbols: BTreeSet<String> = BTreeSet::new();
     let mut bound_symbols: BTreeSet<String> = BTreeSet::new();
     let mut upstream_pending = false;
 
@@ -2367,29 +2742,29 @@ fn eval_single_card(
         }
     }
 
-    // 2. Case overrides (global, then card-scoped)
-    let tab_refs = collect_tab_symbols(tab);
-    for (sym, &q) in &overlay.global_overrides {
-        if tab_refs.contains(sym) {
-            overrides.insert(sym.clone(), q);
-            bound_symbols.insert(sym.clone());
-        }
-    }
-    if let Some(scoped) = overlay.scoped_overrides.get(cid) {
-        for (sym, &q) in scoped {
-            overrides.insert(sym.clone(), q);
-            bound_symbols.insert(sym.clone());
-        }
-    }
-
-    // 3. Incoming Flow Links (with many-to-one bus aggregation!)
+    // 2. Incoming Flow Links FIRST (Local Literal < Flow Link < Case Override < Transient Scrub),
+    //    with many-to-one bus aggregation and pure DataLayer table links!
     let mut plugin_inputs: BTreeMap<String, Quantity> = BTreeMap::new();
-    let mut bus_buckets: BTreeMap<String, Vec<Quantity>> = BTreeMap::new();
+    let mut bus_buckets: BTreeMap<String, Vec<(usize, Quantity)>> = BTreeMap::new();
+    let mut card_series: BTreeMap<String, Value> = BTreeMap::new();
+    let mut card_tables: BTreeMap<String, tables::ParsedTable> = BTreeMap::new();
+    if let Some(own_tbl) = parsed_tables.get(cid) {
+        card_tables.insert("self".to_string(), own_tbl.clone());
+        card_tables.insert(cid.to_string(), own_tbl.clone());
+        card_tables.insert(card.name.clone(), own_tbl.clone());
+    }
 
     if let Some(inc_indices) = incoming_links.get(cid) {
         for &l_idx in inc_indices {
             let link = eff_links[l_idx];
             let from_cid = link.from.card_id();
+            let from_card_opt = eff_cards.get(from_cid).copied();
+            let from_is_muted = from_card_opt.is_some_and(|c| c.muted)
+                || overlay.muted_cards.contains(from_cid)
+                || card_evals
+                    .get(from_cid)
+                    .is_some_and(|ce| ce.status == CardStatus::Muted);
+
             if failed_cycle_cards.contains(from_cid) {
                 link_evals[l_idx] = Some(LinkEval {
                     link_id: link.id.clone(),
@@ -2399,16 +2774,16 @@ fn eval_single_card(
                 });
                 continue;
             }
+            if from_is_muted {
+                link_evals[l_idx] = Some(LinkEval {
+                    link_id: link.id.clone(),
+                    status: LinkStatus::Muted,
+                    formatted: "muted".to_string(),
+                    message: None,
+                });
+                continue;
+            }
             if let Some(ce) = card_evals.get(from_cid) {
-                if ce.status == CardStatus::Muted {
-                    link_evals[l_idx] = Some(LinkEval {
-                        link_id: link.id.clone(),
-                        status: LinkStatus::Muted,
-                        formatted: "muted".to_string(),
-                        message: None,
-                    });
-                    continue;
-                }
                 if matches!(ce.status, CardStatus::PendingPlugin { .. }) {
                     upstream_pending = true;
                     link_evals[l_idx] = Some(LinkEval {
@@ -2419,6 +2794,40 @@ fn eval_single_card(
                     });
                     continue;
                 }
+            }
+
+            // Populate linked tables (including from pure DataLayer cards where `model: None`)
+            let linked_tbl = parsed_tables.get(from_cid);
+            if let Some(tbl) = linked_tbl {
+                card_tables.insert(from_cid.to_string(), tbl.clone());
+                if let Some(src_card) = from_card_opt {
+                    card_tables.insert(src_card.name.clone(), tbl.clone());
+                }
+                if let LinkAnchor::Symbol { symbol, .. } = &link.to {
+                    card_tables.insert(symbol.clone(), tbl.clone());
+                }
+            }
+
+            let is_pure_data_source = from_card_opt.is_some_and(|c| c.model.is_none() && c.data.is_some());
+            if is_pure_data_source || (linked_tbl.is_some() && !matches!(&link.from, LinkAnchor::Symbol { .. })) {
+                if let Some(tbl) = linked_tbl {
+                    link_evals[l_idx] = Some(LinkEval {
+                        link_id: link.id.clone(),
+                        status: LinkStatus::Ok,
+                        formatted: format!("{} rows", tbl.row_count()),
+                        message: None,
+                    });
+                } else {
+                    link_evals[l_idx] = Some(LinkEval {
+                        link_id: link.id.clone(),
+                        status: LinkStatus::Error,
+                        formatted: "—".to_string(),
+                        message: Some(format!(
+                            "Source data card '{from_cid}' has no parseable inline CSV table."
+                        )),
+                    });
+                }
+                continue;
             }
 
             let src_sym = match &link.from {
@@ -2437,6 +2846,17 @@ fn eval_single_card(
                 LinkAnchor::Symbol { symbol, .. } => symbol.as_str(),
                 _ => src_sym,
             };
+
+            if let Some(sv) = raw_series.get(from_cid).and_then(|m| m.get(src_sym)) {
+                card_series.insert(dst_sym.to_string(), sv.clone());
+                link_evals[l_idx] = Some(LinkEval {
+                    link_id: link.id.clone(),
+                    status: LinkStatus::Ok,
+                    formatted: tables::format_axis_series_summary(sv),
+                    message: None,
+                });
+                continue;
+            }
 
             let src_qty = raw_card_values
                 .get(from_cid)
@@ -2479,7 +2899,10 @@ fn eval_single_card(
                 }
             }
 
-            bus_buckets.entry(dst_sym.to_string()).or_default().push(qty);
+            bus_buckets
+                .entry(dst_sym.to_string())
+                .or_default()
+                .push((l_idx, qty));
             link_evals[l_idx] = Some(LinkEval {
                 link_id: link.id.clone(),
                 status: LinkStatus::Ok,
@@ -2489,25 +2912,36 @@ fn eval_single_card(
         }
     }
 
-    // Aggregate many-to-one bus buckets (defaulting to Sum when multiple flow links land on one symbol)
+    // Aggregate many-to-one bus buckets (defaulting to Sum when multiple flow links land on one symbol).
+    // If incompatible units or affine temperature addition fails, mark all offending links Error!
     for (dst_sym, vals) in bus_buckets {
         let op = model
             .symbols
             .get(&dst_sym)
             .and_then(|m| m.bus_op)
             .unwrap_or(RollupKind::Sum);
-        let mut acc = vals[0];
-        let mut ok = true;
-        for &v in &vals[1..] {
-            if !acc.dimension.same(v.dimension) || acc.absolute != v.absolute {
-                ok = false;
+        let mut acc = vals[0].1;
+        let mut err_msg: Option<String> = None;
+        for &(_, v) in &vals[1..] {
+            if !acc.dimension.same(v.dimension) {
+                err_msg = Some(format!(
+                    "Bus '{dst_sym}' received incompatible units: {} and {}.",
+                    unit_label(acc),
+                    unit_label(v)
+                ));
+                break;
+            }
+            if acc.absolute != v.absolute {
+                err_msg = Some(format!(
+                    "Bus '{dst_sym}' mixes absolute temperature (°C) and temperature difference (K)."
+                ));
                 break;
             }
             match op {
                 RollupKind::Sum => match acc.checked_add(v) {
                     Ok(s) => acc = s,
-                    Err(_) => {
-                        ok = false;
+                    Err(e) => {
+                        err_msg = Some(format!("Bus '{dst_sym}' aggregation failed: {e}"));
                         break;
                     }
                 },
@@ -2523,13 +2957,40 @@ fn eval_single_card(
                 }
             }
         }
-        if ok {
+        if let Some(msg) = err_msg {
+            for &(l_idx, q) in &vals {
+                link_evals[l_idx] = Some(LinkEval {
+                    link_id: eff_links[l_idx].id.clone(),
+                    status: LinkStatus::Error,
+                    formatted: display(q, None),
+                    message: Some(msg.clone()),
+                });
+            }
+        } else {
+            link_bound_symbols.insert(dst_sym.clone());
             overrides.insert(dst_sym.clone(), acc);
             plugin_inputs.insert(dst_sym, acc);
         }
     }
 
-    // 4. Transient preview / sweep overrides
+    // 3. Case overrides (global, then card-scoped) take precedence over incoming Flow links!
+    let tab_refs = collect_tab_symbols(tab);
+    for (sym, &q) in &overlay.global_overrides {
+        if tab_refs.contains(sym) || link_bound_symbols.contains(sym) {
+            overrides.insert(sym.clone(), q);
+            plugin_inputs.insert(sym.clone(), q);
+            bound_symbols.insert(sym.clone());
+        }
+    }
+    if let Some(scoped) = overlay.scoped_overrides.get(cid) {
+        for (sym, &q) in scoped {
+            overrides.insert(sym.clone(), q);
+            plugin_inputs.insert(sym.clone(), q);
+            bound_symbols.insert(sym.clone());
+        }
+    }
+
+    // 4. Transient preview / sweep overrides (highest precedence)
     if let Some(t_map) = transient_overrides.and_then(|m| m.get(cid)) {
         for (sym, &q) in t_map {
             overrides.insert(sym.clone(), q);
@@ -2543,39 +3004,32 @@ fn eval_single_card(
         CardStatus::Ready
     };
 
-    // Collect AxisSeries & TableRef flowing into this card from upstream Flow links + own Card.data
-    let mut card_series: BTreeMap<String, Value> = BTreeMap::new();
-    let mut card_tables: BTreeMap<String, tables::ParsedTable> = BTreeMap::new();
-    if let Some(own_tbl) = parsed_tables.get(cid) {
-        card_tables.insert("self".to_string(), own_tbl.clone());
-        card_tables.insert(cid.to_string(), own_tbl.clone());
-    }
-    if let Some(inc_indices) = incoming_links.get(cid) {
-        for &l_idx in inc_indices {
-            let link = eff_links[l_idx];
-            let from_cid = link.from.card_id();
-            if let Some(tbl) = parsed_tables.get(from_cid) {
-                card_tables.insert(from_cid.to_string(), tbl.clone());
-                if let LinkAnchor::Symbol { symbol, .. } = &link.to {
-                    card_tables.insert(symbol.clone(), tbl.clone());
-                }
-            }
-            if let LinkAnchor::Symbol { symbol: src_sym, .. } = &link.from {
-                let dst_sym = match &link.to {
-                    LinkAnchor::Symbol { symbol, .. } => symbol.as_str(),
-                    _ => src_sym.as_str(),
-                };
-                if let Some(sv) = raw_series.get(from_cid).and_then(|m| m.get(src_sym)) {
-                    card_series.insert(dst_sym.to_string(), sv.clone());
-                    link_evals[l_idx] = Some(LinkEval {
-                        link_id: link.id.clone(),
-                        status: LinkStatus::Ok,
-                        formatted: tables::format_axis_series_summary(sv),
-                        message: None,
-                    });
-                }
+    // Card multiplicity counts (injected as built-in dimensionless quantities if not locally assigned)
+    let installed_count = card.count;
+    let active_count = overlay
+        .active_counts
+        .get(cid)
+        .copied()
+        .or(card.active_count)
+        .unwrap_or(installed_count);
+
+    let mut locally_assigned: HashSet<String> = HashSet::new();
+    for line in &tab.lines {
+        if let Ok(stmt) = parse_statement(line) {
+            if stmt.relation == Relation::Assign && stmt.params.is_none() {
+                locally_assigned.insert(stmt.name);
             }
         }
+    }
+    let mut injected_count = false;
+    let mut injected_active_count = false;
+    if !locally_assigned.contains("count") && !overrides.contains_key("count") {
+        overrides.insert("count".to_string(), Quantity::scalar(installed_count));
+        injected_count = true;
+    }
+    if !locally_assigned.contains("active_count") && !overrides.contains_key("active_count") {
+        overrides.insert("active_count".to_string(), Quantity::scalar(active_count));
+        injected_active_count = true;
     }
 
     let mut card_artifacts: Vec<ArtifactRef> = Vec::new();
@@ -2583,6 +3037,13 @@ fn eval_single_card(
         // Include Case overrides and pre-solvable local input equations so both linked and
         // standalone compute plugin cards produce deterministic, reactive input hashes.
         for (sym, &q) in &overrides {
+            if (sym == "count" && injected_count && !tab_refs.contains("count"))
+                || (sym == "active_count"
+                    && injected_active_count
+                    && !tab_refs.contains("active_count"))
+            {
+                continue;
+            }
             plugin_inputs.entry(sym.clone()).or_insert(q);
         }
         let pre_lines: Vec<(String, String)> = tab
@@ -2644,7 +3105,7 @@ fn eval_single_card(
         .filter(|(_, l)| !is_comment_or_blank(l))
         .map(|(i, l)| (i.to_string(), l.clone()))
         .collect();
-    let numbered_lines = tables::expand_series_and_table_calls(
+    let (numbered_lines, table_errors) = tables::expand_series_and_table_calls_with_errors(
         &raw_numbered_lines,
         &card_series,
         &card_tables,
@@ -2656,7 +3117,7 @@ fn eval_single_card(
         card_seed = card_seed.wrapping_mul(31).wrapping_add(*b as u64);
     }
 
-    let solved = if matches!(card_status, CardStatus::PendingPlugin { .. }) {
+    let mut solved = if matches!(card_status, CardStatus::PendingPlugin { .. }) {
         manifold_math::Solved::default()
     } else if draw_idx == 0 {
         solve_lines(&numbered_lines, &overrides)
@@ -2668,16 +3129,9 @@ fn eval_single_card(
     for (k, v) in &solved.values {
         combined.insert(k.clone(), *v);
     }
-    combined.retain(|k, _| !k.starts_with("__m_"));
 
     // Apply Card multiplicity (`count` vs `active_count`) for symbols that opt into scaling
-    let installed_count = card.count;
-    let active_count = overlay
-        .active_counts
-        .get(cid)
-        .copied()
-        .or(card.active_count)
-        .unwrap_or(installed_count);
+    let mut any_scaled = false;
     for (sym, meta) in &model.symbols {
         let factor = match meta.scale_by {
             MultiplicityScale::None => 1.0,
@@ -2688,31 +3142,63 @@ fn eval_single_card(
             if let Some(q) = combined.get_mut(sym) {
                 if !q.absolute {
                     q.value *= factor;
+                    any_scaled = true;
                 }
             }
         }
     }
 
+    // Re-evaluate inequality gates against scaled symbol values so e.g. a 4× card with
+    // `P_out = 10 kW` (`scale_by: ActiveCount`) evaluates `P_out <= 35 kW` against 40 kW!
+    if any_scaled && !solved.constraints.is_empty() {
+        let gate_and_fn_lines: Vec<(String, String)> = numbered_lines
+            .iter()
+            .filter(|(id, _)| {
+                solved.constraints.contains_key(id)
+                    || solved
+                        .statements
+                        .get(id)
+                        .is_some_and(|s| s.params.is_some())
+            })
+            .cloned()
+            .collect();
+        if !gate_and_fn_lines.is_empty() {
+            let re_solved = if draw_idx == 0 {
+                solve_lines(&gate_and_fn_lines, &combined)
+            } else {
+                solve_lines_draw(&gate_and_fn_lines, &combined, draw_idx, draw_count, card_seed)
+            };
+            for (line_id, c) in re_solved.constraints {
+                solved.constraints.insert(line_id, c);
+            }
+        }
+    }
+
+    combined.retain(|k, _| !k.starts_with("__m_"));
+    if injected_count && !model.symbols.contains_key("count") {
+        combined.remove("count");
+    }
+    if injected_active_count && !model.symbols.contains_key("active_count") {
+        combined.remove("active_count");
+    }
+
     let mut symbols = BTreeMap::new();
     for (sym, &q) in &combined {
-        let err = model
-            .symbols
-            .get(sym)
-            .and_then(|m| m.unit.as_deref())
-            .and_then(|u| {
-                let (edim, eabs) = parse_unit_dim(u)?;
-                if !q.dimension.same(edim) || q.absolute != eabs {
-                    Some(format!("Expected {u}, got {}.", unit_label(q)))
-                } else {
-                    None
-                }
-            });
+        let pref_unit = model.symbols.get(sym).and_then(|m| m.unit.as_deref());
+        let err = pref_unit.and_then(|u| {
+            let (edim, eabs) = parse_unit_dim(u)?;
+            if !q.dimension.same(edim) || q.absolute != eabs {
+                Some(format!("Expected {u}, got {}.", unit_label(q)))
+            } else {
+                None
+            }
+        });
         symbols.insert(
             sym.clone(),
             SymbolEval {
                 symbol: sym.clone(),
                 value: quantity_to_value(q),
-                formatted: display(q, None),
+                formatted: format_symbol_quantity(q, pref_unit),
                 error: err,
             },
         );
@@ -2757,6 +3243,10 @@ fn eval_single_card(
         let line_index = line_id.parse::<u32>().unwrap_or(0);
         errors.insert(line_index, msg.clone());
     }
+    for (line_id, msg) in table_errors {
+        let line_index = line_id.parse::<u32>().unwrap_or(0);
+        errors.insert(line_index, msg);
+    }
 
     let fail_prob = if gates.iter().any(|g| !g.pass) {
         1.0
@@ -2794,26 +3284,27 @@ fn compute_gate_margin_pct(
     actual: Quantity,
     bound: Quantity,
 ) -> Option<f64> {
-    let a = if actual.absolute {
-        actual.value - 273.15
+    // Align mixed Kelvin / Celsius gates directly in Kelvin; only shift to °C when
+    // both sides are affine temperatures so `300 K <= 100 degC` reports positive margin.
+    let shift = if actual.absolute && bound.absolute {
+        273.15
     } else {
-        actual.value
+        0.0
     };
-    let b = if bound.absolute {
-        bound.value - 273.15
-    } else {
-        bound.value
-    };
+    let a = actual.value - shift;
+    let b = bound.value - shift;
     let signed_margin = match rel {
         manifold_math::Relation::Le | manifold_math::Relation::Lt => b - a,
         manifold_math::Relation::Ge | manifold_math::Relation::Gt => a - b,
         manifold_math::Relation::Assign => return None,
     };
     let denom = b.abs();
-    if denom < 1e-12 {
-        Some((signed_margin / (a.abs() + 1.0)) * 100.0)
-    } else {
+    if denom > 1e-30 {
         Some((signed_margin / denom) * 100.0)
+    } else {
+        // Bound is zero (e.g. `P_margin >= 0 W`): keep smooth monotonic scale across 0
+        // without collapsing microscale non-zero bounds.
+        Some((signed_margin / (a.abs() + 1.0)) * 100.0)
     }
 }
 
@@ -2922,8 +3413,8 @@ impl<'a> FastEvalContext<'a> {
         }
 
         for decl in state_decls {
+            let rate_name = format!("__rate_{}", decl.sym);
             if let Some(parsed) = ctx.preparsed_lines.get_mut(&decl.card_id) {
-                let rate_name = format!("__rate_{}", decl.sym);
                 let rate_expr = if !prev_vals.is_empty() {
                     let avail = available_prevs_for_card(&decl.card_id, prev_vals);
                     rewrite_prev_calls(&decl.rate_expr, &avail)
@@ -2942,6 +3433,10 @@ impl<'a> FastEvalContext<'a> {
                         params: None,
                     },
                 );
+            } else if let (Some(raw_lines), Some(rate_raw)) =
+                (ctx.raw_numbered_lines.get_mut(&decl.card_id), &decl.rate_raw)
+            {
+                raw_lines.push((rate_name.clone(), format!("{rate_name} = {rate_raw}")));
             }
         }
 
@@ -2988,15 +3483,22 @@ impl<'a> FastEvalContext<'a> {
             }
             let from_id = link.from.card_id();
             let to_id = link.to.card_id();
-            if model_card_ids.contains(from_id) && model_card_ids.contains(to_id) {
-                deps_of
-                    .entry(to_id.to_string())
-                    .or_default()
-                    .push(from_id.to_string());
-                incoming_links
-                    .entry(to_id.to_string())
-                    .or_default()
-                    .push(idx);
+            if model_card_ids.contains(to_id) {
+                if model_card_ids.contains(from_id) {
+                    deps_of
+                        .entry(to_id.to_string())
+                        .or_default()
+                        .push(from_id.to_string());
+                    incoming_links
+                        .entry(to_id.to_string())
+                        .or_default()
+                        .push(idx);
+                } else if get_card(from_id).is_some_and(|c| c.data.is_some()) {
+                    incoming_links
+                        .entry(to_id.to_string())
+                        .or_default()
+                        .push(idx);
+                }
             }
         }
 
@@ -3055,15 +3557,9 @@ impl<'a> FastEvalContext<'a> {
                 .filter(|(_, l)| !is_comment_or_blank(l))
                 .map(|(i, l)| (i.to_string(), l.clone()))
                 .collect();
-            let has_table_or_series = !parsed_tables.is_empty()
-                && numbered.iter().any(|(_, l)| {
-                    l.contains("lookup(")
-                        || l.contains("interp(")
-                        || l.contains("min(")
-                        || l.contains("max(")
-                        || l.contains("mean(")
-                        || l.contains("at(")
-                });
+            let has_table_or_series = numbered
+                .iter()
+                .any(|(_, l)| tables::line_mentions_table_or_series(l));
             if !has_table_or_series && !matches!(tab.fidelity, TabFidelity::Plugin { .. }) {
                 preparsed_lines.insert(cid.clone(), manifold_math::parse_lines(&numbered));
             } else {
@@ -3552,7 +4048,7 @@ impl<'a> FastEvalContext<'a> {
                                             && pq.absolute == cq.absolute
                                         {
                                             let diff = (cq.value - pq.value).abs();
-                                            let scale = cq.value.abs().max(1.0);
+                                            let scale = cq.value.abs().max(pq.value.abs()).max(1e-30);
                                             max_rel = max_rel.max(diff / scale);
                                             any = true;
                                         }
@@ -3628,6 +4124,7 @@ impl<'a> FastEvalContext<'a> {
         };
 
         let mut overrides: BTreeMap<String, Quantity> = BTreeMap::new();
+        let mut link_bound_symbols: BTreeSet<String> = BTreeSet::new();
 
         if let TabFidelity::Linked {
             card_id: linked_id,
@@ -3640,27 +4137,19 @@ impl<'a> FastEvalContext<'a> {
             }
         }
 
-        if let Some(refs) = self.tab_refs.get(cid) {
-            for (sym, &q) in &self.overlay.global_overrides {
-                if refs.contains(sym) {
-                    overrides.insert(sym.clone(), q);
-                }
-            }
-        }
-        if let Some(scoped) = self.overlay.scoped_overrides.get(cid) {
-            for (sym, &q) in scoped {
-                overrides.insert(sym.clone(), q);
-            }
-        }
-
+        // Incoming Flow Links BEFORE Case overrides (Local Literal < Flow Link < Case Override < Transient Scrub)
         let mut plugin_inputs: BTreeMap<String, Quantity> = BTreeMap::new();
         let mut bus_buckets: BTreeMap<String, Vec<Quantity>> = BTreeMap::new();
+        let mut card_series: BTreeMap<String, Value> = BTreeMap::new();
 
         if let Some(inc_indices) = self.incoming_links.get(cid) {
             for &l_idx in inc_indices {
                 let link = &self.eff_links[l_idx];
                 let from_cid = link.from.card_id();
-                if is_from_skipped(from_cid) {
+                if is_from_skipped(from_cid)
+                    || self.card(from_cid).is_some_and(|c| c.muted)
+                    || self.overlay.muted_cards.contains(from_cid)
+                {
                     continue;
                 }
                 let LinkAnchor::Symbol { symbol: src_sym, .. } = &link.from else {
@@ -3670,6 +4159,10 @@ impl<'a> FastEvalContext<'a> {
                     LinkAnchor::Symbol { symbol, .. } => symbol.as_str(),
                     _ => src_sym.as_str(),
                 };
+                if let Some(sv) = lookup_series(from_cid).and_then(|m| m.get(src_sym)) {
+                    card_series.insert(dst_sym.to_string(), sv.clone());
+                    continue;
+                }
                 let Some(qty) = lookup_vals(from_cid)
                     .and_then(|m| m.get(src_sym))
                     .copied()
@@ -3721,8 +4214,25 @@ impl<'a> FastEvalContext<'a> {
                 }
             }
             if ok {
+                link_bound_symbols.insert(dst_sym.clone());
                 overrides.insert(dst_sym.clone(), acc);
                 plugin_inputs.insert(dst_sym, acc);
+            }
+        }
+
+        // Case overrides take precedence over incoming Flow links
+        if let Some(refs) = self.tab_refs.get(cid) {
+            for (sym, &q) in &self.overlay.global_overrides {
+                if refs.contains(sym) || link_bound_symbols.contains(sym) {
+                    overrides.insert(sym.clone(), q);
+                    plugin_inputs.insert(sym.clone(), q);
+                }
+            }
+        }
+        if let Some(scoped) = self.overlay.scoped_overrides.get(cid) {
+            for (sym, &q) in scoped {
+                overrides.insert(sym.clone(), q);
+                plugin_inputs.insert(sym.clone(), q);
             }
         }
 
@@ -3733,11 +4243,60 @@ impl<'a> FastEvalContext<'a> {
             }
         }
 
+        let installed_count = card.count;
+        let active_count = self
+            .overlay
+            .active_counts
+            .get(cid)
+            .copied()
+            .or(card.active_count)
+            .unwrap_or(installed_count);
+
+        let (has_local_count, has_local_active_count) =
+            if let Some(preparsed) = self.preparsed_lines.get(cid) {
+                (
+                    preparsed.by_name.contains_key("count"),
+                    preparsed.by_name.contains_key("active_count"),
+                )
+            } else {
+                let mut lc = false;
+                let mut lac = false;
+                for line in &tab.lines {
+                    if let Ok(stmt) = parse_statement(line) {
+                        if stmt.relation == Relation::Assign && stmt.params.is_none() {
+                            if stmt.name == "count" {
+                                lc = true;
+                            } else if stmt.name == "active_count" {
+                                lac = true;
+                            }
+                        }
+                    }
+                }
+                (lc, lac)
+            };
+        let mut injected_count = false;
+        let mut injected_active_count = false;
+        if !has_local_count && !overrides.contains_key("count") {
+            overrides.insert("count".to_string(), Quantity::scalar(installed_count));
+            injected_count = true;
+        }
+        if !has_local_active_count && !overrides.contains_key("active_count") {
+            overrides.insert("active_count".to_string(), Quantity::scalar(active_count));
+            injected_active_count = true;
+        }
+
         let mut is_pending_plugin = false;
-        let mut card_series: BTreeMap<String, Value> = BTreeMap::new();
 
         if let TabFidelity::Plugin { plugin_id } = &tab.fidelity {
+            let refs = self.tab_refs.get(cid);
             for (sym, &q) in &overrides {
+                if (sym == "count" && injected_count && refs.is_none_or(|r| !r.contains("count")))
+                    || (sym == "active_count"
+                        && injected_active_count
+                        && refs.is_none_or(|r| !r.contains("active_count")))
+                {
+                    continue;
+                }
                 plugin_inputs.entry(sym.clone()).or_insert(q);
             }
             if let Some(lines) = self.raw_numbered_lines.get(cid) {
@@ -3774,14 +4333,16 @@ impl<'a> FastEvalContext<'a> {
             }
         }
 
-        let (solved_values, gates) = if is_pending_plugin {
+        let mut card_seed = 0x517cc1b727220a95u64;
+        for b in cid.as_bytes() {
+            card_seed = card_seed.wrapping_mul(31).wrapping_add(*b as u64);
+        }
+
+        let mut expanded_for_recheck: Option<Vec<(String, String)>> = None;
+        let (solved_values, mut gates) = if is_pending_plugin {
             (BTreeMap::new(), Vec::new())
         } else if let Some(preparsed) = self.preparsed_lines.get(cid) {
             let fast = if let Some((draw_idx, draw_count)) = draw_opt.filter(|(d, _)| *d > 0) {
-                let mut card_seed = 0x517cc1b727220a95u64;
-                for b in cid.as_bytes() {
-                    card_seed = card_seed.wrapping_mul(31).wrapping_add(*b as u64);
-                }
                 manifold_math::solve_parsed_fast_draw(
                     preparsed,
                     &overrides,
@@ -3812,24 +4373,31 @@ impl<'a> FastEvalContext<'a> {
             if let Some(own_tbl) = self.parsed_tables.get(cid) {
                 card_tables.insert("self".to_string(), own_tbl.clone());
                 card_tables.insert(cid.to_string(), own_tbl.clone());
+                card_tables.insert(card.name.clone(), own_tbl.clone());
             }
             if let Some(inc_indices) = self.incoming_links.get(cid) {
                 for &l_idx in inc_indices {
                     let link = &self.eff_links[l_idx];
                     let from_cid = link.from.card_id();
+                    let from_muted = if dirty_cards.is_none_or(|dc| dc.contains(from_cid)) {
+                        failed_cycle_cards.contains(from_cid) || muted_set.contains(from_cid)
+                    } else {
+                        self.base_failed_cycle_cards.contains(from_cid)
+                            || self.base_muted_set.contains(from_cid)
+                    };
+                    if from_muted
+                        || self.card(from_cid).is_some_and(|c| c.muted)
+                        || self.overlay.muted_cards.contains(from_cid)
+                    {
+                        continue;
+                    }
                     if let Some(tbl) = self.parsed_tables.get(from_cid) {
                         card_tables.insert(from_cid.to_string(), tbl.clone());
+                        if let Some(src_card) = self.card(from_cid) {
+                            card_tables.insert(src_card.name.clone(), tbl.clone());
+                        }
                         if let LinkAnchor::Symbol { symbol, .. } = &link.to {
                             card_tables.insert(symbol.clone(), tbl.clone());
-                        }
-                    }
-                    if let LinkAnchor::Symbol { symbol: src_sym, .. } = &link.from {
-                        let dst_sym = match &link.to {
-                            LinkAnchor::Symbol { symbol, .. } => symbol.as_str(),
-                            _ => src_sym.as_str(),
-                        };
-                        if let Some(sv) = lookup_series(from_cid).and_then(|m| m.get(src_sym)) {
-                            card_series.insert(dst_sym.to_string(), sv.clone());
                         }
                     }
                 }
@@ -3843,10 +4411,6 @@ impl<'a> FastEvalContext<'a> {
                 &mut overrides,
             );
             let solved = if let Some((draw_idx, draw_count)) = draw_opt.filter(|(d, _)| *d > 0) {
-                let mut card_seed = 0x517cc1b727220a95u64;
-                for b in cid.as_bytes() {
-                    card_seed = card_seed.wrapping_mul(31).wrapping_add(*b as u64);
-                }
                 solve_lines_draw(&expanded, &overrides, draw_idx, draw_count, card_seed)
             } else {
                 solve_lines(&expanded, &overrides)
@@ -3865,6 +4429,7 @@ impl<'a> FastEvalContext<'a> {
                 })
                 .collect();
             gs.sort_by_key(|g| g.line_index);
+            expanded_for_recheck = Some(expanded);
             (solved.values, gs)
         };
 
@@ -3872,16 +4437,8 @@ impl<'a> FastEvalContext<'a> {
         for (k, v) in solved_values {
             combined.insert(k, v);
         }
-        combined.retain(|k, _| !k.starts_with("__m_"));
 
-        let installed_count = card.count;
-        let active_count = self
-            .overlay
-            .active_counts
-            .get(cid)
-            .copied()
-            .or(card.active_count)
-            .unwrap_or(installed_count);
+        let mut any_scaled = false;
         for (sym, meta) in &model.symbols {
             let factor = match meta.scale_by {
                 MultiplicityScale::None => 1.0,
@@ -3892,9 +4449,96 @@ impl<'a> FastEvalContext<'a> {
                 if let Some(q) = combined.get_mut(sym) {
                     if !q.absolute {
                         q.value *= factor;
+                        any_scaled = true;
                     }
                 }
             }
+        }
+
+        // Re-evaluate inequality gates against scaled symbol values
+        if any_scaled && !gates.is_empty() {
+            if let Some(preparsed) = self.preparsed_lines.get(cid) {
+                let mut gate_parsed = manifold_math::ParsedLines::default();
+                for (id, stmt) in &preparsed.statements {
+                    if stmt.relation != Relation::Assign || stmt.params.is_some() {
+                        if stmt.params.is_some() {
+                            gate_parsed.by_name.insert(stmt.name.clone(), id.clone());
+                        }
+                        gate_parsed.statements.insert(id.clone(), stmt.clone());
+                    }
+                }
+                let re_fast = if let Some((draw_idx, draw_count)) = draw_opt.filter(|(d, _)| *d > 0)
+                {
+                    manifold_math::solve_parsed_fast_draw(
+                        &gate_parsed,
+                        &combined,
+                        draw_idx,
+                        draw_count,
+                        card_seed,
+                    )
+                } else {
+                    manifold_math::solve_parsed_fast(&gate_parsed, &combined)
+                };
+                gates = re_fast
+                    .constraints
+                    .into_iter()
+                    .map(|(line_id, rel, actual, bound, pass, raw)| FastGate {
+                        card_id: cid.to_string(),
+                        line_index: line_id.parse::<u32>().unwrap_or(0),
+                        raw,
+                        pass,
+                        margin_pct: compute_gate_margin_pct(rel, actual, bound),
+                        actual,
+                        bound,
+                    })
+                    .collect();
+                gates.sort_by_key(|g| g.line_index);
+            } else if let Some(expanded) = expanded_for_recheck {
+                let gate_ids: HashSet<u32> = gates.iter().map(|g| g.line_index).collect();
+                let gate_and_fn_lines: Vec<(String, String)> = expanded
+                    .into_iter()
+                    .filter(|(id, l)| {
+                        id.parse::<u32>().is_ok_and(|idx| gate_ids.contains(&idx))
+                            || l.trim_start().starts_with("fn ")
+                    })
+                    .collect();
+                if !gate_and_fn_lines.is_empty() {
+                    let re_solved =
+                        if let Some((draw_idx, draw_count)) = draw_opt.filter(|(d, _)| *d > 0) {
+                            solve_lines_draw(
+                                &gate_and_fn_lines,
+                                &combined,
+                                draw_idx,
+                                draw_count,
+                                card_seed,
+                            )
+                        } else {
+                            solve_lines(&gate_and_fn_lines, &combined)
+                        };
+                    gates = re_solved
+                        .constraints
+                        .into_iter()
+                        .map(|(line_id, c)| FastGate {
+                            card_id: cid.to_string(),
+                            line_index: line_id.parse::<u32>().unwrap_or(0),
+                            raw: c.raw,
+                            pass: c.pass,
+                            margin_pct: compute_gate_margin_pct(c.relation, c.actual, c.bound),
+                            actual: c.actual,
+                            bound: c.bound,
+                        })
+                        .collect();
+                    gates.sort_by_key(|g| g.line_index);
+                }
+            }
+        }
+
+        combined.retain(|k, _| !k.starts_with("__m_"));
+        if injected_count && !model.symbols.contains_key("count") {
+            combined.remove("count");
+        }
+        if injected_active_count && !model.symbols.contains_key("active_count") {
+            combined.remove("active_count");
         }
 
         raw_card_values.insert(cid.to_string(), combined);
@@ -3979,7 +4623,12 @@ pub fn evaluate_compare_matrix(
 
     for case in &cases_to_compare {
         let stack = vec![case.id.clone()];
-        let ev = evaluate_core(doc, &stack, None, plugins, 0, 1);
+        let ev = match &case.kind {
+            CaseKind::Sequence { steps } if !steps.is_empty() => {
+                evaluate_sequence(doc, &stack, steps, plugins)
+            }
+            _ => evaluate_core(doc, &stack, None, plugins, 0, 1),
+        };
         columns.push(CompareColumn {
             case_id: case.id.clone(),
             name: case.name.clone(),
@@ -3989,7 +4638,8 @@ pub fn evaluate_compare_matrix(
         per_col_vals.push(ev.raw_card_values);
     }
 
-    // Gather symbols with explicit rollup or marked outputs
+    // Gather symbols with explicit SymbolMeta, or fall back to derived/gated evaluated symbols
+    // on cards where `model.symbols` is empty (blank-canvas workspaces!).
     struct SymRef {
         card_id: String,
         card_name: String,
@@ -3997,14 +4647,83 @@ pub fn evaluate_compare_matrix(
         rollup: Option<RollupKind>,
     }
     let mut sym_refs = Vec::new();
+    let empty_overlay = merge_cases(doc, &[]);
     for (cid, card) in &doc.cards {
-        if let Some(model) = &card.model {
+        if card.muted {
+            continue;
+        }
+        let Some(model) = &card.model else {
+            continue;
+        };
+        if !model.symbols.is_empty() {
             for (sym, meta) in &model.symbols {
                 sym_refs.push(SymRef {
                     card_id: cid.clone(),
                     card_name: card.name.clone(),
                     symbol: sym.clone(),
                     rollup: meta.rollup,
+                });
+            }
+        } else {
+            let mut literal_syms: HashSet<String> = HashSet::new();
+            let mut derived_or_gated: BTreeSet<String> = BTreeSet::new();
+            if let Some((_, tab)) = active_tab_for_card(card, &empty_overlay) {
+                for line in &tab.lines {
+                    if let Ok(stmt) = parse_statement(line) {
+                        if stmt.params.is_some() {
+                            continue;
+                        }
+                        if stmt.relation != Relation::Assign {
+                            derived_or_gated.insert(stmt.name);
+                        } else if manifold_math::is_quantity_literal(&stmt.expression) {
+                            literal_syms.insert(stmt.name);
+                        } else {
+                            derived_or_gated.insert(stmt.name);
+                        }
+                    }
+                }
+            }
+            // Include derived/gated symbols plus any sequence-synthesized integrated symbols
+            let mut evaluated_syms: BTreeSet<String> = BTreeSet::new();
+            for col in &per_col_vals {
+                if let Some(m) = col.get(cid) {
+                    for sym in m.keys() {
+                        evaluated_syms.insert(sym.clone());
+                    }
+                }
+            }
+            for sym in &evaluated_syms {
+                if derived_or_gated.contains(sym) || !literal_syms.contains(sym) {
+                    sym_refs.push(SymRef {
+                        card_id: cid.clone(),
+                        card_name: card.name.clone(),
+                        symbol: sym.clone(),
+                        rollup: None,
+                    });
+                }
+            }
+        }
+    }
+    // If every card had only pure literal equations and no explicit SymbolMeta, still surface them
+    if sym_refs.is_empty() {
+        for (cid, card) in &doc.cards {
+            if card.muted || card.model.is_none() {
+                continue;
+            }
+            let mut syms: BTreeSet<String> = BTreeSet::new();
+            for col in &per_col_vals {
+                if let Some(m) = col.get(cid) {
+                    for sym in m.keys() {
+                        syms.insert(sym.clone());
+                    }
+                }
+            }
+            for sym in syms {
+                sym_refs.push(SymRef {
+                    card_id: cid.clone(),
+                    card_name: card.name.clone(),
+                    symbol: sym,
+                    rollup: None,
                 });
             }
         }
@@ -4048,9 +4767,27 @@ pub fn evaluate_compare_matrix(
                         (RollupKind::Sum, None) => q,
                         (RollupKind::Sum, Some(prev)) => prev.checked_add(q).unwrap_or(prev),
                         (RollupKind::Max, None) => q,
-                        (RollupKind::Max, Some(prev)) => if q.value > prev.value { q } else { prev },
+                        (RollupKind::Max, Some(prev)) => {
+                            if prev.dimension.same(q.dimension)
+                                && prev.absolute == q.absolute
+                                && q.value > prev.value
+                            {
+                                q
+                            } else {
+                                prev
+                            }
+                        }
                         (RollupKind::Min, None) => q,
-                        (RollupKind::Min, Some(prev)) => if q.value < prev.value { q } else { prev },
+                        (RollupKind::Min, Some(prev)) => {
+                            if prev.dimension.same(q.dimension)
+                                && prev.absolute == q.absolute
+                                && q.value < prev.value
+                            {
+                                q
+                            } else {
+                                prev
+                            }
+                        }
                     });
                 }
             }
@@ -4353,7 +5090,8 @@ mod tests {
         //    Meanwhile installed mass stays 4*1500 + 450 = 6450 kg!
         let snap_night = evaluate_document(engine.document(), Some(&["night-n1".into()]));
         assert_eq!(snap_night.passing_gates, 0);
-        assert_eq!(snap_night.cards["fsp"].symbols["mass"].formatted, "6 Mg");
+        // fsp.mass explicitly declares SymbolMeta.unit = Some("kg"), so display_in_unit renders "6000 kg"!
+        assert_eq!(snap_night.cards["fsp"].symbols["mass"].formatted, "6000 kg");
 
         // Compare Matrix shows Total mass = 6.45 Mg in both cases!
         let mass_row = snap_day
@@ -5380,6 +6118,841 @@ mod tests {
         assert!(
             new_p_total > base_p_total + 100.0,
             "expected perturbed s00_c09.p_total ({new_p_total}) > baseline ({base_p_total}) + 100"
+        );
+    }
+
+    #[test]
+    fn display_unit_control_honors_symbol_meta_unit_and_falls_back_on_mismatch() {
+        let mut engine = GraphEngine::new("display-units");
+        let mut syms = BTreeMap::new();
+        for (sym, unit) in [
+            ("torque", "Nm"),
+            ("speed", "rpm"),
+            ("press", "psi"),
+            ("energy", "kWh"),
+            ("temp", "degC"),
+            ("gap", "mm"),
+            ("bad_unit", "kg"),
+        ] {
+            syms.insert(
+                sym.to_string(),
+                SymbolMeta {
+                    unit: Some(unit.to_string()),
+                    ..Default::default()
+                },
+            );
+        }
+        let c = card(
+            "motor",
+            "Drive Motor",
+            vec![
+                "torque = 45 N*m",
+                "speed = 1500 rpm",
+                "press = 101325 Pa",
+                "energy = 7.2 MJ",
+                "temp = 35 °C",
+                "gap = 0.0025 m",
+                "bad_unit = 12 W",
+            ],
+            syms,
+        );
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![Command::AddCard { card: c, alias: None }],
+            })
+            .unwrap();
+
+        let snap = evaluate_active(engine.document(), None, &PluginResultStore::new());
+        let ce = &snap.cards["motor"];
+        assert_eq!(ce.symbols["torque"].formatted, "45 Nm");
+        assert_eq!(ce.symbols["speed"].formatted, "1500 rpm");
+        assert!(ce.symbols["press"].formatted.ends_with(" psi"), "got {}", ce.symbols["press"].formatted);
+        assert_eq!(ce.symbols["energy"].formatted, "2 kWh");
+        assert_eq!(ce.symbols["temp"].formatted, "35 °C");
+        assert_eq!(ce.symbols["gap"].formatted, "2.5 mm");
+        // Incompatible SymbolMeta.unit falls back to display() and records an error
+        assert_eq!(ce.symbols["bad_unit"].formatted, "12 W");
+        assert!(ce.symbols["bad_unit"].error.is_some());
+    }
+
+    #[test]
+    fn ensemble_fail_prob_excludes_nominal_and_3sigma_corners() {
+        let mut engine = GraphEngine::new("fail-prob-lhs");
+        // x = 10 ± 3 W -> 1σ = 1 W, Draw 2 (+3σ) = 13 W > 12.9 W (fails corner!),
+        // while all 61 genuine LHS normal draws lie well below 12.9 W (~2.9σ -> 0/61 fails).
+        let c = card(
+            "c1",
+            "Tight Margin",
+            vec!["x = 10 ± 3 W", "x <= 12.9 W"],
+            BTreeMap::new(),
+        );
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![Command::AddCard { card: c, alias: None }],
+            })
+            .unwrap();
+        let snap = evaluate_active(engine.document(), None, &PluginResultStore::new());
+        let fp = snap.cards["c1"].gates[0].fail_prob;
+        assert!(
+            fp < 1e-12,
+            "Draw 2 (+3σ corner) must NOT pollute fail_prob denominator/numerator; got {fp}"
+        );
+    }
+
+    #[test]
+    fn override_precedence_flow_link_overridden_by_case_and_transient() {
+        let mut engine = GraphEngine::new("override-prec");
+        let src = card("src", "Source", vec!["P_out = 100 W"], BTreeMap::new());
+        let dst = card(
+            "dst",
+            "Load",
+            vec!["P_in = 10 W", "P_double = P_in * 2"],
+            BTreeMap::new(),
+        );
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![
+                    Command::AddCard { card: src, alias: None },
+                    Command::AddCard { card: dst, alias: None },
+                    Command::AddLink {
+                        link: Link {
+                            id: "l1".into(),
+                            from: LinkAnchor::Symbol {
+                                card_id: "src".into(),
+                                symbol: "P_out".into(),
+                            },
+                            to: LinkAnchor::Symbol {
+                                card_id: "dst".into(),
+                                symbol: "P_in".into(),
+                            },
+                            kind: LinkKind::Flow { label: None },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "override-link".into(),
+                            name: "Override Linked Input".into(),
+                            status: CaseStatus::Draft,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: BTreeMap::from([("dst.P_in".into(), "250 W".into())]),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::new(),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                ],
+            })
+            .unwrap();
+
+        let plugins = PluginResultStore::new();
+        // 1. Baseline: Flow Link (100 W) beats Local Literal (10 W)
+        let s0 = evaluate_active(engine.document(), None, &plugins);
+        let Value::Scalar { value: v0, .. } = s0.cards["dst"].symbols["P_double"].value else {
+            panic!("expected scalar");
+        };
+        assert!((v0 - 200.0).abs() < 1e-9);
+
+        // 2. Active Case: Case Override (250 W) beats Flow Link (100 W)!
+        let s1 = evaluate_active(engine.document(), Some(&["override-link".into()]), &plugins);
+        let Value::Scalar { value: v1, .. } = s1.cards["dst"].symbols["P_double"].value else {
+            panic!("expected scalar");
+        };
+        assert!((v1 - 500.0).abs() < 1e-9, "expected Case override 500 W, got {v1}");
+        assert!(s1.cards["dst"].bound_symbols.contains(&"P_in".to_string()));
+
+        // 3. Transient Scrub (400 W) beats Case Override (250 W)!
+        let mut tr = BTreeMap::new();
+        tr.insert(
+            "dst".to_string(),
+            BTreeMap::from([("P_in".to_string(), Quantity::new(400.0, Dimension::POWER))]),
+        );
+        let s2 = evaluate_with_overrides(
+            engine.document(),
+            Some(&["override-link".into()]),
+            &tr,
+            &plugins,
+        );
+        let Value::Scalar { value: v2, .. } = s2.cards["dst"].symbols["P_double"].value else {
+            panic!("expected scalar");
+        };
+        assert!((v2 - 800.0).abs() < 1e-9, "expected Transient override 800 W, got {v2}");
+    }
+
+    #[test]
+    fn bus_aggregation_errors_mark_offending_links_instead_of_silent_drop() {
+        let mut engine = GraphEngine::new("bus-err");
+        let a = card("a", "Sensor A", vec!["T = 25 °C", "X = 10 W"], BTreeMap::new());
+        let b = card("b", "Sensor B", vec!["T = 40 °C", "X = 5 kg"], BTreeMap::new());
+        let dst = card("dst", "Mixer", vec!["Y = T_bus", "Z = X_bus"], BTreeMap::new());
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![
+                    Command::AddCard { card: a, alias: None },
+                    Command::AddCard { card: b, alias: None },
+                    Command::AddCard { card: dst, alias: None },
+                    Command::AddLink {
+                        link: Link {
+                            id: "l-t1".into(),
+                            from: LinkAnchor::Symbol { card_id: "a".into(), symbol: "T".into() },
+                            to: LinkAnchor::Symbol { card_id: "dst".into(), symbol: "T_bus".into() },
+                            kind: LinkKind::Flow { label: None },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                    Command::AddLink {
+                        link: Link {
+                            id: "l-t2".into(),
+                            from: LinkAnchor::Symbol { card_id: "b".into(), symbol: "T".into() },
+                            to: LinkAnchor::Symbol { card_id: "dst".into(), symbol: "T_bus".into() },
+                            kind: LinkKind::Flow { label: None },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                    Command::AddLink {
+                        link: Link {
+                            id: "l-x1".into(),
+                            from: LinkAnchor::Symbol { card_id: "a".into(), symbol: "X".into() },
+                            to: LinkAnchor::Symbol { card_id: "dst".into(), symbol: "X_bus".into() },
+                            kind: LinkKind::Flow { label: None },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                    Command::AddLink {
+                        link: Link {
+                            id: "l-x2".into(),
+                            from: LinkAnchor::Symbol { card_id: "b".into(), symbol: "X".into() },
+                            to: LinkAnchor::Symbol { card_id: "dst".into(), symbol: "X_bus".into() },
+                            kind: LinkKind::Flow { label: None },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                ],
+            })
+            .unwrap();
+
+        let snap = evaluate_active(engine.document(), None, &PluginResultStore::new());
+        for lid in ["l-t1", "l-t2", "l-x1", "l-x2"] {
+            let le = snap.links.iter().find(|l| l.link_id == lid).unwrap();
+            assert_eq!(
+                le.status,
+                LinkStatus::Error,
+                "expected LinkStatus::Error on bus conflict link {lid}, got {le:?}"
+            );
+            assert!(le.message.is_some());
+        }
+    }
+
+    #[test]
+    fn multiplicity_builtin_count_active_count_and_scaled_local_gate() {
+        let mut engine = GraphEngine::new("mult-local-gate");
+        let mut syms = BTreeMap::new();
+        syms.insert(
+            "P_out".into(),
+            SymbolMeta {
+                scale_by: MultiplicityScale::ActiveCount,
+                ..Default::default()
+            },
+        );
+        let mut c = card(
+            "gen",
+            "Reactor Bank",
+            vec![
+                "P_out = 10 kW",
+                "m_unit = 5 kg",
+                "m_tot = m_unit * count",
+                "P_check = 10 kW * active_count",
+                "P_out <= 35 kW",
+            ],
+            syms,
+        );
+        c.count = 4.0;
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![
+                    Command::AddCard { card: c, alias: None },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "n1".into(),
+                            name: "N-1".into(),
+                            status: CaseStatus::Draft,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: BTreeMap::new(),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::from([("gen".into(), 3.0)]),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                ],
+            })
+            .unwrap();
+
+        let plugins = PluginResultStore::new();
+        // Nominal 4x: P_out = 40 kW -> P_out <= 35 kW MUST FAIL (not false PASS against 10 kW!)
+        let s4 = evaluate_active(engine.document(), None, &plugins);
+        assert_eq!(s4.passing_gates, 0);
+        assert!(!s4.cards["gen"].gates[0].pass);
+        assert!(!s4.cards["gen"].symbols.contains_key("count"));
+        assert!(!s4.cards["gen"].symbols.contains_key("active_count"));
+        let Value::Scalar { value: m_tot, .. } = s4.cards["gen"].symbols["m_tot"].value else {
+            panic!("expected scalar m_tot");
+        };
+        assert!((m_tot - 20.0).abs() < 1e-9);
+        let Value::Scalar { value: p_chk, .. } = s4.cards["gen"].symbols["P_check"].value else {
+            panic!("expected scalar P_check");
+        };
+        assert!((p_chk - 40_000.0).abs() < 1e-6);
+
+        // FastEvalContext matches 100%!
+        let fast4 = FastEvalContext::new(engine.document(), &[], &plugins);
+        assert_eq!(fast4.eval_fast(None).passing_gates, 0);
+
+        // N-1 (3x): P_out = 30 kW <= 35 kW -> PASS; m_tot stays 20 kg, P_check becomes 30 kW!
+        let s3 = evaluate_active(engine.document(), Some(&["n1".into()]), &plugins);
+        assert_eq!(s3.passing_gates, 1);
+        assert!(s3.cards["gen"].gates[0].pass);
+        let Value::Scalar { value: p_chk3, .. } = s3.cards["gen"].symbols["P_check"].value else {
+            panic!("expected scalar P_check");
+        };
+        assert!((p_chk3 - 30_000.0).abs() < 1e-6);
+        let fast3 = FastEvalContext::new(engine.document(), &["n1".into()], &plugins);
+        assert_eq!(fast3.eval_fast(None).passing_gates, 1);
+    }
+
+    #[test]
+    fn pure_data_layer_card_links_to_model_card_by_card_name_and_fast_eval_series_without_csv() {
+        let mut engine = GraphEngine::new("pure-data-link");
+        let data_card = Card {
+            id: "c-data".into(),
+            parent_id: None,
+            name: "Power Stage Catalog".into(),
+            revision: 0,
+            bounds: Rect { x: 0.0, y: 0.0, width: 240.0, height: 140.0 },
+            planes: default_planes(),
+            tags: vec![],
+            muted: false,
+            count: 1.0,
+            active_count: None,
+            visual: None,
+            model: None,
+            data: Some(manifold_protocol::DataLayer {
+                asset: String::new(),
+                columns: vec![],
+                inline_csv: Some(
+                    "part,R_ds (mOhm),T (°C),I (A),loss (W)\nSiC-1,12,25,10,5\nSiC-2,24,75,20,25\n"
+                        .to_string(),
+                ),
+                key_column: Some("part".to_string()),
+            }),
+            markup: vec![],
+            metadata: BTreeMap::new(),
+        };
+        let stage = card(
+            "stage",
+            "Inverter",
+            vec![
+                "R = lookup(\"Power Stage Catalog\", \"SiC-1\", \"R_ds\")",
+                "I = 50 A",
+                "P = I^2 * R",
+            ],
+            BTreeMap::new(),
+        );
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![
+                    Command::AddCard { card: data_card, alias: None },
+                    Command::AddCard { card: stage, alias: None },
+                    Command::AddLink {
+                        link: Link {
+                            id: "l-cat".into(),
+                            from: LinkAnchor::Card { card_id: "c-data".into() },
+                            to: LinkAnchor::Card { card_id: "stage".into() },
+                            kind: LinkKind::Flow { label: None },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                ],
+            })
+            .unwrap();
+
+        let plugins = PluginResultStore::new();
+        let snap = evaluate_active(engine.document(), None, &plugins);
+        let le = snap.links.iter().find(|l| l.link_id == "l-cat").unwrap();
+        assert_eq!(le.status, LinkStatus::Ok, "pure DataLayer link failed: {le:?}");
+        assert!(snap.cards["stage"].errors.is_empty(), "{:?}", snap.cards["stage"].errors);
+        let Value::Scalar { value: p, .. } = snap.cards["stage"].symbols["P"].value else {
+            panic!("expected scalar P");
+        };
+        // 50^2 * 0.012 = 30 W
+        assert!((p - 30.0).abs() < 1e-9, "expected 30 W, got {p}");
+
+        // FastEvalContext also resolves the pure DataLayer table by card.name!
+        let fast = FastEvalContext::new(engine.document(), &[], &plugins);
+        let fev = fast.eval_fast(None);
+        assert!((fev.raw_card_values["stage"]["P"].value - 30.0).abs() < 1e-9);
+
+        // Now verify FastEvalContext expands AxisSeries reducers even when NO CSV tables exist!
+        let mut eng2 = GraphEngine::new("series-no-csv");
+        let plugin_card = Card {
+            id: "plug".into(),
+            parent_id: None,
+            name: "Plugin".into(),
+            revision: 0,
+            bounds: Rect { x: 0.0, y: 0.0, width: 220.0, height: 120.0 },
+            planes: default_planes(),
+            tags: vec![],
+            muted: false,
+            count: 1.0,
+            active_count: None,
+            visual: None,
+            model: Some(ModelLayer {
+                tabs: vec![Tab {
+                    id: "t1".into(),
+                    name: "Sim".into(),
+                    fidelity: TabFidelity::Plugin { plugin_id: "sim".into() },
+                    lines: vec!["x = 1".into()],
+                    note: None,
+                }],
+                active_tab: "t1".into(),
+                symbols: BTreeMap::new(),
+                iterative: false,
+            }),
+            data: None,
+            markup: vec![],
+            metadata: BTreeMap::new(),
+        };
+        let consumer = card(
+            "cons",
+            "Consumer",
+            vec!["T_peak = max(T_curve)", "T_peak <= 100 °C"],
+            BTreeMap::new(),
+        );
+        eng2.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: None,
+            commands: vec![
+                Command::AddCard { card: plugin_card, alias: None },
+                Command::AddCard { card: consumer, alias: None },
+                Command::AddLink {
+                    link: Link {
+                        id: "l-s".into(),
+                        from: LinkAnchor::Symbol { card_id: "plug".into(), symbol: "T_curve".into() },
+                        to: LinkAnchor::Symbol { card_id: "cons".into(), symbol: "T_curve".into() },
+                        kind: LinkKind::Flow { label: None },
+                        muted: false,
+                        waypoints: vec![],
+                    },
+                    alias: None,
+                },
+            ],
+        })
+        .unwrap();
+        let mut pstore = PluginResultStore::new();
+        let resolved = resolve_plugin_card_inputs(eng2.document(), "plug", None, &pstore).unwrap();
+        pstore.insert(
+            resolved.input_hash,
+            PluginEvalResponse {
+                outputs: BTreeMap::from([(
+                    "T_curve".into(),
+                    Value::AxisSeries {
+                        axis: "t".into(),
+                        x_unit: Some("s".into()),
+                        x_values: vec![0.0, 10.0],
+                        values: vec![40.0, 85.0],
+                        unit: "°C".into(),
+                        label: None,
+                    },
+                )]),
+                artifacts: vec![],
+                warnings: vec![],
+            },
+        );
+        let fast2 = FastEvalContext::new(eng2.document(), &eng2.document().active_cases, &pstore);
+        let fev2 = fast2.eval_fast(None);
+        assert!(
+            (fev2.raw_card_values["cons"]["T_peak"].value - (273.15 + 85.0)).abs() < 1e-9,
+            "FastEvalContext must expand AxisSeries max() even with zero CSV tables!"
+        );
+        assert_eq!(fev2.passing_gates, 1);
+    }
+
+    #[test]
+    fn microscale_scc_converges_accurately_and_tiny_gate_margin_no_collapse() {
+        // Coupled iterative loop at 1e-9 scale:
+        // a = 1e-9 + 0.5 * b, b = 1e-9 + 0.5 * a -> exact fixed point a = b = 2e-9!
+        // Previously max(1.0) stopped at iter 1 with a ≈ 1.5e-9 (25% error)!
+        let mut engine = GraphEngine::new("micro-scc");
+        let mut ca = card("a", "Micro A", vec!["b = 0", "a = 1e-9 + 0.5 * b"], BTreeMap::new());
+        ca.model.as_mut().unwrap().iterative = true;
+        let mut cb = card(
+            "b",
+            "Micro B",
+            vec![
+                "a = 0",
+                "b = 1e-9 + 0.5 * a",
+                "I_leak = 0.8e-13 A",
+                "I_leak <= 1e-13 A",
+            ],
+            BTreeMap::new(),
+        );
+        cb.model.as_mut().unwrap().iterative = true;
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![
+                    Command::AddCard { card: ca, alias: None },
+                    Command::AddCard { card: cb, alias: None },
+                    Command::AddLink {
+                        link: Link {
+                            id: "l1".into(),
+                            from: LinkAnchor::Symbol { card_id: "a".into(), symbol: "a".into() },
+                            to: LinkAnchor::Symbol { card_id: "b".into(), symbol: "a".into() },
+                            kind: LinkKind::Flow { label: None },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                    Command::AddLink {
+                        link: Link {
+                            id: "l2".into(),
+                            from: LinkAnchor::Symbol { card_id: "b".into(), symbol: "b".into() },
+                            to: LinkAnchor::Symbol { card_id: "a".into(), symbol: "b".into() },
+                            kind: LinkKind::Flow { label: None },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                ],
+            })
+            .unwrap();
+
+        let snap = evaluate_active(engine.document(), None, &PluginResultStore::new());
+        let Value::Scalar { value: va, .. } = snap.cards["a"].symbols["a"].value else {
+            panic!("expected scalar a");
+        };
+        assert!(
+            ((va - 2e-9) / 2e-9).abs() < 1e-5,
+            "microscale SCC failed to converge accurately: expected 2e-9, got {va:e}"
+        );
+        let m = snap.cards["b"].gates[0].margin_pct.unwrap();
+        assert!(
+            (m - 20.0).abs() < 1e-6,
+            "tiny 1e-13 gate margin collapsed: expected 20.0%, got {m}"
+        );
+    }
+
+    #[test]
+    fn rk4_divergent_ode_sets_card_status_error_and_sequence_step_and_compare_matrix() {
+        // 1. Divergent stiff/explosive ODE must record CardStatus::Error instead of freezing!
+        let mut div_eng = GraphEngine::new("rk4-diverge");
+        let blowup = card(
+            "ode",
+            "Explosive ODE",
+            vec!["x = state(1, 1e12 * x^2 / (1 s))"],
+            BTreeMap::new(),
+        );
+        div_eng
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![
+                    Command::AddCard { card: blowup, alias: None },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "run".into(),
+                            name: "Run".into(),
+                            status: CaseStatus::Draft,
+                            author: None,
+                            kind: CaseKind::Sequence {
+                                steps: vec![SequenceStep {
+                                    case_id: "nominal".into(),
+                                    duration_s: 10.0,
+                                    label: Some("Run".into()),
+                                }],
+                            },
+                            overrides: BTreeMap::new(),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::new(),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                ],
+            })
+            .unwrap();
+        let div_snap = evaluate_active(
+            div_eng.document(),
+            Some(&["run".into()]),
+            &PluginResultStore::new(),
+        );
+        assert!(
+            matches!(
+                &div_snap.cards["ode"].status,
+                CardStatus::Error { message } if message.contains("Transient ODE diverged")
+            ),
+            "expected CardStatus::Error for diverged RK4 ODE, got {:?}",
+            div_snap.cards["ode"].status
+        );
+
+        // 2. Non-stateful sequence: Step 0 FAILS, Step 1 PASSES -> full sequence recomputes
+        //    passing_gates == 0 & slack_ratio < 0; evaluate_sequence_step inspects each step;
+        //    evaluate_compare_matrix evaluates Sequence cases & blank-canvas cards!
+        let mut eng = GraphEngine::new("seq-step-compare");
+        let c = card(
+            "pwr",
+            "Power Node",
+            vec![
+                "P_in = 20 W",
+                "P_load = 30 W",
+                "P_net = P_in - P_load",
+                "P_in >= P_load",
+            ],
+            BTreeMap::new(), // blank-canvas: empty model.symbols!
+        );
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: None,
+            commands: vec![
+                Command::AddCard { card: c, alias: None },
+                Command::UpsertCase {
+                    case: Case {
+                        id: "boost".into(),
+                        name: "Boost".into(),
+                        status: CaseStatus::Draft,
+                        author: None,
+                        kind: CaseKind::Overlay,
+                        overrides: BTreeMap::from([("pwr.P_in".into(), "50 W".into())]),
+                        tab_selections: BTreeMap::new(),
+                        muted_cards: vec![],
+                        active_counts: BTreeMap::new(),
+                        added_cards: vec![],
+                        added_links: vec![],
+                    },
+                },
+                Command::UpsertCase {
+                    case: Case {
+                        id: "mission".into(),
+                        name: "Mission Seq".into(),
+                        status: CaseStatus::Draft,
+                        author: None,
+                        kind: CaseKind::Sequence {
+                            steps: vec![
+                                SequenceStep {
+                                    case_id: "nominal".into(),
+                                    duration_s: 10.0, // -10 W * 10 s = -100 J, FAILS gate
+                                    label: Some("Dip".into()),
+                                },
+                                SequenceStep {
+                                    case_id: "boost".into(),
+                                    duration_s: 10.0, // +20 W * 10 s = +200 J (net +100 J), PASSES gate
+                                    label: Some("Recover".into()),
+                                },
+                            ],
+                        },
+                        overrides: BTreeMap::new(),
+                        tab_selections: BTreeMap::new(),
+                        muted_cards: vec![],
+                        active_counts: BTreeMap::new(),
+                        added_cards: vec![],
+                        added_links: vec![],
+                    },
+                },
+            ],
+        })
+        .unwrap();
+
+        let plugins = PluginResultStore::new();
+        let full_seq = evaluate_active(eng.document(), Some(&["mission".into()]), &plugins);
+        assert_eq!(full_seq.passing_gates, 0, "Step 0 gate failure must update passing_gates!");
+        assert!(full_seq.cards["pwr"].telemetry.slack_ratio.unwrap() < 0.0);
+
+        let step0 = evaluate_sequence_step(eng.document(), "mission", 0, &plugins);
+        assert_eq!(step0.passing_gates, 0);
+        let Value::Scalar { value: e0, .. } = step0.cards["pwr"].symbols["E_net"].value else {
+            panic!("expected E_net");
+        };
+        assert!((e0 - (-100.0)).abs() < 1e-9);
+
+        let step1 = evaluate_sequence_step(eng.document(), "mission", 1, &plugins);
+        assert_eq!(step1.passing_gates, 1);
+        let Value::Scalar { value: e1, .. } = step1.cards["pwr"].symbols["E_net"].value else {
+            panic!("expected E_net");
+        };
+        assert!((e1 - 100.0).abs() < 1e-9);
+
+        // Compare Matrix: blank-canvas fallback produces rows AND evaluates Sequence column via evaluate_sequence!
+        let cmp = evaluate_compare_matrix(eng.document(), None, &plugins);
+        assert!(!cmp.rows.is_empty(), "blank-canvas Compare Matrix must not be empty");
+        assert!(cmp.rows.iter().any(|r| r.label.contains("P_net")));
+        let seq_col_idx = cmp
+            .columns
+            .iter()
+            .position(|col| col.case_id == "mission")
+            .expect("mission column");
+        assert_eq!(cmp.columns[seq_col_idx].passing_gates, 0);
+        let e_net_row = cmp
+            .rows
+            .iter()
+            .find(|r| r.label.contains("E_net"))
+            .expect("E_net row from sequence column");
+        assert!((e_net_row.cells[seq_col_idx].value.unwrap() - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn prepare_edit_warns_on_sacred_symbol_and_surfaces_symbol_card_pending_plugin_issues() {
+        let mut engine = GraphEngine::new("prepare-edit-diag");
+        let mut syms = BTreeMap::new();
+        syms.insert(
+            "V_bus".into(),
+            SymbolMeta {
+                unit: Some("V".into()),
+                lock: SymbolLock::Sacred,
+                ..Default::default()
+            },
+        );
+        syms.insert(
+            "I_max".into(),
+            SymbolMeta {
+                unit: Some("A".into()),
+                ..Default::default()
+            },
+        );
+        let c = card(
+            "bus",
+            "Bus Spec",
+            vec!["V_bus = 28 V", "I_max = 10 A"],
+            syms,
+        );
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: None,
+                commands: vec![Command::AddCard { card: c, alias: None }],
+            })
+            .unwrap();
+
+        // Propose modifying Sacred V_bus, introducing a unit mismatch on I_max, AND adding a PendingPlugin card
+        let plug = Card {
+            id: "sim".into(),
+            parent_id: None,
+            name: "FEA".into(),
+            revision: 0,
+            bounds: Rect { x: 0.0, y: 0.0, width: 220.0, height: 120.0 },
+            planes: default_planes(),
+            tags: vec![],
+            muted: false,
+            count: 1.0,
+            active_count: None,
+            visual: None,
+            model: Some(ModelLayer {
+                tabs: vec![Tab {
+                    id: "t1".into(),
+                    name: "FEA".into(),
+                    fidelity: TabFidelity::Plugin { plugin_id: "fea-solver".into() },
+                    lines: vec!["F = 100 N".into()],
+                    note: None,
+                }],
+                active_tab: "t1".into(),
+                symbols: BTreeMap::new(),
+                iterative: false,
+            }),
+            data: None,
+            markup: vec![],
+            metadata: BTreeMap::new(),
+        };
+        let prop = prepare_edit(
+            &engine,
+            &CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Edit sacred + unit mismatch + plugin".into()),
+                commands: vec![
+                    Command::PatchTabLines {
+                        card_id: "bus".into(),
+                        tab_id: "default".into(),
+                        lines: vec!["V_bus = 48 V".into(), "I_max = 10 kg".into()],
+                    },
+                    Command::AddCard { card: plug, alias: None },
+                ],
+            },
+        );
+        assert!(prop.can_apply);
+        assert!(
+            prop.issues.iter().any(|i| i.code == "sacred_symbol_modified"),
+            "missing sacred_symbol_modified issue: {:?}",
+            prop.issues
+        );
+        assert!(
+            prop.issues.iter().any(|i| i.code == "symbol_unit_error"),
+            "missing symbol_unit_error issue: {:?}",
+            prop.issues
+        );
+        assert!(
+            prop.issues.iter().any(|i| i.code == "pending_plugin"),
+            "missing pending_plugin issue: {:?}",
+            prop.issues
+        );
+
+        // Staging an inactive Case that overrides Sacred V_bus ALSO emits sacred_symbol_modified!
+        let prop_case = prepare_edit(
+            &engine,
+            &CommandBatch {
+                expected_revision: engine.revision(),
+                summary: None,
+                commands: vec![Command::UpsertCase {
+                    case: Case {
+                        id: "bad-case".into(),
+                        name: "Bad Case".into(),
+                        status: CaseStatus::Draft,
+                        author: None,
+                        kind: CaseKind::Overlay,
+                        overrides: BTreeMap::from([("bus.V_bus".into(), "12 V".into())]),
+                        tab_selections: BTreeMap::new(),
+                        muted_cards: vec![],
+                        active_counts: BTreeMap::new(),
+                        added_cards: vec![],
+                        added_links: vec![],
+                    },
+                }],
+            },
+        );
+        assert!(
+            prop_case.issues.iter().any(|i| i.code == "sacred_symbol_modified"),
+            "inactive Case override on Sacred symbol must warn: {:?}",
+            prop_case.issues
         );
     }
 }
