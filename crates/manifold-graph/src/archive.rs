@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read, Write};
 
 use manifold_protocol::{
-    AssetHash, Card, Document, Link, LinkAnchor, Provenance, SketchMark, VisualLayer,
+    AssetHash, Card, Document, Link, LinkAnchor, MarkupPoint, Provenance, SketchMark, VisualLayer,
 };
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
-use crate::commands::{validate_model, validate_rect};
+use crate::commands::validate_card_fields;
 use crate::{sha256_hex, GraphError};
 
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
@@ -109,14 +109,13 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, GraphError> {
             "Invalid base64 asset payload length.".to_string(),
         ));
     }
+    let bad_char = || GraphError::Archive("Invalid base64 character in asset.".to_string());
     let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
     let (chunks, _) = cleaned.as_chunks::<4>();
     for (idx, chunk) in chunks.iter().enumerate() {
         let is_last = (idx + 1) * 4 == cleaned.len();
-        let c0 = decode_base64_val(chunk[0])
-            .ok_or_else(|| GraphError::Archive("Invalid base64 character in asset.".to_string()))?;
-        let c1 = decode_base64_val(chunk[1])
-            .ok_or_else(|| GraphError::Archive("Invalid base64 character in asset.".to_string()))?;
+        let c0 = decode_base64_val(chunk[0]).ok_or_else(bad_char)?;
+        let c1 = decode_base64_val(chunk[1]).ok_or_else(bad_char)?;
         let pad2 = chunk[2] == b'=';
         let pad3 = chunk[3] == b'=';
         if (pad2 || pad3) && !is_last {
@@ -129,20 +128,8 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, GraphError> {
                 "Malformed base64 padding in asset.".to_string(),
             ));
         }
-        let c2 = if pad2 {
-            0
-        } else {
-            decode_base64_val(chunk[2]).ok_or_else(|| {
-                GraphError::Archive("Invalid base64 character in asset.".to_string())
-            })?
-        };
-        let c3 = if pad3 {
-            0
-        } else {
-            decode_base64_val(chunk[3]).ok_or_else(|| {
-                GraphError::Archive("Invalid base64 character in asset.".to_string())
-            })?
-        };
+        let c2 = if pad2 { 0 } else { decode_base64_val(chunk[2]).ok_or_else(bad_char)? };
+        let c3 = if pad3 { 0 } else { decode_base64_val(chunk[3]).ok_or_else(bad_char)? };
         out.push((c0 << 2) | (c1 >> 4));
         if !pad2 {
             out.push((c1 << 4) | (c2 >> 2));
@@ -176,36 +163,38 @@ fn collect_card_assets<'a>(card: &'a Card, out: &mut HashSet<&'a str>) {
     }
 }
 
-fn round_coord(v: f64) -> f64 {
+fn round_scale(v: f64, scale: f64) -> f64 {
     if !v.is_finite() {
         return v;
     }
-    let r = (v * 100.0).round() / 100.0;
-    if r == 0.0 {
-        0.0
-    } else {
-        r
-    }
+    let r = (v * scale).round() / scale;
+    if r == 0.0 { 0.0 } else { r }
+}
+
+fn round_coord(v: f64) -> f64 {
+    round_scale(v, 100.0)
 }
 
 fn round_norm(v: f64) -> f64 {
-    if !v.is_finite() {
-        return v;
-    }
-    let r = (v * 1_000_000.0).round() / 1_000_000.0;
-    if r == 0.0 {
-        0.0
-    } else {
-        r
-    }
+    round_scale(v, 1_000_000.0)
 }
 
 fn round_pos_norm(v: f64) -> f64 {
     let r = round_norm(v);
-    if v > 0.0 && r == 0.0 {
-        v
-    } else {
-        r
+    if v > 0.0 && r == 0.0 { v } else { r }
+}
+
+fn round_norm_rect(rect: &mut [f64; 4]) {
+    rect[0] = round_norm(rect[0]);
+    rect[1] = round_norm(rect[1]);
+    rect[2] = round_pos_norm(rect[2]);
+    rect[3] = round_pos_norm(rect[3]);
+}
+
+fn round_points(points: &mut [MarkupPoint]) {
+    for pt in points {
+        pt.u = round_norm(pt.u);
+        pt.v = round_norm(pt.v);
     }
 }
 
@@ -216,44 +205,32 @@ fn canonicalize_card_coords(card: &mut Card) {
     card.bounds.height = round_coord(card.bounds.height);
     for stroke in &mut card.markup {
         stroke.width = round_coord(stroke.width);
-        for pt in &mut stroke.points {
-            pt.u = round_norm(pt.u);
-            pt.v = round_norm(pt.v);
-        }
+        round_points(&mut stroke.points);
     }
     match &mut card.visual {
-        Some(VisualLayer::Crop { rect, .. }) => {
-            rect[0] = round_norm(rect[0]);
-            rect[1] = round_norm(rect[1]);
-            rect[2] = round_pos_norm(rect[2]);
-            rect[3] = round_pos_norm(rect[3]);
-        }
+        Some(VisualLayer::Crop { rect, .. }) => round_norm_rect(rect),
         Some(VisualLayer::Sketch { marks }) => {
             for mark in marks {
                 match mark {
                     SketchMark::Pen { width, points, .. } => {
                         *width = round_coord(*width);
-                        for pt in points {
-                            pt.u = round_norm(pt.u);
-                            pt.v = round_norm(pt.v);
-                        }
+                        round_points(points);
                     }
                     SketchMark::Rect {
                         width, u, v, w, h, ..
                     } => {
                         *width = round_coord(*width);
-                        *u = round_norm(*u);
-                        *v = round_norm(*v);
-                        *w = round_norm(*w);
-                        *h = round_norm(*h);
+                        for val in [u, v, w, h] {
+                            *val = round_norm(*val);
+                        }
                     }
                     SketchMark::Circle {
                         width, cu, cv, r, ..
                     } => {
                         *width = round_coord(*width);
-                        *cu = round_norm(*cu);
-                        *cv = round_norm(*cv);
-                        *r = round_norm(*r);
+                        for val in [cu, cv, r] {
+                            *val = round_norm(*val);
+                        }
                     }
                     SketchMark::Line {
                         width,
@@ -264,10 +241,9 @@ fn canonicalize_card_coords(card: &mut Card) {
                         ..
                     } => {
                         *width = round_coord(*width);
-                        *u1 = round_norm(*u1);
-                        *v1 = round_norm(*v1);
-                        *u2 = round_norm(*u2);
-                        *v2 = round_norm(*v2);
+                        for val in [u1, v1, u2, v2] {
+                            *val = round_norm(*val);
+                        }
                     }
                     SketchMark::Text { u, v, .. } => {
                         *u = round_norm(*u);
@@ -285,17 +261,10 @@ fn canonicalize_link_coords(link: &mut Link) {
         wp.x = round_coord(wp.x);
         wp.y = round_coord(wp.y);
     }
-    if let LinkAnchor::Region { rect, .. } = &mut link.from {
-        rect[0] = round_norm(rect[0]);
-        rect[1] = round_norm(rect[1]);
-        rect[2] = round_pos_norm(rect[2]);
-        rect[3] = round_pos_norm(rect[3]);
-    }
-    if let LinkAnchor::Region { rect, .. } = &mut link.to {
-        rect[0] = round_norm(rect[0]);
-        rect[1] = round_norm(rect[1]);
-        rect[2] = round_pos_norm(rect[2]);
-        rect[3] = round_pos_norm(rect[3]);
+    for anchor in [&mut link.from, &mut link.to] {
+        if let LinkAnchor::Region { rect, .. } = anchor {
+            round_norm_rect(rect);
+        }
     }
 }
 
@@ -503,16 +472,7 @@ pub fn read_archive(bytes: &[u8]) -> Result<(Document, BTreeMap<AssetHash, Vec<u
         if name == "manifest.json" {
             let m: ArchiveManifest =
                 serde_json::from_slice(&buf).map_err(|e| GraphError::Archive(e.to_string()))?;
-            if m.format != "manifold-v2"
-                || m.version == 0
-                || m.version < m.min_reader_version
-                || m.min_reader_version > ARCHIVE_FORMAT_VERSION
-            {
-                return Err(GraphError::Archive(format!(
-                    "Unsupported archive format {} v{} (requires reader >= v{}).",
-                    m.format, m.version, m.min_reader_version
-                )));
-            }
+            validate_format_header(&m.format, "manifold-v2", m.version, m.min_reader_version)?;
             manifest = Some(m);
         } else if name == "document.json" {
             let doc: Document =
@@ -592,16 +552,12 @@ pub fn read_canonical_json(
 
     let envelope: CanonicalJsonEnvelope = serde_json::from_slice(bytes)
         .map_err(|e| GraphError::Archive(format!("Invalid canonical JSON workspace: {e}")))?;
-    if envelope.format != CANONICAL_JSON_FORMAT
-        || envelope.version == 0
-        || envelope.version < envelope.min_reader_version
-        || envelope.min_reader_version > ARCHIVE_FORMAT_VERSION
-    {
-        return Err(GraphError::Archive(format!(
-            "Unsupported canonical JSON format {} v{} (requires reader >= v{}).",
-            envelope.format, envelope.version, envelope.min_reader_version
-        )));
-    }
+    validate_format_header(
+        &envelope.format,
+        CANONICAL_JSON_FORMAT,
+        envelope.version,
+        envelope.min_reader_version,
+    )?;
     if envelope.assets.len() > MAX_ARCHIVE_ENTRIES {
         return Err(GraphError::Archive(format!(
             "Canonical JSON has {} assets, exceeding limit of {MAX_ARCHIVE_ENTRIES}.",
@@ -672,56 +628,31 @@ fn validate_card_assets(
     Ok(())
 }
 
-fn validate_card_structure(
-    card: &Card,
-    all_cards: &BTreeMap<String, Card>,
-    assets: &BTreeMap<AssetHash, Vec<u8>>,
+fn validate_format_header(
+    format: &str,
+    expected_format: &str,
+    version: u32,
+    min_reader_version: u32,
 ) -> Result<(), GraphError> {
-    validate_rect(&card.id, card.bounds)?;
-    if !card.count.is_finite() || card.count < 0.0 {
+    if format != expected_format
+        || version == 0
+        || version < min_reader_version
+        || min_reader_version > ARCHIVE_FORMAT_VERSION
+    {
         return Err(GraphError::Archive(format!(
-            "Card '{}' has invalid count {}.",
-            card.id, card.count
+            "Unsupported format {format} v{version} (requires reader >= v{min_reader_version})."
         )));
     }
-    if let Some(ac) = card.active_count {
-        if !ac.is_finite() || ac < 0.0 {
-            return Err(GraphError::Archive(format!(
-                "Card '{}' has invalid active_count {ac}.",
-                card.id
-            )));
-        }
-    }
-    for (idx, plane) in card.planes.iter().enumerate() {
-        if !plane.opacity.is_finite() || !(0.0..=1.0).contains(&plane.opacity) {
-            return Err(GraphError::Archive(format!(
-                "Card '{}' plane #{idx} has invalid opacity {}.",
-                card.id, plane.opacity
-            )));
-        }
-    }
-    if let Some(VisualLayer::Crop {
-        source_card, rect, ..
-    }) = &card.visual
-    {
-        if !all_cards.contains_key(source_card) {
-            return Err(GraphError::Archive(format!(
-                "Card '{}' crop references missing source card '{source_card}'.",
-                card.id
-            )));
-        }
-        if rect.iter().any(|v| !v.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
-            return Err(GraphError::Archive(format!(
-                "Card '{}' has invalid crop rect {:?}.",
-                card.id, rect
-            )));
-        }
-    }
-    if let Some(model) = &card.model {
-        validate_model(&card.id, model)?;
-    }
-    validate_card_assets(card, assets)?;
     Ok(())
+}
+
+fn validate_card_structure(
+    card: &Card,
+    card_exists: impl Fn(&str) -> bool,
+    assets: &BTreeMap<AssetHash, Vec<u8>>,
+) -> Result<(), GraphError> {
+    validate_card_fields(card, card_exists).map_err(|e| GraphError::Archive(e.to_string()))?;
+    validate_card_assets(card, assets)
 }
 
 fn validate_loaded_document(
@@ -750,8 +681,23 @@ fn validate_loaded_document(
                 )));
             }
         }
+        let added_ids: HashSet<&str> = case
+            .added_cards
+            .iter()
+            .filter(|c| !c.id.is_empty())
+            .map(|c| c.id.as_str())
+            .collect();
+        let case_card_exists = |cid: &str| doc.cards.contains_key(cid) || added_ids.contains(cid);
         for card in &case.added_cards {
-            validate_card_structure(card, &doc.cards, assets)?;
+            validate_card_structure(card, case_card_exists, assets)?;
+        }
+        for link in &case.added_links {
+            if !case_card_exists(link.from.card_id()) || !case_card_exists(link.to.card_id()) {
+                return Err(GraphError::Archive(format!(
+                    "Case '{}' added_link '{}' references a missing card.",
+                    case.id, link.id
+                )));
+            }
         }
     }
     for active in &doc.active_cases {
@@ -762,6 +708,7 @@ fn validate_loaded_document(
         }
     }
 
+    let doc_card_exists = |cid: &str| doc.cards.contains_key(cid);
     for (key, card) in &doc.cards {
         if key != &card.id {
             return Err(GraphError::Archive(format!(
@@ -769,7 +716,7 @@ fn validate_loaded_document(
                 card.id
             )));
         }
-        validate_card_structure(card, &doc.cards, assets)?;
+        validate_card_structure(card, doc_card_exists, assets)?;
         // Check parent_id existence and acyclicity
         if let Some(mut parent) = card.parent_id.as_deref() {
             let mut visited = HashSet::from([card.id.as_str()]);

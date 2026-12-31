@@ -124,6 +124,9 @@ impl ParsedTable {
     }
 
     pub fn interp(&self, x_col: &str, x_val: Quantity, y_col: &str) -> Result<Quantity, String> {
+        if !x_val.value.is_finite() {
+            return Err(format!("Non-finite query x-value for interp({x_col}, {y_col})"));
+        }
         let xi = self
             .col_index(x_col)
             .ok_or_else(|| format!("Unknown x column '{x_col}'"))?;
@@ -134,7 +137,9 @@ impl ParsedTable {
         let mut pts: Vec<(Quantity, Quantity)> = Vec::new();
         for r in 0..self.rows.len() {
             if let (Ok(xq), Ok(yq)) = (self.cell_quantity(r, xi), self.cell_quantity(r, yi)) {
-                pts.push((xq, yq));
+                if xq.value.is_finite() && yq.value.is_finite() {
+                    pts.push((xq, yq));
+                }
             }
         }
         if pts.is_empty() {
@@ -183,6 +188,11 @@ impl ParsedTable {
         y_val: Quantity,
         z_col: &str,
     ) -> Result<Quantity, String> {
+        if !x_val.value.is_finite() || !y_val.value.is_finite() {
+            return Err(format!(
+                "Non-finite query coordinates for interp2d({x_col}, {y_col}, {z_col})"
+            ));
+        }
         let xi = self
             .col_index(x_col)
             .ok_or_else(|| format!("Unknown x column '{x_col}'"))?;
@@ -200,7 +210,9 @@ impl ParsedTable {
                 self.cell_quantity(r, yi),
                 self.cell_quantity(r, zi),
             ) {
-                pts.push((xq, yq, zq));
+                if xq.value.is_finite() && yq.value.is_finite() && zq.value.is_finite() {
+                    pts.push((xq, yq, zq));
+                }
             }
         }
         if pts.is_empty() {
@@ -261,22 +273,33 @@ impl ParsedTable {
             let x_span = (x_max - x_min).abs().max(1e-30);
             let mut w_sum = 0.0_f64;
             let mut wz_sum = 0.0_f64;
+            let mut nearest_d2 = f64::INFINITY;
+            let mut nearest_z = pts[0].2;
             for &(xq, yq, zq) in &pts {
                 let dx = (x_val.value - xq.value) / x_span;
                 let dy = (y_val.value - yq.value) / y_span;
                 let d2 = dx * dx + dy * dy;
+                if d2 < nearest_d2 {
+                    nearest_d2 = d2;
+                    nearest_z = zq;
+                }
                 if d2 < 1e-24 {
                     return Ok(zq);
                 }
                 let w = 1.0 / d2;
-                w_sum += w;
-                wz_sum += w * zq.value;
+                if w.is_finite() {
+                    w_sum += w;
+                    wz_sum += w * zq.value;
+                }
             }
-            return Ok(Quantity {
-                value: wz_sum / w_sum,
-                dimension: z_dim,
-                absolute: z_abs,
-            });
+            if w_sum > 0.0 && w_sum.is_finite() && wz_sum.is_finite() {
+                return Ok(Quantity {
+                    value: wz_sum / w_sum,
+                    dimension: z_dim,
+                    absolute: z_abs,
+                });
+            }
+            return Ok(nearest_z);
         }
 
         // Separable 2-stage linear interpolation (exact bilinear on grids & smooth on curve families)
@@ -1161,5 +1184,28 @@ mod tests {
         // Bilinear midpoint of [10, 30; 20, 60] at (50 °C, 15 A) = (10 + 30 + 20 + 60) / 4 = 30 W
         assert!((solved.values["P_loss"].value - 30.0).abs() < 1e-9);
         assert!((solved.values["R_nested"].value - 0.010).abs() < 1e-9);
+    }
+
+    #[test]
+    fn interp2d_handles_extreme_and_non_finite_edge_cases() {
+        let layer = DataLayer {
+            asset: String::new(),
+            columns: vec![],
+            inline_csv: Some("x,y,z\n0,0,0\n1e-18,1e-18,1\n1e18,1e18,2\n".to_string()),
+            key_column: None,
+        };
+        let tbl = ParsedTable::from_data_layer(&layer).unwrap();
+        for &(x, y) in &[(0.0, -0.0), (1e-18, 1e-18), (1e18, 1e18)] {
+            let res = tbl
+                .interp2d("x", Quantity::scalar(x), "y", Quantity::scalar(y), "z")
+                .unwrap();
+            assert!(res.value.is_finite(), "expected finite result for ({x}, {y})");
+        }
+        for &(x, y) in &[(f64::NAN, 0.0), (0.0, f64::INFINITY), (f64::NEG_INFINITY, 0.0)] {
+            assert!(
+                tbl.interp2d("x", Quantity::scalar(x), "y", Quantity::scalar(y), "z")
+                    .is_err()
+            );
+        }
     }
 }

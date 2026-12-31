@@ -514,7 +514,7 @@ fn render_csv(doc: &Document, snap: &EvaluatedSnapshot) -> String {
     out
 }
 
-fn md_escape(s: &str) -> String {
+pub(crate) fn md_escape(s: &str) -> String {
     s.replace('|', "\\|").replace('\n', " ")
 }
 
@@ -526,7 +526,7 @@ fn csv_escape(s: &str) -> String {
     }
 }
 
-fn case_status_str(status: CaseStatus) -> &'static str {
+pub(crate) fn case_status_str(status: CaseStatus) -> &'static str {
     match status {
         CaseStatus::Draft => "draft",
         CaseStatus::Proposed => "proposed",
@@ -568,7 +568,7 @@ fn scale_str(s: MultiplicityScale) -> &'static str {
     }
 }
 
-fn html_escape(s: &str) -> String {
+pub(crate) fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {

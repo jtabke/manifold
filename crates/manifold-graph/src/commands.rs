@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use manifold_protocol::{
     Card, CaseStatus, Command, CommandBatch, Document, Link, LinkAnchor, LinkKind, ModelLayer,
-    ProposalDiff, Rect, RevId, SemanticChange, Tab, TabFidelity, ViewKind, VisualLayer,
+    PlaneState, ProposalDiff, Rect, RevId, SemanticChange, Tab, TabFidelity, ViewKind, VisualLayer,
 };
 use manifold_units::{is_known_unit, parse_unit_expression};
 
@@ -41,11 +41,11 @@ pub fn execute_batch(
                     *pid = resolve_alias(pid, &aliases)?;
                     validate_parent(&doc, &c.id, pid)?;
                 }
-                validate_rect(&c.id, c.bounds)?;
+                resolve_visual_aliases(&mut c.visual, &aliases)?;
                 if let Some(model) = &mut c.model {
                     resolve_model_aliases(model, &aliases)?;
-                    validate_model(&c.id, model)?;
                 }
+                validate_card_fields(&c, |cid| doc.cards.contains_key(cid))?;
                 c.revision = next_rev;
                 if let Some(a) = alias {
                     aliases.insert(a.clone(), c.id.clone());
@@ -55,11 +55,7 @@ pub fn execute_batch(
             }
             Command::MoveCards { moves } => {
                 for m in moves {
-                    let id = resolve_alias(&m.card_id, &aliases)?;
-                    let card = doc
-                        .cards
-                        .get_mut(&id)
-                        .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                    let (id, card) = card_mut(&mut doc, &m.card_id, &aliases)?;
                     let next_rect = Rect {
                         x: m.x,
                         y: m.y,
@@ -73,10 +69,35 @@ pub fn execute_batch(
             }
             Command::UpdateCard { card_id, patch } => {
                 let id = resolve_alias(card_id, &aliases)?;
-                if let Some(Some(raw_pid)) = &patch.parent_id {
-                    let pid = resolve_alias(raw_pid, &aliases)?;
-                    validate_parent(&doc, &id, &pid)?;
-                }
+                let next_parent = match &patch.parent_id {
+                    Some(Some(raw_pid)) => {
+                        let pid = resolve_alias(raw_pid, &aliases)?;
+                        validate_parent(&doc, &id, &pid)?;
+                        Some(Some(pid))
+                    }
+                    Some(None) => Some(None),
+                    None => None,
+                };
+                let next_visual = match &patch.visual {
+                    Some(vp) => {
+                        let mut v = vp.clone();
+                        resolve_visual_aliases(&mut v, &aliases)?;
+                        validate_visual(&id, &v, |cid| doc.cards.contains_key(cid))?;
+                        Some(v)
+                    }
+                    None => None,
+                };
+                let next_model = match &patch.model {
+                    Some(mp) => {
+                        let mut m = mp.clone();
+                        if let Some(model) = &mut m {
+                            resolve_model_aliases(model, &aliases)?;
+                            validate_model(&id, model, |cid| doc.cards.contains_key(cid))?;
+                        }
+                        Some(m)
+                    }
+                    None => None,
+                };
                 let card = doc
                     .cards
                     .get_mut(&id)
@@ -85,41 +106,33 @@ pub fn execute_batch(
                 if let Some(name) = &patch.name {
                     card.name = name.clone();
                 }
-                if let Some(parent_patch) = &patch.parent_id {
-                    card.parent_id = match parent_patch {
-                        Some(raw_pid) => Some(resolve_alias(raw_pid, &aliases)?),
-                        None => None,
-                    };
+                if let Some(parent_patch) = next_parent {
+                    card.parent_id = parent_patch;
                 }
                 if let Some(bounds) = patch.bounds {
                     validate_rect(&id, bounds)?;
                     card.bounds = bounds;
                     geometry_changed = true;
                 }
-                if let Some(visual_patch) = &patch.visual {
-                    if card.visual != *visual_patch {
+                if let Some(visual_patch) = next_visual {
+                    if card.visual != visual_patch {
                         let is_visual_asset = |v: &Option<VisualLayer>| {
                             matches!(
                                 v,
                                 Some(VisualLayer::Media { .. } | VisualLayer::Crop { .. })
                             )
                         };
-                        if is_visual_asset(&card.visual) || is_visual_asset(visual_patch) {
+                        if is_visual_asset(&card.visual) || is_visual_asset(&visual_patch) {
                             content_changed = true;
                         }
-                        card.visual = visual_patch.clone();
+                        card.visual = visual_patch;
                     }
                 }
-                if let Some(model_patch) = &patch.model {
-                    let mut next_model = model_patch.clone();
-                    if let Some(m) = &mut next_model {
-                        resolve_model_aliases(m, &aliases)?;
-                        validate_model(&id, m)?;
-                    }
-                    if card.model != next_model {
+                if let Some(model_patch) = next_model {
+                    if card.model != model_patch {
                         content_changed = true;
                     }
-                    card.model = next_model;
+                    card.model = model_patch;
                 }
                 if let Some(data_patch) = &patch.data {
                     if card.data != *data_patch {
@@ -145,11 +158,6 @@ pub fn execute_batch(
                 }
                 // Unparent children, detach dangling TabFidelity::Linked pointers & Crop refs
                 for card in doc.cards.values_mut() {
-                    if let Some(pid) = &card.parent_id {
-                        if to_remove.contains(pid) {
-                            card.parent_id = None;
-                        }
-                    }
                     if detach_deleted_card_refs(card, &to_remove) {
                         card.revision = next_rev;
                     }
@@ -169,11 +177,6 @@ pub fn execute_batch(
                             .is_none_or(|(cid, _)| !to_remove.contains(cid))
                     });
                     for added_card in &mut case.added_cards {
-                        if let Some(pid) = &added_card.parent_id {
-                            if to_remove.contains(pid) {
-                                added_card.parent_id = None;
-                            }
-                        }
                         detach_deleted_card_refs(added_card, &to_remove);
                     }
                     case.added_links.retain(|link| {
@@ -184,15 +187,8 @@ pub fn execute_batch(
                 geometry_changed = true;
             }
             Command::SetActiveTab { card_id, tab_id } => {
-                let id = resolve_alias(card_id, &aliases)?;
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
-                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
-                    card_id: id.clone(),
-                    reason: "Card has no model layer.".to_string(),
-                })?;
+                let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
+                let model = model_mut(&id, card)?;
                 if !model.tabs.iter().any(|t| t.id == *tab_id) {
                     return Err(GraphError::InvalidModel {
                         card_id: id,
@@ -209,17 +205,18 @@ pub fn execute_batch(
             } => {
                 let id = resolve_alias(card_id, &aliases)?;
                 let mut t = tab.clone();
+                if t.id.trim().is_empty() {
+                    return Err(GraphError::InvalidModel {
+                        card_id: id,
+                        reason: "Tab id must be non-empty.".to_string(),
+                    });
+                }
                 if let TabFidelity::Linked {
                     card_id: ref mut lid,
                 } = t.fidelity
                 {
                     *lid = resolve_alias(lid, &aliases)?;
-                    if *lid == id {
-                        return Err(GraphError::InvalidModel {
-                            card_id: id,
-                            reason: format!("Tab {} cannot link to its own card.", t.id),
-                        });
-                    }
+                    validate_linked_target(&id, &t.id, lid, |cid| doc.cards.contains_key(cid))?;
                 }
                 let card = doc
                     .cards
@@ -246,15 +243,8 @@ pub fn execute_batch(
                 tab_id,
                 lines,
             } => {
-                let id = resolve_alias(card_id, &aliases)?;
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
-                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
-                    card_id: id.clone(),
-                    reason: "Card has no model layer.".to_string(),
-                })?;
+                let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
+                let model = model_mut(&id, card)?;
                 let tab = model
                     .tabs
                     .iter_mut()
@@ -267,15 +257,8 @@ pub fn execute_batch(
                 card.revision = next_rev;
             }
             Command::RemoveTab { card_id, tab_id } => {
-                let id = resolve_alias(card_id, &aliases)?;
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
-                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
-                    card_id: id.clone(),
-                    reason: "Card has no model layer.".to_string(),
-                })?;
+                let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
+                let model = model_mut(&id, card)?;
                 if model.tabs.len() <= 1 {
                     return Err(GraphError::InvalidModel {
                         card_id: id,
@@ -300,7 +283,7 @@ pub fn execute_batch(
                 symbol,
                 meta,
             } => {
-                let id = resolve_alias(card_id, &aliases)?;
+                let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
                 if let Some(u) = &meta.unit {
                     if !is_valid_unit(u) {
                         return Err(GraphError::InvalidModel {
@@ -309,40 +292,22 @@ pub fn execute_batch(
                         });
                     }
                 }
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
-                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
-                    card_id: id.clone(),
-                    reason: "Card has no model layer.".to_string(),
-                })?;
+                let model = model_mut(&id, card)?;
                 model.symbols.insert(symbol.clone(), meta.clone());
                 card.revision = next_rev;
             }
             Command::SetMuted { card_id, muted } => {
-                let id = resolve_alias(card_id, &aliases)?;
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let (_, card) = card_mut(&mut doc, card_id, &aliases)?;
                 card.muted = *muted;
                 card.revision = next_rev;
             }
             Command::SetTags { card_id, tags } => {
-                let id = resolve_alias(card_id, &aliases)?;
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let (_, card) = card_mut(&mut doc, card_id, &aliases)?;
                 card.tags = tags.clone();
             }
             Command::SetPlanes { card_id, planes } => {
-                let id = resolve_alias(card_id, &aliases)?;
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
+                validate_planes(&id, planes)?;
                 card.planes = *planes;
             }
             Command::SetCount {
@@ -350,25 +315,8 @@ pub fn execute_batch(
                 count,
                 active_count,
             } => {
-                let id = resolve_alias(card_id, &aliases)?;
-                if !count.is_finite() || *count < 0.0 {
-                    return Err(GraphError::InvalidModel {
-                        card_id: id,
-                        reason: "Card count must be finite and non-negative.".to_string(),
-                    });
-                }
-                if let Some(ac) = active_count {
-                    if !ac.is_finite() || *ac < 0.0 {
-                        return Err(GraphError::InvalidModel {
-                            card_id: id,
-                            reason: "Card activeCount must be finite and non-negative.".to_string(),
-                        });
-                    }
-                }
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
+                validate_card_count(&id, *count, *active_count)?;
                 card.count = *count;
                 card.active_count = *active_count;
                 card.revision = next_rev;
@@ -381,21 +329,8 @@ pub fn execute_batch(
                 if doc.links.contains_key(&l.id) {
                     return Err(GraphError::DuplicateLink(l.id));
                 }
-                resolve_anchor_alias(&mut l.from, &aliases)?;
-                resolve_anchor_alias(&mut l.to, &aliases)?;
-                if !doc.cards.contains_key(l.from.card_id()) {
-                    return Err(GraphError::CardNotFound(l.from.card_id().to_string()));
-                }
-                if !doc.cards.contains_key(l.to.card_id()) {
-                    return Err(GraphError::CardNotFound(l.to.card_id().to_string()));
-                }
-                if matches!(l.kind, LinkKind::Flow { .. })
-                    && l.from.card_id() == l.to.card_id()
-                {
-                    return Err(GraphError::InvalidLink(
-                        "Self-loop flow link on the same card is not allowed.".to_string(),
-                    ));
-                }
+                resolve_link_anchors(&mut l, &aliases)?;
+                validate_link_endpoints(&doc, &l)?;
                 if let LinkKind::Provenance {
                     ref mut pinned_revision,
                     ..
@@ -428,40 +363,70 @@ pub fn execute_batch(
             }
             Command::UpsertCase { case } => {
                 let mut c = case.clone();
-                let mut resolved_overrides = BTreeMap::new();
-                for (sym, expr) in c.overrides {
-                    if expr.contains(['=', '<', '>', '≤', '≥']) {
-                        return Err(GraphError::InvalidCase(format!(
-                            "Case override for {sym} must be a value expression without relation operators."
-                        )));
+                if c.id.trim().is_empty() {
+                    return Err(GraphError::InvalidCase(
+                        "Case id must be non-empty.".to_string(),
+                    ));
+                }
+                c.overrides = c
+                    .overrides
+                    .into_iter()
+                    .map(|(sym, expr)| {
+                        if expr.contains(['=', '<', '>', '≤', '≥']) {
+                            return Err(GraphError::InvalidCase(format!(
+                                "Case override for {sym} must be a value expression without relation operators."
+                            )));
+                        }
+                        let key = match sym.split_once('.') {
+                            Some((cid, s)) => format!("{}.{s}", resolve_alias(cid, &aliases)?),
+                            None => sym,
+                        };
+                        Ok((key, expr))
+                    })
+                    .collect::<Result<_, _>>()?;
+                c.tab_selections = c
+                    .tab_selections
+                    .into_iter()
+                    .map(|(cid, tid)| Ok((resolve_alias(&cid, &aliases)?, tid)))
+                    .collect::<Result<_, GraphError>>()?;
+                c.muted_cards = c
+                    .muted_cards
+                    .into_iter()
+                    .map(|cid| resolve_alias(&cid, &aliases))
+                    .collect::<Result<_, _>>()?;
+                c.active_counts = c
+                    .active_counts
+                    .into_iter()
+                    .map(|(cid, cnt)| {
+                        if !cnt.is_finite() || cnt < 0.0 {
+                            return Err(GraphError::InvalidCase(format!(
+                                "Case '{}' has invalid activeCount {cnt} for card '{cid}'.",
+                                c.id
+                            )));
+                        }
+                        Ok((resolve_alias(&cid, &aliases)?, cnt))
+                    })
+                    .collect::<Result<_, _>>()?;
+                let added_ids: HashSet<String> = c
+                    .added_cards
+                    .iter()
+                    .filter(|ac| !ac.id.is_empty())
+                    .map(|ac| ac.id.clone())
+                    .collect();
+                let card_exists =
+                    |cid: &str| doc.cards.contains_key(cid) || added_ids.contains(cid);
+                for added_card in &mut c.added_cards {
+                    if let Some(pid) = &mut added_card.parent_id {
+                        *pid = resolve_alias(pid, &aliases)?;
                     }
-                    let resolved_key = if let Some((cid, s)) = sym.split_once('.') {
-                        format!("{}.{s}", resolve_alias(cid, &aliases)?)
-                    } else {
-                        sym
-                    };
-                    resolved_overrides.insert(resolved_key, expr);
+                    resolve_visual_aliases(&mut added_card.visual, &aliases)?;
+                    if let Some(model) = &mut added_card.model {
+                        resolve_model_aliases(model, &aliases)?;
+                    }
+                    validate_card_fields(added_card, card_exists)?;
                 }
-                c.overrides = resolved_overrides;
-                // Resolve aliases in tab_selections, muted_cards, active_counts, added_links
-                let mut resolved_tabs = BTreeMap::new();
-                for (cid, tid) in c.tab_selections {
-                    resolved_tabs.insert(resolve_alias(&cid, &aliases)?, tid);
-                }
-                c.tab_selections = resolved_tabs;
-                let mut resolved_muted = Vec::with_capacity(c.muted_cards.len());
-                for cid in c.muted_cards {
-                    resolved_muted.push(resolve_alias(&cid, &aliases)?);
-                }
-                c.muted_cards = resolved_muted;
-                let mut resolved_counts = BTreeMap::new();
-                for (cid, cnt) in c.active_counts {
-                    resolved_counts.insert(resolve_alias(&cid, &aliases)?, cnt);
-                }
-                c.active_counts = resolved_counts;
                 for added_link in &mut c.added_links {
-                    resolve_anchor_alias(&mut added_link.from, &aliases)?;
-                    resolve_anchor_alias(&mut added_link.to, &aliases)?;
+                    resolve_link_anchors(added_link, &aliases)?;
                 }
                 c.added_links = dedup_links(c.added_links);
 
@@ -595,23 +560,15 @@ pub fn execute_batch(
                 }
             }
             Command::AttachMarkup { card_id, strokes } => {
-                let id = resolve_alias(card_id, &aliases)?;
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let (_, card) = card_mut(&mut doc, card_id, &aliases)?;
                 card.markup.extend(strokes.iter().cloned());
             }
             Command::ClearMarkup { card_id } => {
-                let id = resolve_alias(card_id, &aliases)?;
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let (_, card) = card_mut(&mut doc, card_id, &aliases)?;
                 card.markup.clear();
             }
             Command::SetCardData { card_id, data } => {
-                let id = resolve_alias(card_id, &aliases)?;
+                let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
                 if let Some(d) = data {
                     if let Some(csv) = &d.inline_csv {
                         if csv.len() > 65_536 {
@@ -622,23 +579,12 @@ pub fn execute_batch(
                         }
                     }
                 }
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
                 card.data = data.clone();
                 card.revision = next_rev;
             }
             Command::SetIterative { card_id, iterative } => {
-                let id = resolve_alias(card_id, &aliases)?;
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
-                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
-                    card_id: id.clone(),
-                    reason: "Card has no model layer.".to_string(),
-                })?;
+                let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
+                let model = model_mut(&id, card)?;
                 model.iterative = *iterative;
                 card.revision = next_rev;
             }
@@ -647,7 +593,7 @@ pub fn execute_batch(
                 old_name,
                 new_name,
             } => {
-                let id = resolve_alias(card_id, &aliases)?;
+                let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
                 let old_sym = old_name.trim();
                 let new_sym = new_name.trim();
                 if !is_valid_ident(old_sym) {
@@ -662,14 +608,7 @@ pub fn execute_batch(
                         reason: format!("Invalid target symbol name '{new_name}'."),
                     });
                 }
-                let card = doc
-                    .cards
-                    .get_mut(&id)
-                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
-                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
-                    card_id: id.clone(),
-                    reason: "Card has no model layer.".to_string(),
-                })?;
+                let model = model_mut(&id, card)?;
                 if old_sym != new_sym {
                     let collides = model.tabs.iter().any(|tab| {
                         tab.lines.iter().any(|line| {
@@ -747,40 +686,25 @@ pub fn execute_batch(
                     .cloned()
                     .ok_or_else(|| GraphError::LinkNotFound(id.clone()))?;
                 if let Some(new_from) = from {
-                    let mut anchor = new_from.clone();
-                    resolve_anchor_alias(&mut anchor, &aliases)?;
-                    if !doc.cards.contains_key(anchor.card_id()) {
-                        return Err(GraphError::CardNotFound(anchor.card_id().to_string()));
-                    }
-                    updated.from = anchor;
+                    updated.from = new_from.clone();
+                    resolve_anchor_alias(&mut updated.from, &aliases)?;
                 }
                 if let Some(new_to) = to {
-                    let mut anchor = new_to.clone();
-                    resolve_anchor_alias(&mut anchor, &aliases)?;
-                    if !doc.cards.contains_key(anchor.card_id()) {
-                        return Err(GraphError::CardNotFound(anchor.card_id().to_string()));
-                    }
-                    updated.to = anchor;
+                    updated.to = new_to.clone();
+                    resolve_anchor_alias(&mut updated.to, &aliases)?;
                 }
                 if let Some(new_kind) = kind {
-                    let mut k = new_kind.clone();
-                    if let LinkKind::Provenance {
-                        ref mut pinned_revision,
-                        ..
-                    } = k
-                    {
-                        if *pinned_revision == 0 {
-                            *pinned_revision = doc.cards[updated.from.card_id()].revision;
-                        }
-                    }
-                    updated.kind = k;
+                    updated.kind = new_kind.clone();
                 }
-                if matches!(updated.kind, LinkKind::Flow { .. })
-                    && updated.from.card_id() == updated.to.card_id()
+                validate_link_endpoints(&doc, &updated)?;
+                if let LinkKind::Provenance {
+                    ref mut pinned_revision,
+                    ..
+                } = updated.kind
                 {
-                    return Err(GraphError::InvalidLink(
-                        "Self-loop flow link on the same card is not allowed.".to_string(),
-                    ));
+                    if *pinned_revision == 0 {
+                        *pinned_revision = doc.cards[updated.from.card_id()].revision;
+                    }
                 }
                 if let Some(opt_rev) = pinned_revision {
                     match &mut updated.kind {
@@ -855,6 +779,26 @@ pub fn execute_batch(
     ))
 }
 
+fn card_mut<'a>(
+    doc: &'a mut Document,
+    raw_id: &str,
+    aliases: &BTreeMap<String, String>,
+) -> Result<(String, &'a mut Card), GraphError> {
+    let id = resolve_alias(raw_id, aliases)?;
+    let card = doc
+        .cards
+        .get_mut(&id)
+        .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+    Ok((id, card))
+}
+
+fn model_mut<'a>(card_id: &str, card: &'a mut Card) -> Result<&'a mut ModelLayer, GraphError> {
+    card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
+        card_id: card_id.to_string(),
+        reason: "Card has no model layer.".to_string(),
+    })
+}
+
 fn active_tab_mut(model: &mut ModelLayer) -> Option<&mut Tab> {
     let idx = model
         .tabs
@@ -912,6 +856,11 @@ fn dedup_links(links: Vec<Link>) -> Vec<Link> {
 }
 
 fn detach_deleted_card_refs(card: &mut Card, deleted: &HashSet<String>) -> bool {
+    if let Some(pid) = &card.parent_id {
+        if deleted.contains(pid) {
+            card.parent_id = None;
+        }
+    }
     let mut changed = false;
     if let Some(VisualLayer::Crop { source_card, .. }) = &card.visual {
         if deleted.contains(source_card) {
@@ -1017,21 +966,28 @@ fn match_assignment(code: &str) -> Option<(&str, &str, &str, &str)> {
 
 fn apply_override_to_lines(lines: &mut Vec<String>, sym: &str, expr: &str) {
     let trimmed_expr = expr.trim();
-    for line in lines.iter_mut() {
+    let mut updated = false;
+    lines.retain_mut(|line| {
         let (code, comment) = split_code_and_comment(line);
         if let Some((indent, lhs, op, _rhs)) = match_assignment(code) {
             if lhs == sym {
+                if updated {
+                    return false;
+                }
                 let comment_trimmed = comment.trim_start();
                 *line = if comment_trimmed.is_empty() {
                     format!("{indent}{lhs} {op} {trimmed_expr}")
                 } else {
                     format!("{indent}{lhs} {op} {trimmed_expr} {comment_trimmed}")
                 };
-                return;
+                updated = true;
             }
         }
+        true
+    });
+    if !updated {
+        lines.push(format!("{sym} = {trimmed_expr}"));
     }
-    lines.push(format!("{sym} = {trimmed_expr}"));
 }
 
 fn line_mentions_ident(line: &str, target: &str) -> bool {
@@ -1061,8 +1017,7 @@ fn rename_ident_in_expr(expr: &str, old_name: &str, new_name: &str) -> String {
     let mut unit_paren_depth: usize = 0;
     let mut preceded_by_dot = false;
 
-    while i < len {
-        let ch = expr[i..].chars().next().unwrap();
+    while let Some(ch) = expr[i..].chars().next() {
         let ch_len = ch.len_utf8();
 
         if let Some(q) = in_quote {
@@ -1097,8 +1052,7 @@ fn rename_ident_in_expr(expr: &str, old_name: &str, new_name: &str) -> String {
         if ch.is_ascii_digit() || (ch == '.' && next_is_digit) {
             let start = i;
             i += ch_len;
-            while i < len {
-                let c = expr[i..].chars().next().unwrap();
+            while let Some(c) = expr[i..].chars().next() {
                 if c.is_ascii_digit() || c == '.' {
                     i += c.len_utf8();
                 } else {
@@ -1131,8 +1085,7 @@ fn rename_ident_in_expr(expr: &str, old_name: &str, new_name: &str) -> String {
         if is_ident_start(ch) {
             let start = i;
             i += ch_len;
-            while i < len {
-                let c = expr[i..].chars().next().unwrap();
+            while let Some(c) = expr[i..].chars().next() {
                 if is_ident_continue(c) {
                     i += c.len_utf8();
                 } else {
@@ -1250,22 +1203,15 @@ fn rename_symbol_in_line(line: &str, old_name: &str, new_name: &str) -> String {
 }
 
 fn rename_symbol_in_link(link: &mut Link, card_id: &str, old_name: &str, new_name: &str) {
-    if let LinkAnchor::Symbol {
-        card_id: cid,
-        symbol,
-    } = &mut link.from
-    {
-        if cid == card_id && symbol == old_name {
-            *symbol = new_name.to_string();
-        }
-    }
-    if let LinkAnchor::Symbol {
-        card_id: cid,
-        symbol,
-    } = &mut link.to
-    {
-        if cid == card_id && symbol == old_name {
-            *symbol = new_name.to_string();
+    for anchor in [&mut link.from, &mut link.to] {
+        if let LinkAnchor::Symbol {
+            card_id: cid,
+            symbol,
+        } = anchor
+        {
+            if cid == card_id && symbol == old_name {
+                *symbol = new_name.to_string();
+            }
         }
     }
 }
@@ -1300,17 +1246,16 @@ fn rename_symbol_in_view(
             x_symbol,
             y_symbols,
         } => {
-            if x_symbol == old_scoped {
-                *x_symbol = new_scoped.to_string();
-            } else if is_same_card && x_symbol == old_name {
-                *x_symbol = new_name.to_string();
-            }
-            for y in y_symbols.iter_mut() {
-                if y == old_scoped {
-                    *y = new_scoped.to_string();
-                } else if is_same_card && y == old_name {
-                    *y = new_name.to_string();
+            let rewrite = |sym: &mut String| {
+                if sym == old_scoped {
+                    *sym = new_scoped.to_string();
+                } else if is_same_card && sym == old_name {
+                    *sym = new_name.to_string();
                 }
+            };
+            rewrite(x_symbol);
+            for y in y_symbols.iter_mut() {
+                rewrite(y);
             }
         }
         ViewKind::Blueprint2D | ViewKind::CompareMatrix => {}
@@ -1342,6 +1287,53 @@ fn resolve_anchor_alias(
     Ok(())
 }
 
+fn resolve_link_anchors(
+    link: &mut Link,
+    aliases: &BTreeMap<String, String>,
+) -> Result<(), GraphError> {
+    resolve_anchor_alias(&mut link.from, aliases)?;
+    resolve_anchor_alias(&mut link.to, aliases)
+}
+
+fn validate_link_endpoints(doc: &Document, link: &Link) -> Result<(), GraphError> {
+    if !doc.cards.contains_key(link.from.card_id()) {
+        return Err(GraphError::CardNotFound(link.from.card_id().to_string()));
+    }
+    if !doc.cards.contains_key(link.to.card_id()) {
+        return Err(GraphError::CardNotFound(link.to.card_id().to_string()));
+    }
+    if matches!(link.kind, LinkKind::Flow { .. }) && link.from.card_id() == link.to.card_id() {
+        return Err(GraphError::InvalidLink(
+            "Self-loop flow link on the same card is not allowed.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_card_fields(
+    card: &Card,
+    card_exists: impl Fn(&str) -> bool,
+) -> Result<(), GraphError> {
+    validate_rect(&card.id, card.bounds)?;
+    validate_card_count(&card.id, card.count, card.active_count)?;
+    validate_planes(&card.id, &card.planes)?;
+    validate_visual(&card.id, &card.visual, &card_exists)?;
+    if let Some(model) = &card.model {
+        validate_model(&card.id, model, &card_exists)?;
+    }
+    Ok(())
+}
+
+fn resolve_visual_aliases(
+    visual: &mut Option<VisualLayer>,
+    aliases: &BTreeMap<String, String>,
+) -> Result<(), GraphError> {
+    if let Some(VisualLayer::Crop { source_card, .. }) = visual {
+        *source_card = resolve_alias(source_card, aliases)?;
+    }
+    Ok(())
+}
+
 fn resolve_model_aliases(
     model: &mut ModelLayer,
     aliases: &BTreeMap<String, String>,
@@ -1350,6 +1342,92 @@ fn resolve_model_aliases(
         if let TabFidelity::Linked { card_id } = &mut t.fidelity {
             *card_id = resolve_alias(card_id, aliases)?;
         }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_card_count(
+    card_id: &str,
+    count: f64,
+    active_count: Option<f64>,
+) -> Result<(), GraphError> {
+    if !count.is_finite() || count < 0.0 {
+        return Err(GraphError::InvalidModel {
+            card_id: card_id.to_string(),
+            reason: "Card count must be finite and non-negative.".to_string(),
+        });
+    }
+    if let Some(ac) = active_count {
+        if !ac.is_finite() || ac < 0.0 {
+            return Err(GraphError::InvalidModel {
+                card_id: card_id.to_string(),
+                reason: "Card activeCount must be finite and non-negative.".to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_planes(card_id: &str, planes: &[PlaneState; 3]) -> Result<(), GraphError> {
+    for (idx, plane) in planes.iter().enumerate() {
+        if !plane.opacity.is_finite() || !(0.0..=1.0).contains(&plane.opacity) {
+            return Err(GraphError::InvalidModel {
+                card_id: card_id.to_string(),
+                reason: format!("Plane #{idx} opacity must be finite and within 0..=1."),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_visual(
+    card_id: &str,
+    visual: &Option<VisualLayer>,
+    card_exists: impl Fn(&str) -> bool,
+) -> Result<(), GraphError> {
+    if let Some(VisualLayer::Crop {
+        source_card, rect, ..
+    }) = visual
+    {
+        if source_card == card_id {
+            return Err(GraphError::InvalidModel {
+                card_id: card_id.to_string(),
+                reason: "Crop visual cannot reference its own card.".to_string(),
+            });
+        }
+        if !card_exists(source_card) {
+            return Err(GraphError::InvalidModel {
+                card_id: card_id.to_string(),
+                reason: format!("Crop references missing source card '{source_card}'."),
+            });
+        }
+        if rect.iter().any(|v| !v.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
+            return Err(GraphError::InvalidModel {
+                card_id: card_id.to_string(),
+                reason: format!("Invalid crop rect {rect:?}."),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_linked_target(
+    card_id: &str,
+    tab_id: &str,
+    linked_id: &str,
+    card_exists: impl Fn(&str) -> bool,
+) -> Result<(), GraphError> {
+    if linked_id == card_id {
+        return Err(GraphError::InvalidModel {
+            card_id: card_id.to_string(),
+            reason: format!("Tab {tab_id} cannot link to its own card."),
+        });
+    }
+    if !card_exists(linked_id) {
+        return Err(GraphError::InvalidModel {
+            card_id: card_id.to_string(),
+            reason: format!("Tab {tab_id} links to missing card '{linked_id}'."),
+        });
     }
     Ok(())
 }
@@ -1405,7 +1483,11 @@ pub(crate) fn is_valid_unit(unit: &str) -> bool {
     matches!(trimmed, "°C" | "degC" | "°F" | "degF") || parse_unit_expression(trimmed).is_ok()
 }
 
-pub(crate) fn validate_model(card_id: &str, model: &ModelLayer) -> Result<(), GraphError> {
+pub(crate) fn validate_model(
+    card_id: &str,
+    model: &ModelLayer,
+    card_exists: impl Fn(&str) -> bool,
+) -> Result<(), GraphError> {
     if model.tabs.is_empty() {
         return Err(GraphError::InvalidModel {
             card_id: card_id.to_string(),
@@ -1414,6 +1496,12 @@ pub(crate) fn validate_model(card_id: &str, model: &ModelLayer) -> Result<(), Gr
     }
     let mut seen_tabs = HashSet::new();
     for t in &model.tabs {
+        if t.id.trim().is_empty() {
+            return Err(GraphError::InvalidModel {
+                card_id: card_id.to_string(),
+                reason: "Tab id must be non-empty.".to_string(),
+            });
+        }
         if !seen_tabs.insert(&t.id) {
             return Err(GraphError::InvalidModel {
                 card_id: card_id.to_string(),
@@ -1424,12 +1512,7 @@ pub(crate) fn validate_model(card_id: &str, model: &ModelLayer) -> Result<(), Gr
             card_id: linked_id,
         } = &t.fidelity
         {
-            if linked_id == card_id {
-                return Err(GraphError::InvalidModel {
-                    card_id: card_id.to_string(),
-                    reason: format!("Tab {} cannot link to its own card.", t.id),
-                });
-            }
+            validate_linked_target(card_id, &t.id, linked_id, &card_exists)?;
         }
     }
     if !model.tabs.iter().any(|t| t.id == model.active_tab) {

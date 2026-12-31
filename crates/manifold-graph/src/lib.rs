@@ -1281,4 +1281,188 @@ mod tests {
             .unwrap();
         assert_eq!(engine.document().links.len(), 1);
     }
+
+    #[test]
+    fn hardened_linked_tab_crop_case_and_rename_invariants() {
+        use manifold_protocol::{CardPatch, PlaneState, VisualLayer};
+
+        let mut engine = GraphEngine::new("invariants");
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Add base cards".into()),
+                commands: vec![
+                    Command::AddCard {
+                        card: make_card(
+                            "a",
+                            "Alpha",
+                            vec![
+                                "m = 5 kg # mass m",
+                                "m := 6 kg // duplicate shadow",
+                                "m_max = m + 10 m + 1e2",
+                                "label = \"m and \\\"m\\\"\" + other.m",
+                                "fn f(m) = m + 1",
+                                "fn g(k) = k + m",
+                            ],
+                        ),
+                        alias: Some("alpha".into()),
+                    },
+                    Command::AddCard {
+                        card: Card {
+                            visual: Some(VisualLayer::Crop {
+                                source_card: "$alpha".into(),
+                                page: 0,
+                                rect: [0.1, 0.1, 0.5, 0.5],
+                            }),
+                            ..make_card("b", "Crop", vec!["y = 1"])
+                        },
+                        alias: None,
+                    },
+                ],
+            })
+            .unwrap();
+        assert_eq!(
+            engine.document().cards["b"].visual,
+            Some(VisualLayer::Crop {
+                source_card: "a".into(),
+                page: 0,
+                rect: [0.1, 0.1, 0.5, 0.5],
+            })
+        );
+
+        let rev = engine.revision();
+        // UpsertTab rejects dangling TabFidelity::Linked and empty tab id
+        for bad_cmd in [
+            Command::UpsertTab {
+                card_id: "b".into(),
+                tab: Tab {
+                    id: "linked".into(),
+                    name: "Bad".into(),
+                    fidelity: TabFidelity::Linked {
+                        card_id: "missing".into(),
+                    },
+                    lines: vec![],
+                    note: None,
+                },
+                activate: false,
+            },
+            Command::UpsertTab {
+                card_id: "b".into(),
+                tab: Tab {
+                    id: "   ".into(),
+                    name: "Empty".into(),
+                    fidelity: TabFidelity::Equations,
+                    lines: vec![],
+                    note: None,
+                },
+                activate: false,
+            },
+            // UpdateCard rejects self-crop and invalid crop rect
+            Command::UpdateCard {
+                card_id: "b".into(),
+                patch: CardPatch {
+                    name: None,
+                    parent_id: None,
+                    bounds: None,
+                    visual: Some(Some(VisualLayer::Crop {
+                        source_card: "b".into(),
+                        page: 0,
+                        rect: [0.0, 0.0, 0.5, 0.5],
+                    })),
+                    model: None,
+                    data: None,
+                },
+            },
+            Command::SetPlanes {
+                card_id: "b".into(),
+                planes: [
+                    PlaneState { visible: true, opacity: 1.5 },
+                    PlaneState { visible: true, opacity: 1.0 },
+                    PlaneState { visible: true, opacity: 1.0 },
+                ],
+            },
+            Command::UpsertCase {
+                case: Case {
+                    id: "  ".into(),
+                    name: "Empty".into(),
+                    status: CaseStatus::Draft,
+                    author: None,
+                    kind: CaseKind::Overlay,
+                    overrides: BTreeMap::new(),
+                    tab_selections: BTreeMap::new(),
+                    muted_cards: vec![],
+                    active_counts: BTreeMap::new(),
+                    added_cards: vec![],
+                    added_links: vec![],
+                },
+            },
+        ] {
+            assert!(
+                engine
+                    .apply_batch(&CommandBatch {
+                        expected_revision: rev,
+                        summary: None,
+                        commands: vec![bad_cmd],
+                    })
+                    .is_err()
+            );
+        }
+
+        // Archive validation rejects dangling TabFidelity::Linked and self-crop
+        let mut bad_doc = engine.document().clone();
+        bad_doc.cards.get_mut("b").unwrap().model.as_mut().unwrap().tabs[0].fidelity =
+            TabFidelity::Linked {
+                card_id: "ghost".into(),
+            };
+        let bad_json = write_canonical_json(&bad_doc, engine.assets()).unwrap();
+        assert!(read_canonical_json(bad_json.as_bytes()).is_err());
+
+        // AdoptCase deduplicates shadowing assignments and preserves `=` + trailing comment
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: None,
+                commands: vec![
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "ov".into(),
+                            name: "Override".into(),
+                            status: CaseStatus::Proposed,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: BTreeMap::from([("a.m".into(), "9 kg".into())]),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::new(),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                    Command::AdoptCase { case_id: "ov".into() },
+                ],
+            })
+            .unwrap();
+        // RenameSymbol `m` -> `m_tot` preserves units, quotes, substrings, member access, and fn param shadowing
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: None,
+                commands: vec![Command::RenameSymbol {
+                    card_id: "a".into(),
+                    old_name: "m".into(),
+                    new_name: "m_tot".into(),
+                }],
+            })
+            .unwrap();
+        assert_eq!(
+            engine.document().cards["a"].model.as_ref().unwrap().tabs[0].lines,
+            vec![
+                "m_tot = 9 kg # mass m",
+                "m_max = m_tot + 10 m + 1e2",
+                "label = \"m and \\\"m\\\"\" + other.m",
+                "fn f(m) = m + 1",
+                "fn g(k) = k + m_tot",
+            ]
+        );
+    }
 }

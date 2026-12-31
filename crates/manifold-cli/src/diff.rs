@@ -15,11 +15,13 @@ use std::fmt::Write as _;
 use clap::ValueEnum;
 use manifold_eval::{evaluate_document_with_plugins, PluginResultStore};
 use manifold_protocol::{
-    Card, CardStatus, Case, CaseKind, CaseStatus, CompareRowKind, Document, EvaluatedSnapshot,
+    Card, CardStatus, Case, CaseKind, CompareRowKind, Document, EvaluatedSnapshot,
     GateEval, Link, LinkAnchor, LinkKind, RollupKind, Value,
 };
 use manifold_units::{display, parse_unit_expression, Dimension, Quantity};
 use serde::Serialize;
+
+use crate::export::{case_status_str, html_escape, md_escape};
 
 /// Margin change threshold (in percentage points) to report a `shifted` gate transition.
 const MARGIN_SHIFT_EPS_PCT: f64 = 0.05;
@@ -1410,15 +1412,6 @@ fn fmt_margin_transition(before: Option<f64>, after: Option<f64>) -> String {
     }
 }
 
-fn case_status_str(status: CaseStatus) -> &'static str {
-    match status {
-        CaseStatus::Draft => "draft",
-        CaseStatus::Proposed => "proposed",
-        CaseStatus::Adopted => "adopted",
-        CaseStatus::Archived => "archived",
-    }
-}
-
 fn case_kind_str(kind: &CaseKind) -> String {
     match kind {
         CaseKind::Overlay => "overlay".to_string(),
@@ -1426,30 +1419,11 @@ fn case_kind_str(kind: &CaseKind) -> String {
     }
 }
 
-fn md_escape(s: &str) -> String {
-    s.replace('|', "\\|").replace('\n', " ")
-}
-
-fn html_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use manifold_protocol::{
-        default_planes, ModelLayer, Rect, SymbolMeta, Tab, TabFidelity,
+        default_planes, CaseStatus, ModelLayer, Rect, SymbolMeta, Tab, TabFidelity,
     };
 
     fn make_card(

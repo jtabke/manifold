@@ -382,7 +382,7 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "setCardData": { "cardId": "id", "data": { "asset": "", "columns": [{ "name": "mass", "unit": "kg" }], "inlineCsv": "part,mass [kg]\nA,1.2\nB,2.0", "keyColumn": "part" } },
                 "renameDocument": { "id": "new-doc-id" }
             },
-            "seriesAndTableFunctions": ["min(series)", "max(series)", "mean(series)", "at(series, x)", "lookup(table, keyOrIdx, col)", "interp(table, xCol, xVal, yCol)"],
+            "seriesAndTableFunctions": ["min(series)", "max(series)", "mean(series)", "at(series, x)", "lookup(table, keyOrIdx, col)", "interp(table, xCol, xVal, yCol)", "interp2d(table, xCol, xVal, yCol, yVal, zCol)"],
             "mathBuiltins": ["solve(residual, var, guess)", "state(init, rate)", "prev(sym, init)"],
             "registeredPlugins": ctx.effective_registered_plugins()
         }),
@@ -497,70 +497,71 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                 "cards": cards,
                 "staleLinks": snap.stale_links,
             });
-            let map = out.as_object_mut().unwrap();
-            if include.contains("links") {
-                let eval_by_id: BTreeMap<&str, _> =
-                    snap.links.iter().map(|l| (l.link_id.as_str(), l)).collect();
-                let links: Vec<JsonValue> = doc
-                    .links
-                    .values()
-                    .map(|l| {
-                        let ev = eval_by_id.get(l.id.as_str());
-                        json!({
-                            "id": l.id,
-                            "from": l.from,
-                            "to": l.to,
-                            "kind": l.kind,
-                            "muted": l.muted,
-                            "status": ev.map(|e| &e.status),
-                            "formatted": ev.map(|e| e.formatted.as_str()),
-                            "message": ev.and_then(|e| e.message.as_deref()),
+            if let Some(map) = out.as_object_mut() {
+                if include.contains("links") {
+                    let eval_by_id: BTreeMap<&str, _> =
+                        snap.links.iter().map(|l| (l.link_id.as_str(), l)).collect();
+                    let links: Vec<JsonValue> = doc
+                        .links
+                        .values()
+                        .map(|l| {
+                            let ev = eval_by_id.get(l.id.as_str());
+                            json!({
+                                "id": l.id,
+                                "from": l.from,
+                                "to": l.to,
+                                "kind": l.kind,
+                                "muted": l.muted,
+                                "status": ev.map(|e| &e.status),
+                                "formatted": ev.map(|e| e.formatted.as_str()),
+                                "message": ev.and_then(|e| e.message.as_deref()),
+                            })
                         })
+                        .collect();
+                    map.insert("links".into(), json!(links));
+                }
+                if include.contains("cases") {
+                    map.insert("cases".into(), serde_json::to_value(&doc.cases).unwrap_or(json!([])));
+                } else {
+                    map.insert(
+                        "cases".into(),
+                        json!(doc.cases.iter().map(|c| json!({"id": c.id, "name": c.name, "status": c.status})).collect::<Vec<_>>()),
+                    );
+                }
+                if include.contains("compareMatrix") {
+                    map.insert(
+                        "compareMatrix".into(),
+                        serde_json::to_value(&snap.compare_matrix).unwrap_or(json!(null)),
+                    );
+                }
+                if include.contains("assets") {
+                    map.insert(
+                        "assets".into(),
+                        serde_json::to_value(&doc.assets).unwrap_or(json!({})),
+                    );
+                }
+                if !pending_proposals.is_empty() {
+                    map.insert("pendingProposals".into(), json!(pending_proposals));
+                }
+                let pending_plugins: Vec<JsonValue> = snap
+                    .cards
+                    .iter()
+                    .filter_map(|(cid, ce)| match &ce.status {
+                        CardStatus::PendingPlugin { plugin_id, input_hash } => Some(json!({
+                            "cardId": cid,
+                            "pluginId": plugin_id,
+                            "inputHash": input_hash
+                        })),
+                        _ => None,
                     })
                     .collect();
-                map.insert("links".into(), json!(links));
-            }
-            if include.contains("cases") {
-                map.insert("cases".into(), serde_json::to_value(&doc.cases).unwrap_or(json!([])));
-            } else {
-                map.insert(
-                    "cases".into(),
-                    json!(doc.cases.iter().map(|c| json!({"id": c.id, "name": c.name, "status": c.status})).collect::<Vec<_>>()),
-                );
-            }
-            if include.contains("compareMatrix") {
-                map.insert(
-                    "compareMatrix".into(),
-                    serde_json::to_value(&snap.compare_matrix).unwrap_or(json!(null)),
-                );
-            }
-            if include.contains("assets") {
-                map.insert(
-                    "assets".into(),
-                    serde_json::to_value(&doc.assets).unwrap_or(json!({})),
-                );
-            }
-            if !pending_proposals.is_empty() {
-                map.insert("pendingProposals".into(), json!(pending_proposals));
-            }
-            let pending_plugins: Vec<JsonValue> = snap
-                .cards
-                .iter()
-                .filter_map(|(cid, ce)| match &ce.status {
-                    CardStatus::PendingPlugin { plugin_id, input_hash } => Some(json!({
-                        "cardId": cid,
-                        "pluginId": plugin_id,
-                        "inputHash": input_hash
-                    })),
-                    _ => None,
-                })
-                .collect();
-            if !pending_plugins.is_empty() {
-                map.insert("pendingPlugins".into(), json!(pending_plugins));
-            }
-            let registered = ctx.effective_registered_plugins();
-            if !registered.is_empty() {
-                map.insert("registeredPlugins".into(), json!(registered));
+                if !pending_plugins.is_empty() {
+                    map.insert("pendingPlugins".into(), json!(pending_plugins));
+                }
+                let registered = ctx.effective_registered_plugins();
+                if !registered.is_empty() {
+                    map.insert("registeredPlugins".into(), json!(registered));
+                }
             }
             Ok((out, false))
         }
@@ -1176,7 +1177,9 @@ fn summarize_symbol_value(val: &Value) -> JsonValue {
         } => {
             let mut obj = json!({ "value": value, "unit": unit });
             if *absolute {
-                obj.as_object_mut().unwrap().insert("absolute".into(), json!(true));
+                if let Some(map) = obj.as_object_mut() {
+                    map.insert("absolute".into(), json!(true));
+                }
             }
             obj
         }
@@ -1198,18 +1201,19 @@ fn summarize_symbol_value(val: &Value) -> JsonValue {
                 "max": max,
                 "unit": unit,
             });
-            let map = obj.as_object_mut().unwrap();
-            if *absolute {
-                map.insert("absolute".into(), json!(true));
-            }
-            if let Some(sd) = std_dev {
-                map.insert("stdDev".into(), json!(sd));
-            }
-            if let Some(lo) = p05 {
-                map.insert("p05".into(), json!(lo));
-            }
-            if let Some(hi) = p95 {
-                map.insert("p95".into(), json!(hi));
+            if let Some(map) = obj.as_object_mut() {
+                if *absolute {
+                    map.insert("absolute".into(), json!(true));
+                }
+                if let Some(sd) = std_dev {
+                    map.insert("stdDev".into(), json!(sd));
+                }
+                if let Some(lo) = p05 {
+                    map.insert("p05".into(), json!(lo));
+                }
+                if let Some(hi) = p95 {
+                    map.insert("p95".into(), json!(hi));
+                }
             }
             obj
         }
@@ -1316,13 +1320,17 @@ pub fn run_mcp_stdio(ctx: &mut McpContext) -> io::Result<()> {
                     "id": null,
                     "error": { "code": -32700, "message": format!("Parse error: {e}") }
                 });
-                writeln!(stdout, "{}", serde_json::to_string(&err_resp).unwrap())?;
+                if let Ok(line) = serde_json::to_string(&err_resp) {
+                    writeln!(stdout, "{line}")?;
+                }
                 stdout.flush()?;
                 continue;
             }
         };
         if let Some(resp) = handle_mcp_request(&req, ctx) {
-            writeln!(stdout, "{}", serde_json::to_string(&resp).unwrap())?;
+            if let Ok(line) = serde_json::to_string(&resp) {
+                writeln!(stdout, "{line}")?;
+            }
             stdout.flush()?;
         }
     }

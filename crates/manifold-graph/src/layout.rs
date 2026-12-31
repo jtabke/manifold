@@ -7,8 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use manifold_protocol::{
-    Card, CardId, CardMove, Command, CommandBatch, Document, LinkKind, Rect, TabFidelity,
-    VisualLayer,
+    CardId, CardMove, Command, CommandBatch, Document, LinkKind, Rect, TabFidelity, VisualLayer,
 };
 
 const CARD_GAP_X: f64 = 76.0;
@@ -16,28 +15,7 @@ const CARD_GAP_Y: f64 = 42.0;
 const SUBSYSTEM_GAP_X: f64 = 280.0;
 const SUBSYSTEM_GAP_Y: f64 = 150.0;
 const MAX_UNFOLDED_LAYER: usize = 6;
-
-fn effective_card_height(card: &Card) -> f64 {
-    let mut h = 42.0_f64;
-    if let Some(model) = &card.model {
-        if model.tabs.len() > 1 {
-            h += 25.0;
-        }
-        if let Some(tab) = model
-            .tabs
-            .iter()
-            .find(|t| t.id == model.active_tab)
-            .or_else(|| model.tabs.first())
-        {
-            h += (tab.lines.len() as f64) * 25.0 + 16.0;
-        }
-    } else if matches!(card.visual, Some(VisualLayer::View { .. })) {
-        h += 160.0;
-    } else if card.data.is_some() {
-        h += 24.0;
-    }
-    card.bounds.height.max(h)
-}
+const DEFAULT_CARD_SIZE: (f64, f64) = (292.0, 150.0);
 
 type LayoutBlock = (BTreeMap<String, (f64, f64)>, f64, f64);
 
@@ -59,7 +37,7 @@ fn layout_grid(
     for (idx, &id) in ids.iter().enumerate() {
         let r = idx / cols;
         let c = idx % cols;
-        let (w, h) = sizes.get(id).copied().unwrap_or((292.0, 150.0));
+        let (w, h) = sizes.get(id).copied().unwrap_or(DEFAULT_CARD_SIZE);
         col_widths[c] = col_widths[c].max(w);
         row_heights[r] = row_heights[r].max(h);
     }
@@ -217,28 +195,10 @@ fn layout_subgraph(
     }
     for _ in 0..2 {
         for layer in layers.iter_mut().skip(1) {
-            layer.sort_by(|&a, &b| {
-                let ba = barycenter(a, &rev, &pos_in_layer);
-                let bb = barycenter(b, &rev, &pos_in_layer);
-                ba.partial_cmp(&bb)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-                    .then_with(|| a.cmp(b))
-            });
-            for (i, &u) in layer.iter().enumerate() {
-                pos_in_layer.insert(u, i as f64);
-            }
+            sort_layer_by_barycenter(layer, &rev, &mut pos_in_layer);
         }
         for layer in layers.iter_mut().rev().skip(1) {
-            layer.sort_by(|&a, &b| {
-                let ba = barycenter(a, &adj, &pos_in_layer);
-                let bb = barycenter(b, &adj, &pos_in_layer);
-                ba.partial_cmp(&bb)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-                    .then_with(|| a.cmp(b))
-            });
-            for (i, &u) in layer.iter().enumerate() {
-                pos_in_layer.insert(u, i as f64);
-            }
+            sort_layer_by_barycenter(layer, &adj, &mut pos_in_layer);
         }
     }
 
@@ -274,59 +234,58 @@ fn layout_subgraph(
     if fold_long_chains && layers.len() >= 3 && total_h > 0.0 && total_w / total_h > 2.2 {
         let cols = layers.len().div_ceil(2);
         let mut folded: BTreeMap<String, (f64, f64)> = BTreeMap::new();
-        let mut row0_h: f64 = 0.0;
         let mut max_x: f64 = 0.0;
-        let mut max_y: f64 = 0.0;
-
-        // First pass: row 0 (layers 0..cols)
-        let mut rx: f64 = 0.0;
-        for (local_pos, block_w, block_h) in layer_blocks.iter().take(cols) {
-            for (id, (lx, ly)) in local_pos {
-                let (w, h) = sizes.get(id).copied().unwrap_or((292.0, 150.0));
-                let px = (rx + lx).round();
-                let py = ly.round();
-                folded.insert(id.clone(), (px, py));
-                max_x = max_x.max(px + w);
-                row0_h = row0_h.max(py + h);
+        let mut row_y: f64 = 0.0;
+        for row_blocks in [&layer_blocks[..cols], &layer_blocks[cols..]] {
+            let mut rx: f64 = 0.0;
+            let mut row_bottom = row_y;
+            for (local_pos, block_w, block_h) in row_blocks {
+                for (id, (lx, ly)) in local_pos {
+                    let (w, h) = sizes.get(id).copied().unwrap_or(DEFAULT_CARD_SIZE);
+                    let px = (rx + lx).round();
+                    let py = (row_y + ly).round();
+                    folded.insert(id.clone(), (px, py));
+                    max_x = max_x.max(px + w);
+                    row_bottom = row_bottom.max(py + h);
+                }
+                row_bottom = row_bottom.max(row_y + block_h);
+                rx += block_w + gap_x;
             }
-            row0_h = row0_h.max(*block_h);
-            rx += block_w + gap_x;
+            row_y = row_bottom + gap_y;
         }
-
-        // Second pass: row 1 (layers cols..)
-        rx = 0.0;
-        let row1_y = row0_h + gap_y;
-        for (local_pos, block_w, _) in layer_blocks.iter().skip(cols) {
-            for (id, (lx, ly)) in local_pos {
-                let (w, h) = sizes.get(id).copied().unwrap_or((292.0, 150.0));
-                let px = (rx + lx).round();
-                let py = (row1_y + ly).round();
-                folded.insert(id.clone(), (px, py));
-                max_x = max_x.max(px + w);
-                max_y = max_y.max(py + h);
-            }
-            rx += block_w + gap_x;
-        }
-        return (folded, max_x, max_y.max(row0_h));
+        return (folded, max_x, (row_y - gap_y).max(0.0));
     }
 
     (positions, total_w, total_h)
 }
 
+fn sort_layer_by_barycenter<'a>(
+    layer: &mut [&'a str],
+    neighbors: &BTreeMap<&'a str, Vec<&'a str>>,
+    pos_in_layer: &mut BTreeMap<&'a str, f64>,
+) {
+    layer.sort_by(|&a, &b| {
+        let ba = barycenter(a, neighbors, pos_in_layer);
+        let bb = barycenter(b, neighbors, pos_in_layer);
+        ba.partial_cmp(&bb)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.cmp(b))
+    });
+    for (i, &u) in layer.iter().enumerate() {
+        pos_in_layer.insert(u, i as f64);
+    }
+}
+
 fn barycenter(node: &str, neighbors: &BTreeMap<&str, Vec<&str>>, pos: &BTreeMap<&str, f64>) -> f64 {
+    let fallback = pos.get(node).copied().unwrap_or(0.0);
     let Some(list) = neighbors.get(node) else {
-        return pos.get(node).copied().unwrap_or(0.0);
+        return fallback;
     };
-    if list.is_empty() {
-        return pos.get(node).copied().unwrap_or(0.0);
-    }
-    let sum: f64 = list.iter().filter_map(|n| pos.get(n)).sum();
-    let cnt = list.iter().filter(|n| pos.contains_key(*n)).count();
-    if cnt == 0 {
-        pos.get(node).copied().unwrap_or(0.0)
-    } else {
-        sum / (cnt as f64)
-    }
+    let (sum, cnt) = list
+        .iter()
+        .filter_map(|n| pos.get(n).copied())
+        .fold((0.0, 0usize), |(s, c), v| (s + v, c + 1));
+    if cnt == 0 { fallback } else { sum / (cnt as f64) }
 }
 
 /// Computes clean, zero-overlap, flow-ordered card bounds for either a selected subset
@@ -374,7 +333,7 @@ pub fn compute_auto_layout(doc: &Document, selected_ids: Option<&[CardId]>) -> V
         .iter()
         .map(|id| {
             let c = &doc.cards[id];
-            (id.clone(), (c.bounds.width, effective_card_height(c)))
+            (id.clone(), (c.bounds.width, c.effective_height()))
         })
         .collect();
 
@@ -521,7 +480,7 @@ pub fn build_auto_organize_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use manifold_protocol::{Link, LinkAnchor, PlaneState};
+    use manifold_protocol::{Card, Link, LinkAnchor, PlaneState};
 
     fn dummy_card(id: &str, tag: &str, x: f64, y: f64) -> Card {
         Card {

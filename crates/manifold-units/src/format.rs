@@ -322,6 +322,9 @@ fn format_fixed(value: f64, digits: u8) -> String {
     let factor = 10f64.powi(digits as i32);
     // Tiny nudge (1e-12 relative) avoids binary float 1.005 -> 1.00499999999999999 rounding down
     let scaled = (abs * factor + 1e-12 * (abs * factor).max(1.0)).round();
+    if !scaled.is_finite() {
+        return strip_neg_zero(format!("{sign}{:.*}", digits as usize, abs));
+    }
     if scaled == 0.0 {
         return format!("{:.*}", digits as usize, 0.0);
     }
@@ -335,8 +338,10 @@ fn split_sci_or_eng(value: f64, engineering: bool, digits: u8) -> (String, i32) 
     let abs = value.abs();
     let d = (digits as usize).max(1);
     let sci = format!("{:.*e}", d - 1, abs);
-    let (mant_str, exp_str) = sci.split_once('e').unwrap();
-    let exp: i32 = exp_str.parse().unwrap();
+    let Some((mant_str, exp_str)) = sci.split_once('e') else {
+        return (trim_trailing_zeros(format!("{sign}{sci}")), 0);
+    };
+    let exp: i32 = exp_str.parse().unwrap_or(0);
 
     if !engineering {
         let m = trim_trailing_zeros(format!("{sign}{mant_str}"));
@@ -345,7 +350,7 @@ fn split_sci_or_eng(value: f64, engineering: bool, digits: u8) -> (String, i32) 
 
     let eng_exp = exp.div_euclid(3) * 3;
     let shift = (exp - eng_exp) as usize;
-    let mant_val: f64 = mant_str.parse().unwrap();
+    let mant_val: f64 = mant_str.parse().unwrap_or(0.0);
     let scaled = mant_val * 10f64.powi(shift as i32);
     let frac_digits = (d - 1).saturating_sub(shift);
     let m = trim_trailing_zeros(format!("{sign}{:.*}", frac_digits, scaled));

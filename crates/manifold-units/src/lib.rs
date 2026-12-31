@@ -1287,4 +1287,20 @@ mod tests {
         // Dimensionless scalar returns empty
         assert!(compatible_units_for_quantity(Quantity::scalar(42.0)).is_empty());
     }
+
+    #[test]
+    fn format_parseable_and_compatible_units_edge_cases() {
+        for &v in &[0.0, -0.0, 1e-18, 1e18, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let q = Quantity::new(v, Dimension::POWER);
+            let s = format_parseable(q);
+            assert!(s.is_ascii(), "format_parseable must stay ASCII: {s}");
+            assert!(!compatible_units_for_quantity(q).is_empty());
+            let abs_q = Quantity::from_celsius(v);
+            let abs_s = format_parseable(abs_q);
+            assert!(abs_s.is_ascii() && abs_s.ends_with(" degC"), "got {abs_s}");
+            assert!(!display(q, Some(NumberFormat::fixed(4))).is_empty());
+        }
+        let nan_dim = Quantity::new(1.0, Dimension::new([f64::NAN; 8]));
+        assert!(compatible_units_for_quantity(nan_dim).is_empty());
+    }
 }

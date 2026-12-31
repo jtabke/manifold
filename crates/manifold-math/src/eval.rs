@@ -342,31 +342,10 @@ fn evaluate_expr_inner(
             // Handle affine °C and °F literals
             if *op == BinaryOp::Mul {
                 if let Expr::Unit(u) | Expr::Name { name: u, .. } = right.as_ref() {
-                    if u == "degC" {
-                        let n = evaluate_expr_inner(left, resolve, invoke, solve_depth)?;
-                        if !n.dimension.is_dimensionless() || n.absolute {
-                            return Err(MathError::Eval(
-                                "°C needs a plain numeric value.".to_string(),
-                            ));
-                        }
-                        return Ok(Quantity::from_celsius(n.value));
-                    }
-                    if u == "degF" {
-                        let n = evaluate_expr_inner(left, resolve, invoke, solve_depth)?;
-                        if !n.dimension.is_dimensionless() || n.absolute {
-                            return Err(MathError::Eval(
-                                "°F needs a plain numeric value.".to_string(),
-                            ));
-                        }
-                        return Ok(Quantity::from_fahrenheit(n.value));
-                    }
-                    if u == "lb" && is_signed_number(left) {
-                        let n = evaluate_expr_inner(left, resolve, invoke, solve_depth)?;
-                        let unit_q = lookup_unit("lb").unwrap();
-                        return Ok(Quantity::new(
-                            scale_unit_value(n.value, unit_q.value),
-                            unit_q.dimension,
-                        ));
+                    if let Some(q) = eval_special_unit_mul(u, left, || {
+                        evaluate_expr_inner(left, resolve, invoke, solve_depth)
+                    })? {
+                        return Ok(q);
                     }
                 }
             }
@@ -912,31 +891,10 @@ impl<'a> SolverCtx<'a> {
             Expr::Binary { op, left, right } => {
                 if *op == BinaryOp::Mul {
                     if let Expr::Unit(u) | Expr::Name { name: u, .. } = right.as_ref() {
-                        if u == "degC" {
-                            let n = self.eval_in_scope(left, locals, source_seed)?;
-                            if !n.dimension.is_dimensionless() || n.absolute {
-                                return Err(MathError::Eval(
-                                    "°C needs a plain numeric value.".to_string(),
-                                ));
-                            }
-                            return Ok(Quantity::from_celsius(n.value));
-                        }
-                        if u == "degF" {
-                            let n = self.eval_in_scope(left, locals, source_seed)?;
-                            if !n.dimension.is_dimensionless() || n.absolute {
-                                return Err(MathError::Eval(
-                                    "°F needs a plain numeric value.".to_string(),
-                                ));
-                            }
-                            return Ok(Quantity::from_fahrenheit(n.value));
-                        }
-                        if u == "lb" && is_signed_number(left) {
-                            let n = self.eval_in_scope(left, locals, source_seed)?;
-                            let unit_q = lookup_unit("lb").unwrap();
-                            return Ok(Quantity::new(
-                                scale_unit_value(n.value, unit_q.value),
-                                unit_q.dimension,
-                            ));
+                        if let Some(q) = eval_special_unit_mul(u, left, || {
+                            self.eval_in_scope(left, locals, source_seed)
+                        })? {
+                            return Ok(q);
                         }
                     }
                 }
@@ -952,6 +910,43 @@ impl<'a> SolverCtx<'a> {
                 Ok(res)
             }
         }
+    }
+}
+
+fn eval_special_unit_mul<F>(
+    u: &str,
+    left: &Expr,
+    eval_left: F,
+) -> Result<Option<Quantity>, MathError>
+where
+    F: FnOnce() -> Result<Quantity, MathError>,
+{
+    match u {
+        "degC" => {
+            let n = eval_left()?;
+            if !n.dimension.is_dimensionless() || n.absolute {
+                return Err(MathError::Eval("°C needs a plain numeric value.".to_string()));
+            }
+            Ok(Some(Quantity::from_celsius(n.value)))
+        }
+        "degF" => {
+            let n = eval_left()?;
+            if !n.dimension.is_dimensionless() || n.absolute {
+                return Err(MathError::Eval("°F needs a plain numeric value.".to_string()));
+            }
+            Ok(Some(Quantity::from_fahrenheit(n.value)))
+        }
+        "lb" if is_signed_number(left) => {
+            let n = eval_left()?;
+            if let Some(unit_q) = lookup_unit("lb") {
+                return Ok(Some(Quantity::new(
+                    scale_unit_value(n.value, unit_q.value),
+                    unit_q.dimension,
+                )));
+            }
+            Ok(None)
+        }
+        _ => Ok(None),
     }
 }
 
@@ -1418,8 +1413,8 @@ fn evaluate_expr_draw_inner(
         Expr::Binary { op, left, right } => {
             if *op == BinaryOp::Mul {
                 if let Expr::Unit(u) | Expr::Name { name: u, .. } = right.as_ref() {
-                    if u == "degC" {
-                        let n = evaluate_expr_draw_inner(
+                    if let Some(q) = eval_special_unit_mul(u, left, || {
+                        evaluate_expr_draw_inner(
                             left,
                             draw_idx,
                             draw_count,
@@ -1427,42 +1422,9 @@ fn evaluate_expr_draw_inner(
                             resolve,
                             invoke,
                             solve_depth,
-                        )?;
-                        if !n.dimension.is_dimensionless() || n.absolute {
-                            return Err(MathError::Eval("°C needs a plain numeric value.".to_string()));
-                        }
-                        return Ok(Quantity::from_celsius(n.value));
-                    }
-                    if u == "degF" {
-                        let n = evaluate_expr_draw_inner(
-                            left,
-                            draw_idx,
-                            draw_count,
-                            source_seed,
-                            resolve,
-                            invoke,
-                            solve_depth,
-                        )?;
-                        if !n.dimension.is_dimensionless() || n.absolute {
-                            return Err(MathError::Eval("°F needs a plain numeric value.".to_string()));
-                        }
-                        return Ok(Quantity::from_fahrenheit(n.value));
-                    }
-                    if u == "lb" && is_signed_number(left) {
-                        let n = evaluate_expr_draw_inner(
-                            left,
-                            draw_idx,
-                            draw_count,
-                            source_seed,
-                            resolve,
-                            invoke,
-                            solve_depth,
-                        )?;
-                        let unit_q = lookup_unit("lb").unwrap();
-                        return Ok(Quantity::new(
-                            scale_unit_value(n.value, unit_q.value),
-                            unit_q.dimension,
-                        ));
+                        )
+                    })? {
+                        return Ok(q);
                     }
                 }
             }

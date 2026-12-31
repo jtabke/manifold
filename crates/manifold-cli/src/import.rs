@@ -126,71 +126,42 @@ pub fn import_bom_csv(
             }
         }
 
-        if let (Some(col), Some(acc)) = (detected.mass_col, total_mass_kg.as_mut()) {
-            let raw = row.get(col).map(String::as_str).unwrap_or("").trim();
-            if !raw.is_empty() {
-                let default_unit = detected.mass_unit_hint.as_deref().unwrap_or("kg");
-                let q = parse_quantity_str(raw, Some(default_unit)).map_err(|e| {
-                    format!("BOM row {}: invalid mass '{}': {e}", row_idx + 2, raw)
-                })?;
-                if !q.dimension.same(Dimension::MASS) {
-                    return Err(format!(
-                        "BOM row {}: mass '{}' does not have mass dimension",
-                        row_idx + 2,
-                        raw
-                    ));
-                }
-                *acc += if detected.mass_is_extended {
-                    q.value
-                } else {
-                    qty * q.value
-                };
-            }
-        }
-
-        if let (Some(col), Some(acc)) = (detected.power_col, total_power_w.as_mut()) {
-            let raw = row.get(col).map(String::as_str).unwrap_or("").trim();
-            if !raw.is_empty() {
-                let default_unit = detected.power_unit_hint.as_deref().unwrap_or("W");
-                let q = parse_quantity_str(raw, Some(default_unit)).map_err(|e| {
-                    format!("BOM row {}: invalid power '{}': {e}", row_idx + 2, raw)
-                })?;
-                if !q.dimension.same(Dimension::POWER) {
-                    return Err(format!(
-                        "BOM row {}: power '{}' does not have power dimension",
-                        row_idx + 2,
-                        raw
-                    ));
-                }
-                *acc += if detected.power_is_extended {
-                    q.value
-                } else {
-                    qty * q.value
-                };
-            }
-        }
-
-        if let (Some(col), Some(acc)) = (detected.current_col, total_current_a.as_mut()) {
-            let raw = row.get(col).map(String::as_str).unwrap_or("").trim();
-            if !raw.is_empty() {
-                let default_unit = detected.current_unit_hint.as_deref().unwrap_or("A");
-                let q = parse_quantity_str(raw, Some(default_unit)).map_err(|e| {
-                    format!("BOM row {}: invalid current '{}': {e}", row_idx + 2, raw)
-                })?;
-                if !q.dimension.same(Dimension::CURRENT) {
-                    return Err(format!(
-                        "BOM row {}: current '{}' does not have current dimension",
-                        row_idx + 2,
-                        raw
-                    ));
-                }
-                *acc += if detected.current_is_extended {
-                    q.value
-                } else {
-                    qty * q.value
-                };
-            }
-        }
+        accumulate_bom_dimension_col(
+            row,
+            row_idx,
+            qty,
+            detected.mass_col,
+            detected.mass_unit_hint.as_deref(),
+            detected.mass_is_extended,
+            "kg",
+            "mass",
+            Dimension::MASS,
+            &mut total_mass_kg,
+        )?;
+        accumulate_bom_dimension_col(
+            row,
+            row_idx,
+            qty,
+            detected.power_col,
+            detected.power_unit_hint.as_deref(),
+            detected.power_is_extended,
+            "W",
+            "power",
+            Dimension::POWER,
+            &mut total_power_w,
+        )?;
+        accumulate_bom_dimension_col(
+            row,
+            row_idx,
+            qty,
+            detected.current_col,
+            detected.current_unit_hint.as_deref(),
+            detected.current_is_extended,
+            "A",
+            "current",
+            Dimension::CURRENT,
+            &mut total_current_a,
+        )?;
     }
 
     let mut lines = vec![format!("n_parts = {}", format_clean_f64(total_qty))];
@@ -1763,6 +1734,39 @@ fn extract_header_unit(header: &str) -> Option<String> {
     split_header_and_unit(header).1
 }
 
+#[allow(clippy::too_many_arguments)]
+fn accumulate_bom_dimension_col(
+    row: &[String],
+    row_idx: usize,
+    qty: f64,
+    col_opt: Option<usize>,
+    unit_hint: Option<&str>,
+    is_extended: bool,
+    fallback_unit: &str,
+    label: &str,
+    expected_dim: Dimension,
+    acc_opt: &mut Option<f64>,
+) -> Result<(), String> {
+    let (Some(col), Some(acc)) = (col_opt, acc_opt.as_mut()) else {
+        return Ok(());
+    };
+    let raw = row.get(col).map(String::as_str).unwrap_or("").trim();
+    if raw.is_empty() {
+        return Ok(());
+    }
+    let default_unit = unit_hint.unwrap_or(fallback_unit);
+    let q = parse_quantity_str(raw, Some(default_unit))
+        .map_err(|e| format!("BOM row {}: invalid {label} '{raw}': {e}", row_idx + 2))?;
+    if !q.dimension.same(expected_dim) {
+        return Err(format!(
+            "BOM row {}: {label} '{raw}' does not have {label} dimension",
+            row_idx + 2
+        ));
+    }
+    *acc += if is_extended { q.value } else { qty * q.value };
+    Ok(())
+}
+
 fn normalize_key(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -1785,22 +1789,23 @@ fn normalize_number_str(raw: &str) -> String {
     let norm_mantissa = match (has_comma, has_dot) {
         (false, _) => mantissa.to_string(),
         (true, true) => {
-            let last_comma = mantissa.rfind(',').unwrap();
-            let last_dot = mantissa.rfind('.').unwrap();
-            if last_comma > last_dot {
-                // European: 1.234,56
-                mantissa.replace('.', "").replace(',', ".")
+            if let (Some(last_comma), Some(last_dot)) = (mantissa.rfind(','), mantissa.rfind('.')) {
+                if last_comma > last_dot {
+                    // European: 1.234,56
+                    mantissa.replace('.', "").replace(',', ".")
+                } else {
+                    // US: 1,234.56
+                    mantissa.replace(',', "")
+                }
             } else {
-                // US: 1,234.56
-                mantissa.replace(',', "")
+                mantissa.to_string()
             }
         }
         (true, false) => {
             if mantissa.matches(',').count() > 1 {
                 // Multiple commas -> thousands separators (e.g. 1,234,567)
                 mantissa.replace(',', "")
-            } else {
-                let (int_raw, frac_part) = mantissa.split_once(',').unwrap();
+            } else if let Some((int_raw, frac_part)) = mantissa.split_once(',') {
                 let int_digits = int_raw.trim_start_matches(['+', '-']);
                 // Unambiguous European decimal comma when:
                 // - fractional part length != 3 (e.g. 1,25 or 0,5 or 3,1415), OR
@@ -1814,6 +1819,8 @@ fn normalize_number_str(raw: &str) -> String {
                 } else {
                     mantissa.replace(',', "")
                 }
+            } else {
+                mantissa.to_string()
             }
         }
     };

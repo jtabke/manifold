@@ -898,7 +898,7 @@ pub fn evaluate_sequence_step(
     if let Some(seq_case) = doc.cases.iter().find(|c| c.id == case_id) {
         if let CaseKind::Sequence { steps } = &seq_case.kind {
             if !steps.is_empty() {
-                let end = (step_index + 1).min(steps.len());
+                let end = step_index.saturating_add(1).min(steps.len());
                 let mut internal = evaluate_sequence_internal(
                     doc,
                     &base_cases,
@@ -937,6 +937,9 @@ fn evaluate_sequence_internal(
     plugins: &PluginResultStore,
     target_step_only_gates: bool,
 ) -> InternalEval {
+    if steps.is_empty() {
+        return evaluate_core(doc, base_cases, None, plugins, 0, 1);
+    }
     if sequence_has_state_or_prev(doc, base_cases, steps) {
         return evaluate_sequence_stateful_internal(
             doc,
@@ -947,20 +950,12 @@ fn evaluate_sequence_internal(
         );
     }
 
+    let base_non_seq = non_sequence_base_cases(doc, base_cases);
     let mut step_evals = Vec::with_capacity(steps.len());
     let mut running_integrals: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
 
     for (step_idx, step) in steps.iter().enumerate() {
-        let mut stack: Vec<CaseId> = base_cases
-            .iter()
-            .filter(|id| {
-                doc.cases
-                    .iter()
-                    .find(|c| c.id == **id)
-                    .is_some_and(|c| !matches!(c.kind, CaseKind::Sequence { .. }))
-            })
-            .cloned()
-            .collect();
+        let mut stack = base_non_seq.clone();
         stack.push(step.case_id.clone());
 
         let step_overlay = merge_cases(doc, &stack);
@@ -1025,13 +1020,17 @@ fn evaluate_sequence_internal(
                         if val_map.contains_key(&int_name) {
                             continue;
                         }
-                        let delta_val = q.value * step.duration_s;
+                        let delta_val = if step.duration_s.is_finite() {
+                            q.value * step.duration_s
+                        } else {
+                            0.0
+                        };
                         let entry = running_integrals
                             .entry(cid.clone())
                             .or_default()
                             .entry(int_name)
                             .or_insert_with(|| Quantity::new(0.0, int_dim));
-                        if entry.dimension.same(int_dim) {
+                        if entry.dimension.same(int_dim) && delta_val.is_finite() {
                             entry.value += delta_val;
                         }
                     }
@@ -1044,7 +1043,9 @@ fn evaluate_sequence_internal(
 
     // Use final step as the base snapshot, attaching sparklines across phases, worst-case gates,
     // and cumulative integrated quantities.
-    let mut last = step_evals.pop().unwrap().1;
+    let Some((_, mut last)) = step_evals.pop() else {
+        return evaluate_core(doc, base_cases, None, plugins, 0, 1);
+    };
     let all_steps: Vec<(f64, InternalEval)> = step_evals;
     let mut total_gates: u32 = 0;
     let mut passing_gates: u32 = 0;
@@ -1405,6 +1406,10 @@ fn evaluate_sequence_stateful_internal(
     const SUBSTEPS: usize = 16;
     const MAX_SUBDIV: usize = 4;
 
+    if steps.is_empty() {
+        return evaluate_core(doc, base_cases, None, plugins, 0, 1);
+    }
+
     let base_non_seq = non_sequence_base_cases(doc, base_cases);
 
     // Initialize state_vals at t = 0 from step 0's init_expr (also validates rate * s == init dim).
@@ -1570,12 +1575,15 @@ fn evaluate_sequence_stateful_internal(
             out
         };
 
-        let final_step_ev = if step_state_decls.is_empty() || step.duration_s <= 0.0 {
+        let valid_duration = step.duration_s.is_finite() && step.duration_s > 0.0;
+        let final_step_ev = if step_state_decls.is_empty() || !valid_duration {
             let (_, ev) = eval_at_state(&state_vals);
             if should_record_gates {
                 record_worst_gates(&mut worst_gates, &ev.gates);
             }
-            t += step.duration_s.max(0.0);
+            if valid_duration {
+                t += step.duration_s;
+            }
             ev
         } else {
             let dt_base = step.duration_s / (SUBSTEPS as f64);
@@ -7118,5 +7126,54 @@ mod tests {
             .expect("l-torque link eval");
         assert_eq!(link_eval.status, LinkStatus::Ok);
         assert_eq!(link_eval.formatted, "2.53 Nm");
+    }
+
+    #[test]
+    fn evaluate_sequence_step_handles_empty_and_non_finite_durations() {
+        let mut doc = GraphEngine::new("empty-seq").document().clone();
+        let plugins = PluginResultStore::new();
+        // Empty doc & missing case never panic
+        let snap0 = evaluate_sequence_step(&doc, "missing", usize::MAX, &plugins);
+        assert!(snap0.cards.is_empty());
+
+        // Sequence with 0.0, -0.0, NaN, Inf durations never panics or leaks non-finite state
+        doc.cases.push(Case {
+            id: "s1".into(),
+            name: "Seq".into(),
+            status: CaseStatus::Draft,
+            author: None,
+            kind: CaseKind::Sequence {
+                steps: vec![
+                    manifold_protocol::SequenceStep {
+                        case_id: "p0".into(),
+                        duration_s: 0.0,
+                        label: None,
+                    },
+                    manifold_protocol::SequenceStep {
+                        case_id: "p0".into(),
+                        duration_s: -0.0,
+                        label: None,
+                    },
+                    manifold_protocol::SequenceStep {
+                        case_id: "p0".into(),
+                        duration_s: f64::NAN,
+                        label: None,
+                    },
+                    manifold_protocol::SequenceStep {
+                        case_id: "p0".into(),
+                        duration_s: f64::INFINITY,
+                        label: None,
+                    },
+                ],
+            },
+            overrides: BTreeMap::new(),
+            tab_selections: BTreeMap::new(),
+            muted_cards: Vec::new(),
+            active_counts: BTreeMap::new(),
+            added_cards: Vec::new(),
+            added_links: Vec::new(),
+        });
+        let snap = evaluate_sequence_step(&doc, "s1", usize::MAX, &plugins);
+        assert!(snap.cards.is_empty());
     }
 }

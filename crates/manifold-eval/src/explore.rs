@@ -85,15 +85,8 @@ pub fn sweep_with_scale(
         };
         x_values.push(x);
 
-        let sample_qty = Quantity {
-            value: if base_qty.absolute { x + 273.15 } else { x },
-            dimension: base_qty.dimension,
-            absolute: base_qty.absolute,
-        };
-        let mut ov = BTreeMap::new();
-        let mut card_ov = BTreeMap::new();
-        card_ov.insert(input_symbol.to_string(), sample_qty);
-        ov.insert(input_card_id.to_string(), card_ov);
+        let sample_qty = quantity_from_reading(base_qty, x);
+        let ov = single_override(input_card_id, input_symbol, sample_qty);
 
         let ev = evaluate_core(doc, active, Some(&ov), &plugins, 0, 1);
         passing_gates.push(ev.snapshot.passing_gates);
@@ -106,7 +99,7 @@ pub fn sweep_with_scale(
                 .unwrap_or(cid.as_str());
             for (sym, &q) in val_map {
                 let key = format!("{card_name} · {sym}");
-                let val = if q.absolute { q.value - 273.15 } else { q.value };
+                let val = quantity_reading(q);
                 let unit = reading_unit(q);
                 let entry = series_data
                     .entry(key)
@@ -195,7 +188,7 @@ pub fn sensitivity(
                 continue;
             };
             let q0 = unscale_symbol_quantity(card, &stmt.name, raw_q0, &overlay);
-            let x0 = if q0.absolute { q0.value - 273.15 } else { q0.value };
+            let x0 = quantity_reading(q0);
             let h = if x0.abs() > 1e-30 {
                 x0.abs() * 0.005
             } else {
@@ -203,23 +196,13 @@ pub fn sensitivity(
             };
 
             let eval_at = |x: f64| -> Option<f64> {
-                let mut ov = BTreeMap::new();
-                let mut card_ov = BTreeMap::new();
-                card_ov.insert(
-                    stmt.name.clone(),
-                    Quantity {
-                        value: if q0.absolute { x + 273.15 } else { x },
-                        dimension: q0.dimension,
-                        absolute: q0.absolute,
-                    },
-                );
-                ov.insert(cid.clone(), card_ov);
+                let ov = single_override(cid, &stmt.name, quantity_from_reading(q0, x));
                 let ev = evaluate_core(doc, active, Some(&ov), &plugins, 0, 1);
                 let qy = ev
                     .raw_card_values
                     .get(target_card_id)
                     .and_then(|m| m.get(target_symbol))?;
-                Some(if qy.absolute { qy.value - 273.15 } else { qy.value })
+                Some(quantity_reading(*qy))
             };
             let (Some(y_plus), Some(y_minus)) = (eval_at(x0 + h), eval_at(x0 - h)) else {
                 continue;
@@ -331,17 +314,7 @@ pub fn solve_for(
     };
 
     let eval_residual = |x: f64| -> Option<(f64, f64)> {
-        let mut ov = BTreeMap::new();
-        let mut card_ov = BTreeMap::new();
-        card_ov.insert(
-            input_symbol.to_string(),
-            Quantity {
-                value: if base_in.absolute { x + 273.15 } else { x },
-                dimension: base_in.dimension,
-                absolute: base_in.absolute,
-            },
-        );
-        ov.insert(input_card_id.to_string(), card_ov);
+        let ov = single_override(input_card_id, input_symbol, quantity_from_reading(base_in, x));
         let ev = evaluate_core(doc, active, Some(&ov), &plugins, 0, 1);
         let vals = ev.raw_card_values.get(gate_card_id)?;
         let actual = vals.get(&gate_stmt.name)?;
@@ -588,19 +561,7 @@ pub fn pareto_explore_configured(
         let mut probe_cases = active.to_vec();
         probe_cases.push(probe_id);
         let ev = evaluate_core(&temp_doc, &probe_cases, None, plugins, 0, 1);
-
-        let mut worst_margin = f64::INFINITY;
-        for ce in ev.snapshot.cards.values() {
-            for g in &ce.gates {
-                let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
-                if m < worst_margin {
-                    worst_margin = m;
-                }
-            }
-        }
-        if !worst_margin.is_finite() {
-            worst_margin = 0.0;
-        }
+        let worst_margin = worst_margin_from_snapshot(&ev.snapshot, false);
 
         // Domain-agnostic objective aggregation across non-muted cards, enforcing strict
         // dimensional compatibility (`q.dimension == sum.dimension`), respecting `SymbolMeta.rollup`,
@@ -1540,10 +1501,45 @@ fn normalize_bounds(lo_opt: Option<f64>, hi_opt: Option<f64>, q: Quantity) -> (f
     (lo, hi)
 }
 
+fn gate_margin_fallback(margin_pct: Option<f64>, pass: bool) -> f64 {
+    margin_pct.unwrap_or(if pass { 10.0 } else { -25.0 })
+}
+
+fn single_override(
+    card_id: &str,
+    symbol: &str,
+    qty: Quantity,
+) -> BTreeMap<CardId, BTreeMap<String, Quantity>> {
+    let mut card_ov = BTreeMap::new();
+    card_ov.insert(symbol.to_string(), qty);
+    let mut ov = BTreeMap::new();
+    ov.insert(card_id.to_string(), card_ov);
+    ov
+}
+
+fn worst_margin_from_snapshot(
+    snap: &manifold_protocol::EvaluatedSnapshot,
+    skip_muted: bool,
+) -> f64 {
+    let mut worst = f64::INFINITY;
+    for ce in snap.cards.values() {
+        if skip_muted && ce.status == manifold_protocol::CardStatus::Muted {
+            continue;
+        }
+        for g in &ce.gates {
+            let m = gate_margin_fallback(g.margin_pct, g.pass);
+            if m < worst {
+                worst = m;
+            }
+        }
+    }
+    if worst.is_finite() { worst } else { 0.0 }
+}
+
 fn worst_margin_from_fast(ev: &FastEvalOut) -> f64 {
     let mut worst = f64::INFINITY;
     for g in &ev.gates {
-        let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+        let m = gate_margin_fallback(g.margin_pct, g.pass);
         if m < worst {
             worst = m;
         }
@@ -1675,7 +1671,7 @@ fn rank_knobs_by_shadow_price(
         .gates
         .iter()
         .map(|g| {
-            let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+            let m = gate_margin_fallback(g.margin_pct, g.pass);
             let cname = doc
                 .cards
                 .get(&g.card_id)
@@ -1770,10 +1766,7 @@ fn rank_knobs_by_shadow_price(
         let dirty_mask = fast.dirty_scc_mask_for_cards([knob.card_id.as_str()]);
 
         let eval_margin = |x: f64| -> FastEvalOut {
-            let mut ov = BTreeMap::new();
-            let mut card_ov = BTreeMap::new();
-            card_ov.insert(knob.symbol.clone(), quantity_from_reading(knob.base_qty, x));
-            ov.insert(knob.card_id.clone(), card_ov);
+            let ov = single_override(&knob.card_id, &knob.symbol, quantity_from_reading(knob.base_qty, x));
             fast.eval_fast_pruned(&ov, &dirty_mask)
         };
 
@@ -2099,7 +2092,7 @@ pub fn feasible_map_2d_with_plugins(
             let mut worst_m = f64::INFINITY;
             let mut binding_idx = -1i32;
             for g in &ev.gates {
-                let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
+                let m = gate_margin_fallback(g.margin_pct, g.pass);
                 if m < worst_m {
                     worst_m = m;
                     binding_idx = gate_index_map
@@ -2592,19 +2585,7 @@ pub fn adversarial_stress_with_plugins(
         .map(|ce| ce.errors.len() as u32)
         .sum();
     let baseline_worst = {
-        let mut w = f64::INFINITY;
-        for ce in base_full.snapshot.cards.values() {
-            if ce.status == manifold_protocol::CardStatus::Muted {
-                continue;
-            }
-            for g in &ce.gates {
-                let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
-                if m < w {
-                    w = m;
-                }
-            }
-        }
-        round2(if w.is_finite() { w } else { 0.0 })
+        round2(worst_margin_from_snapshot(&base_full.snapshot, true))
     };
 
     let eval_stress_overlay = |label: String,
@@ -2643,23 +2624,7 @@ pub fn adversarial_stress_with_plugins(
             .sum();
         let added_errors = after_errors.saturating_sub(baseline_errors);
 
-        let mut worst_after = f64::INFINITY;
-        for ce in ev.snapshot.cards.values() {
-            if ce.status == manifold_protocol::CardStatus::Muted {
-                continue;
-            }
-            for g in &ce.gates {
-                let m = g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 });
-                if m < worst_after {
-                    worst_after = m;
-                }
-            }
-        }
-        let worst_after_pct = round2(if worst_after.is_finite() {
-            worst_after
-        } else {
-            0.0
-        });
+        let worst_after_pct = round2(worst_margin_from_snapshot(&ev.snapshot, true));
 
         StressScenario {
             id: String::new(),

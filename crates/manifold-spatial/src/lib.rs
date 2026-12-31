@@ -3,32 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use manifold_protocol::{Card, CardId, Document, LinkAnchor, Rect, VisualLayer};
+use manifold_protocol::{Card, CardId, Document, LinkAnchor, Rect};
 pub use manifold_protocol::{Point2D, RoutedLink, SnapResult};
 use rstar::{RTree, RTreeObject, AABB};
 
 /// Effective visual card height matching `renderer.ts` (`computeCardHeight`) and `layout.rs`
 /// so tall equation/tab/view/CSV cards have zero unclickable dead zones at the bottom.
 pub fn effective_card_height(card: &Card) -> f64 {
-    let mut h = 42.0_f64;
-    if let Some(model) = &card.model {
-        if model.tabs.len() > 1 {
-            h += 25.0;
-        }
-        if let Some(tab) = model
-            .tabs
-            .iter()
-            .find(|t| t.id == model.active_tab)
-            .or_else(|| model.tabs.first())
-        {
-            h += (tab.lines.len() as f64) * 25.0 + 16.0;
-        }
-    } else if matches!(card.visual, Some(VisualLayer::View { .. })) {
-        h += 160.0;
-    } else if card.data.is_some() {
-        h += 24.0;
-    }
-    card.bounds.height.max(h)
+    card.effective_height()
 }
 
 #[derive(Debug, Clone)]
@@ -170,7 +152,7 @@ fn anchor_point(card: &Card, anchor: &LinkAnchor, is_source: bool) -> Point2D {
 }
 
 pub fn snap_to_grid(x: f64, y: f64, grid: f64) -> SnapResult {
-    if grid <= 0.0 || !grid.is_finite() {
+    if grid <= 0.0 || !grid.is_finite() || !x.is_finite() || !y.is_finite() {
         return SnapResult {
             x,
             y,
@@ -228,7 +210,7 @@ mod tests {
 
     #[test]
     fn tall_equation_card_is_hittable_and_selectable_to_bottom_edge() {
-        use manifold_protocol::{DataLayer, ModelLayer, Tab, TabFidelity, ViewKind};
+        use manifold_protocol::{DataLayer, ModelLayer, Tab, TabFidelity, ViewKind, VisualLayer};
 
         let lines: Vec<String> = (1..=16).map(|i| format!("x_{i} = {i} W")).collect();
         let mut cards = BTreeMap::new();

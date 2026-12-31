@@ -139,6 +139,32 @@ pub struct Card {
     pub metadata: BTreeMap<String, serde_json::Value>,
 }
 
+impl Card {
+    /// Effective visual card height matching `renderer.ts` (`computeCardHeight`)
+    /// so layout and spatial hit-testing stay in lockstep.
+    pub fn effective_height(&self) -> f64 {
+        let mut h = 42.0_f64;
+        if let Some(model) = &self.model {
+            if model.tabs.len() > 1 {
+                h += 25.0;
+            }
+            if let Some(tab) = model
+                .tabs
+                .iter()
+                .find(|t| t.id == model.active_tab)
+                .or_else(|| model.tabs.first())
+            {
+                h += (tab.lines.len() as f64) * 25.0 + 16.0;
+            }
+        } else if matches!(self.visual, Some(VisualLayer::View { .. })) {
+            h += 160.0;
+        } else if self.data.is_some() {
+            h += 24.0;
+        }
+        self.bounds.height.max(h)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum VisualLayer {

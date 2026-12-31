@@ -105,8 +105,7 @@ fn collapse_sci_times_ten(s: &str) -> String {
     }
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
-    while i < s.len() {
-        let ch = s[i..].chars().next().unwrap();
+    while let Some(ch) = s[i..].chars().next() {
         if ch == '×' {
             let after_idx = i + ch.len_utf8();
             if let Some((trim_len, exp_str, consumed_after)) =
@@ -156,7 +155,7 @@ fn try_match_sci_times_ten(before: &str, after: &str) -> Option<(usize, String, 
     // Reject if the number is actually part of an identifier, exponent, or existing scientific literal.
     if num_start > 0 {
         let prefix = &trimmed[..num_start];
-        let prev_char = prefix.chars().next_back().unwrap();
+        let prev_char = prefix.chars().next_back()?;
         if is_ident_continue(prev_char) || prev_char == '.' || prev_char == '^' {
             return None;
         }
@@ -399,10 +398,9 @@ fn parse_statement_inner(text: &str, allow_user_calls: bool) -> Result<Statement
 
 fn is_valid_display_unit(s: &str) -> bool {
     let trimmed = s.trim();
-    if trimmed.is_empty() {
+    let Some(first) = trimmed.chars().next() else {
         return false;
-    }
-    let first = trimmed.chars().next().unwrap();
+    };
     if matches!(first, '+' | '-' | '*' | '/' | '^') {
         return false;
     }
@@ -524,8 +522,7 @@ fn tokenize(body: &str) -> Result<Vec<Token>, MathError> {
     let mut tokens = Vec::new();
     let bytes = body.as_bytes();
     let mut i = 0;
-    while i < body.len() {
-        let ch = body[i..].chars().next().unwrap();
+    while let Some(ch) = body[i..].chars().next() {
         if ch.is_whitespace() {
             i += ch.len_utf8();
             continue;
@@ -639,8 +636,7 @@ fn tokenize(body: &str) -> Result<Vec<Token>, MathError> {
             c if is_ident_start(c) => {
                 let start = i;
                 i += c.len_utf8();
-                while i < body.len() {
-                    let next = body[i..].chars().next().unwrap();
+                while let Some(next) = body[i..].chars().next() {
                     if is_ident_continue(next) {
                         i += next.len_utf8();
                     } else {
