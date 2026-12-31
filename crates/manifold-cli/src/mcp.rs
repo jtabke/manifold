@@ -133,14 +133,15 @@ pub fn mcp_tools_list() -> JsonValue {
         },
         {
             "name": "explore",
-            "description": "Run Rust physics queries: impact, sensitivity, sweep, solve_for, pareto, feasible_map_2d, back_solve, adversarial_stress, or calibrate.",
+            "description": "Run Rust physics queries: impact, sensitivity, sweep, solve_for, pareto, feasible_map_2d, back_solve, adversarial_stress, calibrate, or tornado.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
                 "properties": {
-                    "action": { "type": "string", "enum": ["impact", "sensitivity", "sweep", "solve_for", "pareto", "feasible_map_2d", "back_solve", "adversarial_stress", "calibrate"] },
+                    "action": { "type": "string", "enum": ["impact", "sensitivity", "sweep", "solve_for", "pareto", "feasible_map_2d", "back_solve", "adversarial_stress", "calibrate", "tornado"] },
                     "cardId": { "type": "string" },
                     "symbol": { "type": "string" },
+                    "maximize": { "type": "boolean" },
                     "gateLineIndex": { "type": "integer" },
                     "inputCardId": { "type": "string" },
                     "inputSymbol": { "type": "string" },
@@ -261,6 +262,11 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "busOp": "sum|max|min",
                 "scaleBy": "none|installedCount|activeCount"
             },
+            "tabFidelityVariants": [
+                { "kind": "equations" },
+                { "kind": "plugin", "pluginId": "plugin.id" },
+                { "kind": "linked", "cardId": "referenced-card-id" }
+            ],
             "uncertaintySyntax": "x = 10 ± 0.5 kW or x = 25 mOhm ± 10%",
             "visualViewKinds": ["plot", "feasibleMap2D", "blueprint2D", "compareMatrix"],
             "implicitSolverSyntax": "x = solve(residual_expr, x, guess_with_unit)"
@@ -308,11 +314,12 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "sensitivity": { "required": ["cardId", "symbol"], "optional": ["caseIds"] },
                 "sweep": { "required": ["cardId", "symbol", "min", "max"], "optional": ["unit", "steps", "caseIds", "outputs"] },
                 "solve_for": { "required": ["cardId", "gateLineIndex", "inputCardId", "inputSymbol", "min", "max"], "optional": ["unit", "caseIds"] },
-                "pareto": { "optional": ["symbol", "caseIds"] },
+                "pareto": { "optional": ["symbol", "maximize", "caseIds"] },
                 "feasible_map_2d": { "optional": ["xCardId", "xSymbol", "xMin", "xMax", "yCardId", "ySymbol", "yMin", "yMax", "resolution", "caseIds"] },
                 "back_solve": { "optional": ["cardId", "gateLineIndex", "targetMarginPct", "maxDeltaPct", "caseIds"] },
                 "adversarial_stress": { "optional": ["caseIds"] },
-                "calibrate": { "required": ["targets"], "optional": ["knobs", "maxDeltaPct", "caseIds"] }
+                "calibrate": { "required": ["targets"], "optional": ["knobs", "maxDeltaPct", "caseIds"] },
+                "tornado": { "optional": ["cardId", "gateLineIndex", "caseIds"] }
             },
             "registeredPlugins": ctx.plugin_registry.ids()
         }),
@@ -649,10 +656,33 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                 }
                 "pareto" => {
                     let obj = args.get("symbol").and_then(JsonValue::as_str);
-                    let res = manifold_eval::pareto_explore_with_plugins(
+                    let maximize = args
+                        .get("maximize")
+                        .and_then(JsonValue::as_bool)
+                        .unwrap_or(false);
+                    let res = manifold_eval::pareto_explore_configured(
                         ctx.engine.document(),
                         case_ids.as_deref(),
                         obj,
+                        maximize,
+                        &ctx.plugin_cache,
+                    );
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
+                }
+                "tornado" => {
+                    let gate_cid = args
+                        .get("cardId")
+                        .and_then(JsonValue::as_str)
+                        .filter(|s| !s.trim().is_empty());
+                    let gate_line = args
+                        .get("gateLineIndex")
+                        .and_then(JsonValue::as_u64)
+                        .map(|v| v as u32);
+                    let res = manifold_eval::variance_tornado_with_plugins(
+                        ctx.engine.document(),
+                        gate_cid,
+                        gate_line,
+                        case_ids.as_deref(),
                         &ctx.plugin_cache,
                     );
                     Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
@@ -1136,5 +1166,329 @@ mod tests {
         assert!(cal.rmse_after_pct < 0.1, "got rmse_after={}", cal.rmse_after_pct);
         assert!(cal.r_squared > 0.999, "got r2={}", cal.r_squared);
         assert!(cal.overrides.contains_key("th.R_th"));
+    }
+
+    #[test]
+    fn autonomous_coengineering_diagnoses_and_hardens_failing_system() {
+        use manifold_protocol::{
+            AdversarialStressResult, BackSolveResult, Case, CaseKind, CaseStatus,
+            FeasibleMap2DResult, Link, LinkAnchor, LinkKind, TornadoResult,
+        };
+
+        let mut engine = GraphEngine::new("mcp-coeng-test");
+
+        // Build a failing 2-card coupled system with ± uncertainties:
+        // Card 1 ("src"): produces P_gen from tunable area A and efficiency eta (± uncertainties)
+        // Card 2 ("load"): receives P_in from src.P_gen, computes margin against P_req with failing gate
+        let src_card = Card {
+            id: "src".into(),
+            parent_id: None,
+            name: "Generator".into(),
+            revision: 0,
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 260.0,
+                height: 160.0,
+            },
+            planes: default_planes(),
+            tags: vec!["supply".into()],
+            muted: false,
+            count: 1.0,
+            active_count: None,
+            visual: None,
+            model: Some(ModelLayer {
+                tabs: vec![Tab {
+                    id: "default".into(),
+                    name: "Default".into(),
+                    fidelity: TabFidelity::Equations,
+                    lines: vec![
+                        "flux = 1000 ± 50 W/m^2".into(),
+                        "area = 8.0 ± 0.2 m^2".into(),
+                        "eff = 0.20 ± 0.01".into(),
+                        "P_gen = flux * area * eff".into(),
+                    ],
+                    note: None,
+                }],
+                active_tab: "default".into(),
+                symbols: BTreeMap::new(),
+                iterative: false,
+            }),
+            data: None,
+            markup: vec![],
+            metadata: BTreeMap::new(),
+        };
+
+        let load_card = Card {
+            id: "load".into(),
+            parent_id: None,
+            name: "Subsystem Load".into(),
+            revision: 0,
+            bounds: Rect {
+                x: 340.0,
+                y: 0.0,
+                width: 260.0,
+                height: 160.0,
+            },
+            planes: default_planes(),
+            tags: vec!["demand".into()],
+            muted: false,
+            count: 1.0,
+            active_count: None,
+            visual: None,
+            model: Some(ModelLayer {
+                tabs: vec![Tab {
+                    id: "default".into(),
+                    name: "Default".into(),
+                    fidelity: TabFidelity::Equations,
+                    lines: vec![
+                        "P_req = 2000 ± 80 W".into(),
+                        "P_in >= P_req".into(),
+                    ],
+                    note: None,
+                }],
+                active_tab: "default".into(),
+                symbols: BTreeMap::new(),
+                iterative: false,
+            }),
+            data: None,
+            markup: vec![],
+            metadata: BTreeMap::new(),
+        };
+
+        let flow_link = Link {
+            id: "l1".into(),
+            from: LinkAnchor::Symbol {
+                card_id: "src".into(),
+                symbol: "P_gen".into(),
+            },
+            to: LinkAnchor::Symbol {
+                card_id: "load".into(),
+                symbol: "P_in".into(),
+            },
+            kind: LinkKind::Flow {
+                label: Some("power".into()),
+            },
+            muted: false,
+            waypoints: vec![],
+        };
+
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Create failing 2-card system".into()),
+                commands: vec![
+                    Command::AddCard {
+                        card: src_card,
+                        alias: None,
+                    },
+                    Command::AddCard {
+                        card: load_card,
+                        alias: None,
+                    },
+                    Command::AddLink {
+                        link: flow_link,
+                        alias: None,
+                    },
+                ],
+            })
+            .unwrap();
+
+        let mut ctx = McpContext::new(engine, None);
+
+        // Verify capabilities expose tornado, maximize, and TabFidelity::Linked
+        let cap_explore = handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 0, "method": "tools/call",
+                "params": { "name": "capabilities", "arguments": { "topic": "explore" } }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        let cap_explore_txt = cap_explore["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(cap_explore_txt.contains("\"tornado\""), "{cap_explore_txt}");
+        assert!(cap_explore_txt.contains("\"maximize\""), "{cap_explore_txt}");
+
+        let cap_card = handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 100, "method": "tools/call",
+                "params": { "name": "capabilities", "arguments": { "topic": "card" } }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        let cap_card_txt = cap_card["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(cap_card_txt.contains("\"linked\""), "{cap_card_txt}");
+
+        // 1. Agent calls `inspect_graph` and detects failing gate (1600 W < 2000 W)
+        let inspect_resp = handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "inspect_graph", "arguments": { "include": ["summary", "equations", "links"] } }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(inspect_resp["result"]["isError"], false);
+        let inspect_val: JsonValue =
+            serde_json::from_str(inspect_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        let initial_rev = inspect_val["revision"].as_u64().unwrap();
+        assert_eq!(inspect_val["totalGates"].as_u64(), Some(1));
+        assert_eq!(inspect_val["passingGates"].as_u64(), Some(0));
+
+        // 2a. Agent calls `explore(action="feasible_map_2d")`
+        let map_resp = handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {
+                    "name": "explore",
+                    "arguments": {
+                        "action": "feasible_map_2d",
+                        "xCardId": "src",
+                        "xSymbol": "area",
+                        "yCardId": "src",
+                        "ySymbol": "eff",
+                        "resolution": 7
+                    }
+                }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(map_resp["result"]["isError"], false);
+        let map_res: FeasibleMap2DResult =
+            serde_json::from_str(map_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(map_res.resolution, 7);
+        assert_eq!(map_res.passing_gates.len(), 49);
+        assert_eq!(map_res.total_gates, 1);
+
+        // 2b. Agent calls `explore(action="adversarial_stress")`
+        let stress_resp = handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {
+                    "name": "explore",
+                    "arguments": { "action": "adversarial_stress" }
+                }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(stress_resp["result"]["isError"], false);
+        let stress_res: AdversarialStressResult =
+            serde_json::from_str(stress_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(stress_res.total_gates, 1);
+        assert!(!stress_res.scenarios.is_empty());
+
+        // 2c. Agent calls `explore(action="tornado")` to identify top uncertainty drivers
+        let tornado_resp = handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": {
+                    "name": "explore",
+                    "arguments": { "action": "tornado" }
+                }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(tornado_resp["result"]["isError"], false);
+        let tornado_res: TornadoResult =
+            serde_json::from_str(tornado_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(tornado_res.gate_card_id, "load");
+        assert!(
+            !tornado_res.drivers.is_empty(),
+            "expected ± uncertainty variance drivers in tornado output"
+        );
+
+        // 2d. Agent calls `explore(action="back_solve")` to synthesize hardening overrides
+        let back_resp = handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                "params": {
+                    "name": "explore",
+                    "arguments": {
+                        "action": "back_solve",
+                        "targetMarginPct": 10.0,
+                        "maxDeltaPct": 60.0
+                    }
+                }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(back_resp["result"]["isError"], false);
+        let back_res: BackSolveResult =
+            serde_json::from_str(back_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert!(back_res.converged, "expected back_solve convergence: {back_res:?}");
+        assert_eq!(back_res.after_passing_gates, back_res.total_gates);
+        assert!(!back_res.overrides.is_empty());
+
+        // 3. Agent uses `back_solve.overrides` to stage & apply a hardened Case via `prepare_edit`
+        let hardened_case = Case {
+            id: "hardened".into(),
+            name: "Hardened Design".into(),
+            status: CaseStatus::Proposed,
+            author: Some("mcp-agent".into()),
+            kind: CaseKind::Overlay,
+            overrides: back_res.overrides,
+            tab_selections: BTreeMap::new(),
+            muted_cards: vec![],
+            active_counts: BTreeMap::new(),
+            added_cards: vec![],
+            added_links: vec![],
+        };
+        let batch = CommandBatch {
+            expected_revision: initial_rev,
+            summary: Some("Apply back_solve hardened Case".into()),
+            commands: vec![
+                Command::UpsertCase { case: hardened_case },
+                Command::SetActiveCases {
+                    case_ids: vec!["hardened".into()],
+                },
+            ],
+        };
+        let prep_resp = handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                "params": {
+                    "name": "prepare_edit",
+                    "arguments": { "batch": batch, "apply": true }
+                }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(prep_resp["result"]["isError"], false, "{prep_resp}");
+        let prep_val: JsonValue =
+            serde_json::from_str(prep_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(prep_val["canApply"], true);
+        assert_eq!(prep_val["applied"], true);
+
+        // 4. Verify via `inspect_graph` that passing_gates == total_gates!
+        let verify_resp = handle_mcp_request(
+            &json!({
+                "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                "params": { "name": "inspect_graph", "arguments": {} }
+            }),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(verify_resp["result"]["isError"], false);
+        let verify_val: JsonValue =
+            serde_json::from_str(verify_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(verify_val["totalGates"].as_u64(), Some(1));
+        assert_eq!(
+            verify_val["passingGates"].as_u64(),
+            verify_val["totalGates"].as_u64(),
+            "expected hardened system to pass all gates: {verify_val}"
+        );
     }
 }

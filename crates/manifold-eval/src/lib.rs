@@ -32,7 +32,8 @@ use sha2::{Digest, Sha256};
 pub use explore::{
     adversarial_stress, adversarial_stress_with_plugins, back_solve, back_solve_with_plugins,
     calibrate, calibrate_with_plugins, feasible_map_2d, feasible_map_2d_with_plugins,
-    pareto_explore, pareto_explore_with_plugins, sensitivity, solve_for, sweep,
+    pareto_explore, pareto_explore_configured, pareto_explore_with_plugins, sensitivity,
+    solve_for, sweep, variance_tornado, variance_tornado_with_plugins,
 };
 
 const ENSEMBLE_DRAWS: usize = 64;
@@ -5195,5 +5196,190 @@ mod tests {
         };
         assert!((e_prev - 140.0).abs() < 1e-9, "expected E_prev=140 J, got {e_prev}");
         assert!((e_final - 165.0).abs() < 1e-9, "expected E=165 J, got {e_final}");
+    }
+
+    #[test]
+    fn scale_200_card_graph_evaluates_fast_and_prunes_cleanly() {
+        use std::time::Instant;
+
+        let mut engine = GraphEngine::new("scale-200");
+        let mut cmds = Vec::new();
+
+        // Build a deterministic 200-card, 20-subsystem DAG (10 cards per subsystem)
+        // with links, rollups, and 1 gate per subsystem (20 gates total).
+        for s in 0..20usize {
+            let tag = format!("sub_{s:02}");
+            for c in 0..10usize {
+                let cid = format!("s{s:02}_c{c:02}");
+                let mut symbols = BTreeMap::new();
+                let lines = if c < 5 {
+                    symbols.insert(
+                        "u_mass".to_string(),
+                        SymbolMeta {
+                            rollup: Some(RollupKind::Sum),
+                            ..SymbolMeta::default()
+                        },
+                    );
+                    vec![
+                        format!("u_load = {} W", 40 + s * 2 + c * 5),
+                        format!("u_mass = {} kg", 1.5 + (c as f64) * 0.25),
+                        "u_out = u_load * 1.05".to_string(),
+                    ]
+                } else if c < 9 {
+                    symbols.insert(
+                        "u_mass".to_string(),
+                        SymbolMeta {
+                            rollup: Some(RollupKind::Sum),
+                            ..SymbolMeta::default()
+                        },
+                    );
+                    vec![
+                        "u_mass = 2.0 kg".to_string(),
+                        "p_stage = p_in * 1.02 + 5 W".to_string(),
+                    ]
+                } else {
+                    vec![
+                        "p_total = p_bus * 1.05".to_string(),
+                        "p_total <= 2000 W".to_string(),
+                    ]
+                };
+
+                cmds.push(Command::AddCard {
+                    card: Card {
+                        id: cid.clone(),
+                        name: format!("Sub {s:02} Unit {c:02}"),
+                        parent_id: None,
+                        revision: 1,
+                        bounds: Rect {
+                            x: (c as f64) * 280.0,
+                            y: (s as f64) * 200.0,
+                            width: 240.0,
+                            height: 150.0,
+                        },
+                        planes: default_planes(),
+                        tags: vec![tag.clone()],
+                        muted: false,
+                        count: 1.0,
+                        active_count: None,
+                        visual: None,
+                        model: Some(ModelLayer {
+                            active_tab: "t1".to_string(),
+                            tabs: vec![Tab {
+                                id: "t1".to_string(),
+                                name: "Base".to_string(),
+                                fidelity: TabFidelity::Equations,
+                                lines,
+                                note: None,
+                            }],
+                            symbols,
+                            iterative: false,
+                        }),
+                        data: None,
+                        markup: vec![],
+                        metadata: BTreeMap::new(),
+                    },
+                    alias: None,
+                });
+            }
+
+            // Links: c1..c4 -> c5..c8, and c5..c8 -> c9 (bus sum)
+            for k in 0..4usize {
+                let src = format!("s{s:02}_c{:02}", k + 1);
+                let mid = format!("s{s:02}_c{:02}", k + 5);
+                let agg = format!("s{s:02}_c09");
+                cmds.push(Command::AddLink {
+                    link: Link {
+                        id: format!("l_{s:02}_a{k}"),
+                        from: LinkAnchor::Symbol {
+                            card_id: src,
+                            symbol: "u_out".to_string(),
+                        },
+                        to: LinkAnchor::Symbol {
+                            card_id: mid.clone(),
+                            symbol: "p_in".to_string(),
+                        },
+                        kind: LinkKind::Flow { label: None },
+                        muted: false,
+                        waypoints: vec![],
+                    },
+                    alias: None,
+                });
+                cmds.push(Command::AddLink {
+                    link: Link {
+                        id: format!("l_{s:02}_b{k}"),
+                        from: LinkAnchor::Symbol {
+                            card_id: mid,
+                            symbol: "p_stage".to_string(),
+                        },
+                        to: LinkAnchor::Symbol {
+                            card_id: agg,
+                            symbol: "p_bus".to_string(),
+                        },
+                        kind: LinkKind::Flow { label: None },
+                        muted: false,
+                        waypoints: vec![],
+                    },
+                    alias: None,
+                });
+            }
+        }
+
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Build 200-card 20-subsystem DAG".to_string()),
+                commands: cmds,
+            })
+            .expect("apply 200-card batch");
+
+        let doc = engine.document();
+        assert_eq!(doc.cards.len(), 200);
+        let plugins = PluginResultStore::new();
+
+        // 1. Full evaluate_core completes cleanly with all 200 cards and 0 errors
+        let full = evaluate_core(doc, &[], None, &plugins, 0, 1);
+        assert_eq!(full.snapshot.cards.len(), 200);
+        for (cid, ce) in &full.snapshot.cards {
+            assert!(
+                ce.errors.is_empty(),
+                "card {cid} had unexpected errors: {:?}",
+                ce.errors
+            );
+        }
+        assert_eq!(full.snapshot.total_gates, 20);
+        assert_eq!(full.snapshot.passing_gates, 20);
+
+        // 2. Single-knob perturbation via FastEvalContext::eval_fast_pruned
+        let fast = FastEvalContext::new(doc, &[], &plugins);
+        let dirty_mask = fast.dirty_scc_mask_for_cards(["s00_c01"]);
+        let dirty_count = dirty_mask.iter().filter(|&&d| d).count();
+        assert_eq!(
+            dirty_count, 3,
+            "expected only 3 dirty SCCs (s00_c01 -> s00_c05 -> s00_c09), got {dirty_count}"
+        );
+
+        let mut ov = BTreeMap::new();
+        let mut card_ov = BTreeMap::new();
+        card_ov.insert("u_load".to_string(), Quantity::new(150.0, Dimension::POWER));
+        ov.insert("s00_c01".to_string(), card_ov);
+
+        let t0 = Instant::now();
+        let pruned = fast.eval_fast_pruned(&ov, &dirty_mask);
+        let elapsed = t0.elapsed();
+
+        assert!(
+            elapsed.as_millis() < 50,
+            "eval_fast_pruned on 200-card graph took {} ms (limit 50 ms)",
+            elapsed.as_millis()
+        );
+        assert_eq!(pruned.raw_card_values.len(), 3);
+        assert_eq!(pruned.total_gates, 20);
+        assert_eq!(pruned.passing_gates, 20);
+        let base_p_total = full.raw_card_values["s00_c09"]["p_total"].value;
+        let new_p_total = pruned.raw_card_values["s00_c09"]["p_total"].value;
+        assert!(
+            new_p_total > base_p_total + 100.0,
+            "expected perturbed s00_c09.p_total ({new_p_total}) > baseline ({base_p_total}) + 100"
+        );
     }
 }

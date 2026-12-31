@@ -475,3 +475,28 @@ pub struct CalibrateResult {
     #[serde(default)]
     pub overrides: BTreeMap<String, String>,
 }
+
+/// One uncertain (`±`) upstream parameter's first-order RSS variance contribution to a gate margin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct VarianceDriver {
+    pub card_id: CardId,
+    pub card_name: String,
+    pub symbol: String,
+    pub variance_share_pct: f64,
+    pub low_margin_pct: f64,
+    pub high_margin_pct: f64,
+    pub swing_pct: f64,
+}
+
+/// Uncertainty variance-contribution ("Tornado") breakdown for a single inequality gate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TornadoResult {
+    pub gate_card_id: CardId,
+    pub gate_card_name: String,
+    pub gate_line_index: u32,
+    pub gate_raw: String,
+    pub baseline_margin_pct: f64,
+    pub drivers: Vec<VarianceDriver>,
+}

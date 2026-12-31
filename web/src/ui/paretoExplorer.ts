@@ -435,10 +435,17 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
         }).join("")}</div>`
       : `<div class="explore-empty">No adversarial failure corners found for the active design.</div>`;
 
+    const tornado = state.engine.varianceTornado({ caseIds: activeCases() });
+    const tornadoHtml = tornado.drivers.length > 0
+      ? `<div class="tornado-block"><div class="theme-section-label" title="${escapeHtml(tornado.gateRaw)}"><span>3σ Variance Tornado</span><span class="tornado-gate">${escapeHtml(shortName(tornado.gateCardName))}</span></div>${tornado.drivers.slice(0, 4).map((d) =>
+          `<button class="tornado-row" data-tcard="${escapeHtml(d.cardId)}"><div class="tornado-meta"><span class="cal-label">${escapeHtml(shortName(d.cardName))} · <code>${escapeHtml(d.symbol)}</code></span><span class="tornado-swing">${Math.round(d.varianceSharePct)}% · ${fmtPct(d.lowMarginPct)} → ${fmtPct(d.highMarginPct)}</span></div><div class="tornado-track"><div class="tornado-bar${d.lowMarginPct < 0 ? " fail" : ""}" style="width:${clamp(d.varianceSharePct, 2, 100).toFixed(0)}%"></div></div></button>`,
+        ).join("")}</div>`
+      : "";
+
     renderShell(
       "Adversarial Stress Test",
       `${res.baselinePassingGates}/${res.totalGates} gates · ${fmtPct(res.baselineWorstMarginPct)} baseline · ${res.scenarios.length} corners`,
-      `${listHtml}${footerHtml("stress", !selectedScenario, "Copy adversarial hardening brief for MCP agent")}`,
+      `${listHtml}${tornadoHtml}${footerHtml("stress", !selectedScenario, "Copy adversarial hardening brief for MCP agent")}`,
     );
 
     const adoptBtn = bindExploreFooter(
@@ -449,6 +456,12 @@ export function initParetoExplorer(state: AppState, hud: HudController): ParetoC
     bindCardList(".stress-card", "data-sidx", res.scenarios, adoptBtn, (scen, rerender) => {
       selectedScenario = scen; previewOverlay(scenarioOverlay(scen));
       if (rerender) renderStress(res);
+    });
+    panel.querySelectorAll<HTMLButtonElement>(".tornado-row").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cid = btn.dataset.tcard;
+        if (cid && state.doc.cards[cid]) { state.selectCard(cid, true); hud.renderHud(); }
+      });
     });
   }
 

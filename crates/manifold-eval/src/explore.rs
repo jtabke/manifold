@@ -10,7 +10,7 @@ use manifold_protocol::{
     CalibrateResult, CalibrateTarget, Card, CardId, Case, CaseId, CaseKind, CaseStatus, Document,
     FeasibleMap2DResult, GateRef, GoalSeekResult, LinkKind, MultiplicityScale, ParetoCandidate,
     ParetoResult, RollupKind, SensitivityEntry, ShadowPriceDriver, StressScenario,
-    StressScenarioKind, SweepResult, SymbolLock, Value,
+    StressScenarioKind, SweepResult, SymbolLock, TornadoResult, Value, VarianceDriver,
 };
 use manifold_units::{display, reading_unit, Dimension, Quantity};
 
@@ -410,8 +410,25 @@ pub fn pareto_explore_with_plugins(
     objective_symbol: Option<&str>,
     plugins: &PluginResultStore,
 ) -> ParetoResult {
+    pareto_explore_configured(doc, case_ids, objective_symbol, false, plugins)
+}
+
+/// Configured multi-objective Pareto frontier explorer supporting both minimization
+/// (`maximize == false`) and maximization (`maximize == true`) of any rolled-up objective,
+/// combining discrete architectural levers with deterministic 24-sample stratified Latin
+/// Hypercube Sampling (LHS) across the top 4 non-`Sacred` continuous knobs and local
+/// coordinate-descent polish on the top 2 knee points.
+pub fn pareto_explore_configured(
+    doc: &Document,
+    case_ids: Option<&[CaseId]>,
+    objective_symbol: Option<&str>,
+    maximize: bool,
+    plugins: &PluginResultStore,
+) -> ParetoResult {
     let active = case_ids.unwrap_or(&doc.active_cases);
     let base_eval = evaluate_core(doc, active, None, plugins, 0, 1);
+    let fast = FastEvalContext::new(doc, active, plugins);
+    let base_fast = fast.eval_fast(None);
 
     // 0. Discover available domain-agnostic objectives (all `rollup: sum` symbols first, then common evaluated symbols)
     let mut rollup_syms: Vec<String> = Vec::new();
@@ -859,6 +876,269 @@ pub fn pareto_explore_with_plugins(
         }
     }
 
+    // Family D2: Deterministic stratified Latin Hypercube Sampling (24 multi-knob samples)
+    // across the top 4 non-`Sacred` continuous knobs via `FastEvalContext::eval_fast_pruned`,
+    // followed by local coordinate-descent polish on the top 2 knee points.
+    let mut lhs_knobs: Vec<TunableKnob> = Vec::new();
+    let all_tunable = collect_tunable_knobs(doc, &fast, &base_fast);
+    for drv in &shadow_prices {
+        if lhs_knobs.len() >= 4 {
+            break;
+        }
+        if let Some(k) = all_tunable
+            .iter()
+            .find(|k| k.card_id == drv.card_id && k.symbol == drv.symbol)
+        {
+            if !k.base_qty.absolute && k.reading.abs() > 1e-30 {
+                lhs_knobs.push(k.clone());
+            }
+        }
+    }
+    // Top up to 4 knobs from remaining non-Sacred tunable knobs when fewer than 4 shadow-price
+    // drivers exist (e.g. pure objective-maximization graphs with few or no gates).
+    for k in &all_tunable {
+        if lhs_knobs.len() >= 4 {
+            break;
+        }
+        if !k.base_qty.absolute
+            && k.reading.abs() > 1e-30
+            && !lhs_knobs
+                .iter()
+                .any(|e| e.card_id == k.card_id && e.symbol == k.symbol)
+        {
+            lhs_knobs.push(k.clone());
+        }
+    }
+
+    if !lhs_knobs.is_empty() {
+        let dirty_mask =
+            fast.dirty_scc_mask_for_cards(lhs_knobs.iter().map(|k| k.card_id.as_str()));
+        let overlay = fast.overlay();
+        let obj_dir = if maximize { 1.0_f64 } else { -1.0_f64 };
+
+        let eval_knob_vec = |readings: &[f64],
+                             id: String,
+                             label_prefix: &str|
+         -> (ParetoCandidate, BTreeMap<String, String>) {
+            let mut transient_ov: BTreeMap<CardId, BTreeMap<String, Quantity>> = BTreeMap::new();
+            let mut str_ov: BTreeMap<String, String> = BTreeMap::new();
+            let mut parts: Vec<String> = Vec::new();
+            for (k, &r) in lhs_knobs.iter().zip(readings.iter()) {
+                let q = quantity_from_reading(k.base_qty, r);
+                transient_ov
+                    .entry(k.card_id.clone())
+                    .or_default()
+                    .insert(k.symbol.clone(), q);
+                let fmt = display(q, None);
+                str_ov.insert(format!("{}.{}", k.card_id, k.symbol), fmt.clone());
+                if parts.len() < 2 {
+                    parts.push(format!("{}={fmt}", k.symbol));
+                }
+            }
+            if lhs_knobs.len() > 2 {
+                parts.push(format!("+{}", lhs_knobs.len() - 2));
+            }
+            let ev = fast.eval_fast_pruned(&transient_ov, &dirty_mask);
+            let worst_margin = worst_margin_from_fast(&ev);
+
+            // Domain-agnostic objective aggregation combining dirty recomputed cards + clean baseline cards
+            let mut obj_acc: Option<f64> = None;
+            let mut found_dim = obj_dim;
+            let mut found_abs = false;
+            for (cid, base_map) in &base_eval.raw_card_values {
+                if overlay.muted_cards.contains(cid)
+                    || doc.cards.get(cid).map(|c| c.muted).unwrap_or(false)
+                {
+                    continue;
+                }
+                let val_map = ev.raw_card_values.get(cid).unwrap_or(base_map);
+                if let Some(&q) = val_map.get(&obj_sym) {
+                    if q.value.is_finite() {
+                        found_dim = q.dimension;
+                        found_abs = q.absolute;
+                        let val = q.value;
+                        obj_acc = Some(match (obj_rollup, obj_acc) {
+                            (RollupKind::Sum, None) => val,
+                            (RollupKind::Sum, Some(prev)) => prev + val,
+                            (RollupKind::Max, None) => val,
+                            (RollupKind::Max, Some(prev)) => prev.max(val),
+                            (RollupKind::Min, None) => val,
+                            (RollupKind::Min, Some(prev)) => prev.min(val),
+                        });
+                    }
+                }
+            }
+            let obj_val = obj_acc.unwrap_or(0.0);
+            let obj_qty = Quantity {
+                value: obj_val,
+                dimension: found_dim,
+                absolute: found_abs && obj_rollup != RollupKind::Sum,
+            };
+            let cand = ParetoCandidate {
+                id,
+                archetype: None,
+                summary: format!("{label_prefix}: {}", parts.join(", ")),
+                passing_gates: ev.passing_gates,
+                total_gates: ev.total_gates,
+                worst_margin_pct: round1(worst_margin),
+                objective_value: round2(obj_val),
+                objective_formatted: display(obj_qty, None),
+                overrides: str_ov.clone(),
+                tab_selections: BTreeMap::new(),
+                muted_cards: Vec::new(),
+                active_counts: BTreeMap::new(),
+            };
+            (cand, str_ov)
+        };
+
+        // 24 deterministic stratified Latin Hypercube samples across [0.65, 1.35] per knob
+        const LHS_SAMPLES: usize = 24;
+        let dim = lhs_knobs.len();
+        let mut perms: Vec<Vec<usize>> = Vec::with_capacity(dim);
+        for d in 0..dim {
+            let mut p: Vec<usize> = (0..LHS_SAMPLES).collect();
+            let mut rng = 0x9E37_79B9_7F4A_7C15_u64
+                ^ ((d as u64 + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+            for i in (1..LHS_SAMPLES).rev() {
+                rng = rng
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let j = ((rng >> 33) as usize) % (i + 1);
+                p.swap(i, j);
+            }
+            perms.push(p);
+        }
+
+        let mut lhs_pool: Vec<(Vec<f64>, ParetoCandidate)> = Vec::with_capacity(LHS_SAMPLES + 1);
+        lhs_pool.push((
+            lhs_knobs.iter().map(|k| k.reading).collect(),
+            baseline.clone(),
+        ));
+
+        #[allow(clippy::needless_range_loop)]
+        for s in 0..LHS_SAMPLES {
+            let readings: Vec<f64> = perms
+                .iter()
+                .zip(&lhs_knobs)
+                .map(|(perm, knob)| {
+                    let stratum = perm[s];
+                    let u = (stratum as f64 + 0.5) / (LHS_SAMPLES as f64);
+                    let mult = 0.65 + u * (1.35 - 0.65);
+                    knob.reading * mult
+                })
+                .collect();
+            let (cand, str_ov) = eval_knob_vec(&readings, format!("p-{cid_seq}"), "LHS");
+            if seen_overrides.insert(str_ov) {
+                all_candidates.push(cand.clone());
+                cid_seq += 1;
+            }
+            lhs_pool.push((readings, cand));
+        }
+
+        // Identify top 2 knee points from LHS pool for local coordinate-descent polish
+        let margin_min = lhs_pool
+            .iter()
+            .map(|(_, c)| c.worst_margin_pct)
+            .fold(f64::INFINITY, f64::min);
+        let margin_max = lhs_pool
+            .iter()
+            .map(|(_, c)| c.worst_margin_pct)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let margin_span = (margin_max - margin_min).max(1.0);
+
+        let obj_scores: Vec<f64> = lhs_pool
+            .iter()
+            .map(|(_, c)| c.objective_value * obj_dir)
+            .collect();
+        let obj_min = obj_scores.iter().copied().fold(f64::INFINITY, f64::min);
+        let obj_max = obj_scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let obj_span = (obj_max - obj_min).max(1e-6);
+
+        let mut ranked_indices: Vec<(usize, f64)> = lhs_pool
+            .iter()
+            .enumerate()
+            .map(|(idx, (_, c))| {
+                let pr = if c.total_gates == 0 {
+                    1.0
+                } else {
+                    c.passing_gates as f64 / c.total_gates as f64
+                };
+                let nm = (c.worst_margin_pct - margin_min) / margin_span;
+                let no = (c.objective_value * obj_dir - obj_min) / obj_span;
+                (idx, 0.50 * pr + 0.25 * nm + 0.25 * no)
+            })
+            .collect();
+        ranked_indices.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+
+        let mut knee_seeds: Vec<(Vec<f64>, ParetoCandidate)> = Vec::new();
+        for (idx, _) in ranked_indices {
+            if knee_seeds.len() >= 2 {
+                break;
+            }
+            let (ref r, ref c) = lhs_pool[idx];
+            let too_close = knee_seeds.iter().any(|(_, prev)| {
+                prev.passing_gates == c.passing_gates
+                    && (prev.worst_margin_pct - c.worst_margin_pct).abs() < 0.5
+                    && (prev.objective_value - c.objective_value).abs() < 1e-2
+            });
+            if !too_close {
+                knee_seeds.push((r.clone(), c.clone()));
+            }
+        }
+
+        // Local coordinate-descent polish (2 step scales: ±5%, ±2%) on the top 2 knee points
+        let is_polish_improvement = |cand: &ParetoCandidate, cur: &ParetoCandidate| -> bool {
+            if cand.passing_gates != cur.passing_gates {
+                return cand.passing_gates > cur.passing_gates;
+            }
+            let cur_obj = cur.objective_value * obj_dir;
+            let cand_obj = cand.objective_value * obj_dir;
+            if cand.total_gates > 0 && cand.passing_gates == cand.total_gates {
+                // Both feasible: prefer better objective without losing feasibility, or better margin at same objective
+                (cand_obj > cur_obj + 1e-3 && cand.worst_margin_pct >= cur.worst_margin_pct - 0.5)
+                    || (cand_obj >= cur_obj - 1e-6 && cand.worst_margin_pct > cur.worst_margin_pct + 0.25)
+            } else {
+                // Infeasible or no gates: improve margin or objective without regressing the other
+                (cand.worst_margin_pct > cur.worst_margin_pct + 0.25 && cand_obj >= cur_obj - 1e-3)
+                    || (cand_obj > cur_obj + 1e-3 && cand.worst_margin_pct >= cur.worst_margin_pct - 0.1)
+            }
+        };
+
+        for (mut cur_r, mut cur_cand) in knee_seeds {
+            for &step_frac in &[0.05_f64, 0.02_f64] {
+                for d in 0..dim {
+                    let nom = lhs_knobs[d].reading;
+                    let lo = (nom * 0.60).min(nom * 1.40);
+                    let hi = (nom * 0.60).max(nom * 1.40);
+                    let step = nom.abs() * step_frac;
+                    for &dir in &[1.0_f64, -1.0_f64] {
+                        let next_val = (cur_r[d] + dir * step).clamp(lo, hi);
+                        if (next_val - cur_r[d]).abs() <= 1e-12 * nom.abs().max(1.0) {
+                            continue;
+                        }
+                        let mut trial_r = cur_r.clone();
+                        trial_r[d] = next_val;
+                        let (trial_cand, str_ov) =
+                            eval_knob_vec(&trial_r, format!("p-{cid_seq}"), "Polished");
+                        if is_polish_improvement(&trial_cand, &cur_cand) {
+                            cur_r = trial_r;
+                            cur_cand = trial_cand.clone();
+                            if seen_overrides.insert(str_ov) {
+                                all_candidates.push(trial_cand);
+                                cid_seq += 1;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Family E: Cross-combinations (Shed subsystem + Asset count boost, and Pairwise asset boosts)
     for (tag, ids) in sheddable_subs.iter().take(3) {
         for (card_id, label, cnt) in count_options.iter().take(4) {
@@ -897,7 +1177,8 @@ pub fn pareto_explore_with_plugins(
 
     let evaluated_count = all_candidates.len() as u32;
 
-    // 3. Non-dominated Pareto filtering (maximize pass_ratio & worst_margin_pct, minimize objective_value)
+    // 3. Non-dominated Pareto filtering (maximize pass_ratio & worst_margin_pct, minimize or maximize objective_value)
+    let obj_dir = if maximize { 1.0_f64 } else { -1.0_f64 };
     let pass_ratio = |c: &ParetoCandidate| -> f64 {
         if c.total_gates == 0 {
             1.0
@@ -908,17 +1189,19 @@ pub fn pareto_explore_with_plugins(
     let mut frontier: Vec<ParetoCandidate> = Vec::new();
     for (i, a) in all_candidates.iter().enumerate() {
         let ra = pass_ratio(a);
+        let oa = a.objective_value * obj_dir;
         let dominated = all_candidates.iter().enumerate().any(|(j, b)| {
             if i == j {
                 return false;
             }
             let rb = pass_ratio(b);
+            let ob = b.objective_value * obj_dir;
             let ge_all = rb >= ra - 1e-6
                 && b.worst_margin_pct >= a.worst_margin_pct - 1e-6
-                && b.objective_value <= a.objective_value + 1e-6;
+                && ob >= oa - 1e-6;
             let gt_any = rb > ra + 1e-6
                 || b.worst_margin_pct > a.worst_margin_pct + 0.5
-                || b.objective_value < a.objective_value - 1e-3;
+                || ob > oa + 1e-3;
             ge_all && gt_any
         });
         if !dominated {
@@ -934,21 +1217,27 @@ pub fn pareto_explore_with_plugins(
         }
     }
     frontier.sort_by(|a, b| {
-        a.objective_value
-            .partial_cmp(&b.objective_value)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| {
-                b.worst_margin_pct
-                    .partial_cmp(&a.worst_margin_pct)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+        let ord = if maximize {
+            b.objective_value.partial_cmp(&a.objective_value)
+        } else {
+            a.objective_value.partial_cmp(&b.objective_value)
+        };
+        ord.unwrap_or(std::cmp::Ordering::Equal).then_with(|| {
+            b.worst_margin_pct
+                .partial_cmp(&a.worst_margin_pct)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
     });
     frontier.truncate(15);
 
     // 4. Tag 3 intuitive Archetypes on the Pareto frontier
     if !frontier.is_empty() {
-        let min_idx = 0;
-        frontier[min_idx].archetype = Some("Minimalist".to_string());
+        let best_obj_idx = 0;
+        frontier[best_obj_idx].archetype = Some(if maximize {
+            "Peak Output".to_string()
+        } else {
+            "Minimalist".to_string()
+        });
         if let Some((fort_idx, _)) = frontier.iter().enumerate().max_by(|(_, a), (_, b)| {
             pass_ratio(a)
                 .partial_cmp(&pass_ratio(b))
@@ -959,7 +1248,7 @@ pub fn pareto_explore_with_plugins(
                         .unwrap_or(std::cmp::Ordering::Equal)
                 })
         }) {
-            if fort_idx != min_idx {
+            if fort_idx != best_obj_idx {
                 frontier[fort_idx].archetype = Some("High-Margin".to_string());
             }
             if frontier.len() >= 3 {
@@ -2000,7 +2289,7 @@ fn collect_uncertain_params(doc: &Document, fast: &FastEvalContext<'_>) -> Vec<U
             if let (Ok(lo), Ok(hi)) = (low, high) {
                 if lo.value.is_finite()
                     && hi.value.is_finite()
-                    && (hi.value - lo.value).abs() > 1e-12
+                    && (hi.value - lo.value).abs() > 1e-30
                 {
                     out.push(UncertainParam {
                         card_id: cid.clone(),
@@ -3081,6 +3370,163 @@ pub fn calibrate_with_plugins(
     }
 }
 
+// ============================================================================
+// Uncertainty Variance-Contribution ("Tornado") Breakdown (`variance_tornado`)
+// ============================================================================
+
+/// Compute first-order RSS variance-contribution ("Tornado") breakdown across every
+/// upstream `±` uncertain literal for a target inequality gate.
+/// Auto-picks the tightest/failing gate if `gate_card_id` is omitted.
+pub fn variance_tornado(
+    doc: &Document,
+    gate_card_id: Option<&str>,
+    gate_line_index: Option<u32>,
+    case_ids: Option<&[CaseId]>,
+) -> TornadoResult {
+    variance_tornado_with_plugins(
+        doc,
+        gate_card_id,
+        gate_line_index,
+        case_ids,
+        &PluginResultStore::default(),
+    )
+}
+
+pub fn variance_tornado_with_plugins(
+    doc: &Document,
+    gate_card_id: Option<&str>,
+    gate_line_index: Option<u32>,
+    case_ids: Option<&[CaseId]>,
+    plugins: &PluginResultStore,
+) -> TornadoResult {
+    let active = case_ids.unwrap_or(&doc.active_cases);
+    let fast = FastEvalContext::new(doc, active, plugins);
+    let base = fast.eval_fast(None);
+
+    let requested_cid = gate_card_id.map(str::trim).filter(|s| !s.is_empty());
+
+    // Select target gate: explicit (card_id, optional line_index) or auto-pick tightest/failing gate
+    let target_gate = if let Some(cid) = requested_cid {
+        base.gates
+            .iter()
+            .filter(|g| g.card_id == cid && gate_line_index.is_none_or(|li| g.line_index == li))
+            .min_by(|a, b| {
+                let ma = a.margin_pct.unwrap_or(if a.pass { 10.0 } else { -25.0 });
+                let mb = b.margin_pct.unwrap_or(if b.pass { 10.0 } else { -25.0 });
+                ma.partial_cmp(&mb)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.line_index.cmp(&b.line_index))
+            })
+            .cloned()
+    } else {
+        base.gates
+            .iter()
+            .min_by(|a, b| {
+                let ma = a.margin_pct.unwrap_or(if a.pass { 10.0 } else { -25.0 });
+                let mb = b.margin_pct.unwrap_or(if b.pass { 10.0 } else { -25.0 });
+                ma.partial_cmp(&mb)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.card_id.cmp(&b.card_id))
+                    .then_with(|| a.line_index.cmp(&b.line_index))
+            })
+            .cloned()
+    };
+
+    let Some(gate) = target_gate else {
+        return TornadoResult {
+            gate_card_id: String::new(),
+            gate_card_name: String::new(),
+            gate_line_index: 0,
+            gate_raw: String::new(),
+            baseline_margin_pct: 0.0,
+            drivers: Vec::new(),
+        };
+    };
+
+    let gate_card_name = doc
+        .cards
+        .get(&gate.card_id)
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| gate.card_id.clone());
+    let baseline_margin = gate
+        .margin_pct
+        .unwrap_or(if gate.pass { 10.0 } else { -25.0 });
+
+    let upstream_cone = fast.upstream_cards_for_cards([gate.card_id.as_str()]);
+    let uncertain_params = collect_uncertain_params(doc, &fast);
+
+    let mut raw_drivers: Vec<(UncertainParam, f64, f64, f64)> = Vec::new();
+    for param in uncertain_params {
+        if !upstream_cone.contains(&param.card_id) {
+            continue;
+        }
+        let dirty_mask = fast.dirty_scc_mask_for_cards([param.card_id.as_str()]);
+
+        let eval_margin = |q: Quantity| -> f64 {
+            let mut ov = BTreeMap::new();
+            let mut card_ov = BTreeMap::new();
+            card_ov.insert(param.symbol.clone(), q);
+            ov.insert(param.card_id.clone(), card_ov);
+            let ev = fast.eval_fast_pruned(&ov, &dirty_mask);
+            ev.gates
+                .iter()
+                .find(|g| g.card_id == gate.card_id && g.line_index == gate.line_index)
+                .map(|g| g.margin_pct.unwrap_or(if g.pass { 10.0 } else { -25.0 }))
+                .unwrap_or(baseline_margin)
+        };
+
+        let low_m = eval_margin(param.low);
+        let high_m = eval_margin(param.high);
+        let swing = (high_m - low_m).abs();
+        if swing.is_finite() && swing > 1e-12 {
+            raw_drivers.push((param, low_m, high_m, swing));
+        }
+    }
+
+    let sum_sq: f64 = raw_drivers.iter().map(|(_, _, _, s)| s * s).sum();
+    let mut drivers: Vec<VarianceDriver> = raw_drivers
+        .into_iter()
+        .map(|(param, low_m, high_m, swing)| {
+            let share = if sum_sq > 1e-30 {
+                100.0 * (swing * swing) / sum_sq
+            } else {
+                0.0
+            };
+            VarianceDriver {
+                card_id: param.card_id,
+                card_name: param.card_name,
+                symbol: param.symbol,
+                variance_share_pct: round2(share),
+                low_margin_pct: round2(low_m),
+                high_margin_pct: round2(high_m),
+                swing_pct: round2(swing),
+            }
+        })
+        .collect();
+
+    drivers.sort_by(|a, b| {
+        b.variance_share_pct
+            .partial_cmp(&a.variance_share_pct)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                b.swing_pct
+                    .partial_cmp(&a.swing_pct)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.card_id.cmp(&b.card_id))
+            .then_with(|| a.symbol.cmp(&b.symbol))
+    });
+
+    TornadoResult {
+        gate_card_id: gate.card_id,
+        gate_card_name,
+        gate_line_index: gate.line_index,
+        gate_raw: gate.raw,
+        baseline_margin_pct: round2(baseline_margin),
+        drivers,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4060,5 +4506,266 @@ mod tests {
             "expected fitted R_th ≈ 0.85 K/W, got {}",
             fitted_r.value
         );
+    }
+
+    #[test]
+    fn variance_tornado_ranks_dominant_uncertain_driver_and_sums_to_100() {
+        let eng = GraphEngine::new("tornado-test");
+        let mut doc = eng.document().clone();
+        doc.cards.insert(
+            "src_a".to_string(),
+            Card {
+                id: "src_a".to_string(),
+                name: "Primary Source".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 0.0, width: 240.0, height: 140.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        // Dominant ±20 W uncertainty
+                        lines: vec!["q_a = 100 +- 20 W".to_string()],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        doc.cards.insert(
+            "src_b".to_string(),
+            Card {
+                id: "src_b".to_string(),
+                name: "Secondary Source".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 180.0, width: 240.0, height: 140.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        // Smaller ±5 W uncertainty -> variance ratio = 20^2 : 5^2 = 16 : 1 (94.12% vs 5.88%)
+                        lines: vec!["q_b = 50 +- 5 W".to_string()],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        doc.cards.insert(
+            "unrelated".to_string(),
+            Card {
+                id: "unrelated".to_string(),
+                name: "Unrelated Branch".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 360.0, width: 240.0, height: 140.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["q_u = 200 +- 50 W".to_string()],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        doc.cards.insert(
+            "gate".to_string(),
+            Card {
+                id: "gate".to_string(),
+                name: "Budget Gate".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 320.0, y: 80.0, width: 240.0, height: 140.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec!["q_sum <= 180 W".to_string()],
+                        note: None,
+                    }],
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        doc.links.insert(
+            "l1".to_string(),
+            manifold_protocol::Link {
+                id: "l1".to_string(),
+                from: manifold_protocol::LinkAnchor::Symbol {
+                    card_id: "src_a".to_string(),
+                    symbol: "q_a".to_string(),
+                },
+                to: manifold_protocol::LinkAnchor::Symbol {
+                    card_id: "gate".to_string(),
+                    symbol: "q_sum".to_string(),
+                },
+                kind: LinkKind::Flow { label: None },
+                muted: false,
+                waypoints: vec![],
+            },
+        );
+        doc.links.insert(
+            "l2".to_string(),
+            manifold_protocol::Link {
+                id: "l2".to_string(),
+                from: manifold_protocol::LinkAnchor::Symbol {
+                    card_id: "src_b".to_string(),
+                    symbol: "q_b".to_string(),
+                },
+                to: manifold_protocol::LinkAnchor::Symbol {
+                    card_id: "gate".to_string(),
+                    symbol: "q_sum".to_string(),
+                },
+                kind: LinkKind::Flow { label: None },
+                muted: false,
+                waypoints: vec![],
+            },
+        );
+
+        let res = variance_tornado(&doc, None, None, None);
+        assert_eq!(res.gate_card_id, "gate");
+        assert_eq!(res.drivers.len(), 2, "unrelated uncertain card must be excluded: {res:?}");
+        assert_eq!(res.drivers[0].card_id, "src_a");
+        assert_eq!(res.drivers[0].symbol, "q_a");
+        assert_eq!(res.drivers[1].card_id, "src_b");
+        assert!(
+            (res.drivers[0].variance_share_pct - 94.12).abs() < 0.1,
+            "expected ~94.12% share, got {}",
+            res.drivers[0].variance_share_pct
+        );
+        let total_share: f64 = res.drivers.iter().map(|d| d.variance_share_pct).sum();
+        assert!(
+            (total_share - 100.0).abs() < 0.1,
+            "variance_share_pct should sum to 100%, got {total_share}"
+        );
+    }
+
+    #[test]
+    fn pareto_explore_configured_maximizes_objective_with_lhs_and_polish() {
+        let eng = GraphEngine::new("pareto-max");
+        let mut doc = eng.document().clone();
+        let mut syms = BTreeMap::new();
+        syms.insert(
+            "throughput".to_string(),
+            SymbolMeta {
+                rollup: Some(RollupKind::Sum),
+                ..SymbolMeta::default()
+            },
+        );
+        doc.cards.insert(
+            "stage".to_string(),
+            Card {
+                id: "stage".to_string(),
+                name: "Pump Stage".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 0.0, width: 260.0, height: 180.0 },
+                planes: default_planes(),
+                tags: vec!["fluid".to_string()],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "rpm = 1000".to_string(),
+                            "diam = 0.2 m".to_string(),
+                            "eff = 0.8".to_string(),
+                            "throughput = rpm * diam * eff".to_string(),
+                            "stress = rpm * diam".to_string(),
+                            "stress <= 260 m".to_string(),
+                        ],
+                        note: None,
+                    }],
+                    symbols: syms,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        let plugins = PluginResultStore::default();
+        let res = pareto_explore_configured(&doc, None, Some("throughput"), true, &plugins);
+        assert_eq!(res.objective_symbol, "throughput");
+        assert!(
+            res.evaluated_count >= 25,
+            "expected >= 25 candidates including 24 LHS samples, got {}",
+            res.evaluated_count
+        );
+        assert!(!res.frontier.is_empty());
+        // Frontier is sorted descending when maximize = true, with Peak Output first
+        assert_eq!(res.frontier[0].archetype.as_deref(), Some("Peak Output"));
+        assert!(
+            res.frontier[0].objective_value > res.baseline.objective_value,
+            "expected maximized frontier[0] ({}) > baseline ({})",
+            res.frontier[0].objective_value,
+            res.baseline.objective_value
+        );
+        for w in res.frontier.windows(2) {
+            assert!(
+                w[0].objective_value >= w[1].objective_value - 1e-6,
+                "maximize frontier must be sorted descending: {} vs {}",
+                w[0].objective_value,
+                w[1].objective_value
+            );
+        }
     }
 }

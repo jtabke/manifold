@@ -429,9 +429,24 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
       ...state.registeredPlugins.map((pid) => item(pid, () => attachPluginTab(pid))),
       item("+ Custom Plugin ID…", () => hud.openTransientInput(titleRect, "", (val) => { if (val.trim()) attachPluginTab(val.trim()); })),
     ];
+    const linkTargets = Object.values(state.doc.cards)
+      .filter((c) => c.id !== cardId && c.model !== null)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 10);
     entries.push(
       item("Edit CSV Table…", () => hud.openCsvEditor(cardId)),
       item("Compute Plugin Tab", undefined, { submenu: pluginSubmenu }),
+      ...(linkTargets.length > 0
+        ? [item("Link Tab from Card", undefined, {
+            submenu: linkTargets.map((target) => item(target.name, () => {
+              state.commit([{
+                op: "upsertTab", cardId, activate: true,
+                tab: { id: `link-${Date.now().toString(36)}`, name: shortModuleName(target.name) || target.name, fidelity: { kind: "linked", cardId: target.id }, lines: [], note: null },
+              }], `Link tab from ${target.name} to ${card.name}`);
+              state.showToast(`Linked tab from ${target.name}`);
+            })),
+          })]
+        : []),
       item("Rename Card…", () => hud.openTransientInput(titleRect, card.name, (val) => {
         if (val.trim()) state.commit([{ op: "updateCard", cardId, patch: { name: val.trim() } }], `Rename ${card.name}`);
       })),

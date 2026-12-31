@@ -48,6 +48,7 @@ mod tests {
         AdversarialStressResult::export_all(&cfg).expect("export AdversarialStressResult");
         CalibrateTarget::export_all(&cfg).expect("export CalibrateTarget");
         CalibrateResult::export_all(&cfg).expect("export CalibrateResult");
+        TornadoResult::export_all(&cfg).expect("export TornadoResult");
         ComputePluginManifest::export_all(&cfg).expect("export ComputePluginManifest");
         PluginEvalRequest::export_all(&cfg).expect("export PluginEvalRequest");
         PluginEvalResponse::export_all(&cfg).expect("export PluginEvalResponse");

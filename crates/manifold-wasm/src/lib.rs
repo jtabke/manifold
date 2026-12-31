@@ -60,6 +60,14 @@ struct BackSolveOptions {
     case_ids: Option<Vec<CaseId>>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct VarianceTornadoOptions {
+    gate_card_id: Option<String>,
+    gate_line_index: Option<u32>,
+    case_ids: Option<Vec<CaseId>>,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum CalibrateKnobSpec {
@@ -739,6 +747,24 @@ impl WasmEngine {
             &opts.targets,
             knob_pairs.as_deref(),
             opts.max_delta_pct,
+            opts.case_ids.as_deref(),
+            &self.plugins,
+        );
+        serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = varianceTornadoJson)]
+    pub fn variance_tornado_json(&self, options_json: Option<String>) -> Result<String, JsValue> {
+        let opts: VarianceTornadoOptions = match options_json {
+            Some(s) if !s.trim().is_empty() => {
+                serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?
+            }
+            _ => VarianceTornadoOptions::default(),
+        };
+        let res = manifold_eval::variance_tornado_with_plugins(
+            self.graph.document(),
+            opts.gate_card_id.as_deref(),
+            opts.gate_line_index,
             opts.case_ids.as_deref(),
             &self.plugins,
         );

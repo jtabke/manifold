@@ -1,7 +1,9 @@
 //! `manifold` — Unified native CLI, `manifoldd` HTTP+WS daemon, MCP server, and Plugin runner.
 
 mod daemon;
+mod diff;
 mod export;
+mod import;
 mod mcp;
 mod plugin_host;
 mod storage;
@@ -122,6 +124,40 @@ enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Compute a semantic engineering diff between two workspaces (`.manifold` or `.json`).
+    Diff {
+        base: PathBuf,
+        head: PathBuf,
+        #[arg(long, value_enum, default_value_t = diff::DiffFormat::Md)]
+        format: diff::DiffFormat,
+        #[arg(long, value_delimiter = ',')]
+        case: Option<Vec<String>>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        fail_on_regression: bool,
+    },
+    /// Import external hardware data (BOM CSV or CAD mass summary) into a workspace.
+    Import {
+        file: PathBuf,
+        /// Path to a KiCad or generic BOM CSV file to import as a Card with DataLayer + rollup equations.
+        #[arg(long, conflicts_with = "cad")]
+        bom: Option<PathBuf>,
+        /// Optional Card name for BOM import (defaults to BOM filename stem).
+        #[arg(long)]
+        name: Option<String>,
+        /// Path to a CAD mass/CG summary (CSV or JSON) to compare against evaluated rollups/cards.
+        #[arg(long, conflicts_with = "bom")]
+        cad: Option<PathBuf>,
+        /// Emit machine-readable JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export or stamp portable `$alias` blueprint JSON files.
+    Blueprint {
+        #[command(subcommand)]
+        action: BlueprintAction,
+    },
     /// Stage a CommandBatch JSON file (or inline JSON) and print the Proposal diff without mutating.
     Prepare {
         file: PathBuf,
@@ -171,6 +207,29 @@ enum Commands {
         program: String,
         #[arg(trailing_var_arg = true)]
         args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum BlueprintAction {
+    /// Export selected cards and their internal links as a portable `$alias` blueprint JSON.
+    Export {
+        file: PathBuf,
+        /// Comma-separated or repeatable Card IDs to include in the blueprint.
+        #[arg(long, value_delimiter = ',', required = true)]
+        cards: Vec<String>,
+        /// Optional output file path (prints to stdout if omitted).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Stamp a portable blueprint JSON into a target workspace at `(dx, dy)`.
+    Stamp {
+        file: PathBuf,
+        blueprint: PathBuf,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        dx: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        dy: f64,
     },
 }
 
@@ -623,6 +682,123 @@ async fn main() {
             }
             Ok(())
         }),
+        Commands::Diff {
+            base,
+            head,
+            format,
+            case,
+            out,
+            fail_on_regression,
+        } => load_workspace(&base).and_then(|base_eng| {
+            let head_eng = load_workspace(&head)?;
+            let normalized = case
+                .as_deref()
+                .map(normalize_case_args)
+                .unwrap_or_default();
+            let case_slice = if normalized.is_empty() {
+                None
+            } else {
+                Some(normalized.as_slice())
+            };
+            let report =
+                diff::compute_workspace_diff(base_eng.document(), head_eng.document(), case_slice);
+            let rendered = diff::render_diff(&report, format)?;
+            if let Some(out_path) = out {
+                write_file_atomic(&out_path, rendered.as_bytes())?;
+            } else {
+                print!("{rendered}");
+            }
+            if fail_on_regression && report.has_regressions {
+                std::process::exit(1);
+            }
+            Ok(())
+        }),
+        Commands::Import {
+            file,
+            bom,
+            name,
+            cad,
+            json,
+        } => match (bom, cad) {
+            (Some(bom_path), None) => load_workspace(&file).and_then(|mut eng| {
+                let csv_text = std::fs::read_to_string(&bom_path).map_err(|e| {
+                    format!("Failed reading BOM CSV '{}': {e}", bom_path.display())
+                })?;
+                let card_name = name.unwrap_or_else(|| {
+                    bom_path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("BOM")
+                        .to_string()
+                });
+                let report = import::import_bom_csv(&mut eng, &csv_text, &card_name)?;
+                save_workspace(&eng, &file)?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                    );
+                } else {
+                    print!("{}", import::format_bom_import_report(&report));
+                }
+                Ok(())
+            }),
+            (None, Some(cad_path)) => load_workspace(&file).and_then(|eng| {
+                let text = std::fs::read_to_string(&cad_path).map_err(|e| {
+                    format!("Failed reading CAD summary '{}': {e}", cad_path.display())
+                })?;
+                let fmt = match cad_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase)
+                    .as_deref()
+                {
+                    Some("json") => import::CadFormat::Json,
+                    Some("csv") => import::CadFormat::Csv,
+                    _ => import::CadFormat::Auto,
+                };
+                let report = import::import_cad_summary(&eng, &text, fmt)?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                    );
+                } else {
+                    print!("{}", import::format_cad_drift_report(&report));
+                }
+                Ok(())
+            }),
+            (None, None) => Err("Specify either --bom <bom.csv> or --cad <cad_mass.csv|json>.".to_string()),
+            (Some(_), Some(_)) => Err("Pass only one of --bom or --cad at a time.".to_string()),
+        },
+        Commands::Blueprint { action } => match action {
+            BlueprintAction::Export { file, cards, out } => load_workspace(&file).and_then(|eng| {
+                let json = import::export_blueprint_json(eng.document(), &cards)?;
+                if let Some(out_path) = out {
+                    write_file_atomic(&out_path, json.as_bytes())?;
+                } else {
+                    println!("{json}");
+                }
+                Ok(())
+            }),
+            BlueprintAction::Stamp {
+                file,
+                blueprint,
+                dx,
+                dy,
+            } => load_workspace(&file).and_then(|mut eng| {
+                let json = std::fs::read_to_string(&blueprint).map_err(|e| {
+                    format!("Failed reading blueprint '{}': {e}", blueprint.display())
+                })?;
+                let report = import::stamp_blueprint_json(&mut eng, &json, dx, dy)?;
+                save_workspace(&eng, &file)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                );
+                Ok(())
+            }),
+        },
         Commands::Prepare { file, batch } => load_workspace(&file).and_then(|eng| {
             let b = parse_batch_arg(&batch)?;
             let prop = prepare_edit(&eng, &b);
