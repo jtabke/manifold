@@ -7,9 +7,32 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::graph::{
-    Card, CardId, Case, CaseId, DataLayer, Link, LinkId, MarkupStroke, ModelLayer, PlaneState,
-    Point2D, Rect, RevId, SymbolMeta, Tab, TabId, VisualLayer,
+    Card, CardId, Case, CaseId, DataLayer, Link, LinkAnchor, LinkId, LinkKind, MarkupStroke,
+    ModelLayer, PlaneState, Point2D, Rect, RevId, RollupKind, SymbolMeta, Tab, TabId, VisualLayer,
 };
+
+mod double_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<T, S>(value: &Option<Option<T>>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        T: Serialize,
+        S: Serializer,
+    {
+        match value {
+            Some(inner) => inner.serialize(serializer),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+    where
+        T: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        Option::<T>::deserialize(deserializer).map(Some)
+    }
+}
 
 /// Atomic mutation batch dispatched by UI, CLI, or external agents.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
@@ -151,6 +174,41 @@ pub enum Command {
         card_id: CardId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         data: Option<DataLayer>,
+    },
+    /// Toggle coupled feedback loop (Tarjan SCC) participation on a Card's model layer.
+    SetIterative {
+        card_id: CardId,
+        iterative: bool,
+    },
+    /// Rename a symbol on a Card and cascade to tabs, SymbolMeta, LinkAnchors, Case overrides, and View cards.
+    RenameSymbol {
+        card_id: CardId,
+        old_name: String,
+        new_name: String,
+    },
+    /// Surgically edit an existing Link (endpoints, kind, target bus_op, or 1-step Provenance re-pinning).
+    UpdateLink {
+        link_id: LinkId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<LinkKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<LinkAnchor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<LinkAnchor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bus_op: Option<RollupKind>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "double_option"
+        )]
+        #[schemars(with = "Option<Option<u64>>")]
+        #[ts(optional, type = "number | null")]
+        pinned_revision: Option<Option<u64>>,
+    },
+    /// Safely rename the Document id (trimmed, non-empty).
+    RenameDocument {
+        id: String,
     },
 }
 

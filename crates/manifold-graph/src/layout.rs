@@ -6,32 +6,80 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use manifold_protocol::{Card, CardId, CardMove, Command, CommandBatch, Document, LinkKind, Rect};
+use manifold_protocol::{
+    Card, CardId, CardMove, Command, CommandBatch, Document, LinkKind, Rect, TabFidelity,
+    VisualLayer,
+};
 
 const CARD_GAP_X: f64 = 76.0;
 const CARD_GAP_Y: f64 = 42.0;
 const SUBSYSTEM_GAP_X: f64 = 280.0;
 const SUBSYSTEM_GAP_Y: f64 = 150.0;
+const MAX_UNFOLDED_LAYER: usize = 6;
 
 fn effective_card_height(card: &Card) -> f64 {
-    let lines = card
-        .model
-        .as_ref()
-        .and_then(|m| {
-            m.tabs
-                .iter()
-                .find(|t| t.id == m.active_tab)
-                .or_else(|| m.tabs.first())
-        })
-        .map(|t| t.lines.len())
-        .unwrap_or(0);
-    let tab_bar = card
-        .model
-        .as_ref()
-        .map(|m| if m.tabs.is_empty() { 0.0 } else { 24.0 })
-        .unwrap_or(0.0);
-    let computed = 34.0 + tab_bar + 12.0 + (lines as f64) * 25.0 + 10.0;
-    card.bounds.height.max(computed)
+    let mut h = 42.0_f64;
+    if let Some(model) = &card.model {
+        if model.tabs.len() > 1 {
+            h += 25.0;
+        }
+        if let Some(tab) = model
+            .tabs
+            .iter()
+            .find(|t| t.id == model.active_tab)
+            .or_else(|| model.tabs.first())
+        {
+            h += (tab.lines.len() as f64) * 25.0 + 16.0;
+        }
+    } else if matches!(card.visual, Some(VisualLayer::View { .. })) {
+        h += 160.0;
+    } else if card.data.is_some() {
+        h += 24.0;
+    }
+    card.bounds.height.max(h)
+}
+
+type LayoutBlock = (BTreeMap<String, (f64, f64)>, f64, f64);
+
+/// Arranges a slice of node IDs into a compact, zero-overlap multi-column grid.
+fn layout_grid(
+    ids: &[&str],
+    sizes: &BTreeMap<String, (f64, f64)>,
+    gap_x: f64,
+    gap_y: f64,
+    cols: usize,
+) -> LayoutBlock {
+    if ids.is_empty() {
+        return (BTreeMap::new(), 0.0, 0.0);
+    }
+    let cols = cols.max(1).min(ids.len());
+    let rows = ids.len().div_ceil(cols);
+    let mut col_widths = vec![0.0_f64; cols];
+    let mut row_heights = vec![0.0_f64; rows];
+    for (idx, &id) in ids.iter().enumerate() {
+        let r = idx / cols;
+        let c = idx % cols;
+        let (w, h) = sizes.get(id).copied().unwrap_or((292.0, 150.0));
+        col_widths[c] = col_widths[c].max(w);
+        row_heights[r] = row_heights[r].max(h);
+    }
+    let mut col_x = vec![0.0_f64; cols];
+    for c in 1..cols {
+        col_x[c] = col_x[c - 1] + col_widths[c - 1] + gap_x;
+    }
+    let mut row_y = vec![0.0_f64; rows];
+    for r in 1..rows {
+        row_y[r] = row_y[r - 1] + row_heights[r - 1] + gap_y;
+    }
+    let mut positions = BTreeMap::new();
+    for (idx, &id) in ids.iter().enumerate() {
+        let r = idx / cols;
+        let c = idx % cols;
+        positions.insert(id.to_string(), (col_x[c].round(), row_y[r].round()));
+    }
+    let total_w = col_x[cols - 1] + col_widths[cols - 1];
+    let total_h = row_y[rows - 1] + row_heights[rows - 1];
+    (positions, total_w, total_h)
 }
 
 /// Assigns topological left-to-right layers (longest path from sources) with cycle safety,
@@ -63,6 +111,42 @@ fn layout_subgraph(
             rev.entry(v.as_str()).or_default().push(u.as_str());
             *indeg.entry(v.as_str()).or_insert(0) += 1;
         }
+    }
+
+    if seen_edges.is_empty() && ids.len() > MAX_UNFOLDED_LAYER {
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let cols = (refs.len() as f64).sqrt().ceil() as usize;
+        return layout_grid(&refs, sizes, gap_x, gap_y, cols);
+    }
+
+    // Separate large batches of completely disconnected/isolated nodes from the connected DAG
+    // so they fold into a compact grid below instead of distorting layer 0 into a vertical pole.
+    let isolated: Vec<&str> = ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| {
+            adj.get(id).is_none_or(Vec::is_empty) && rev.get(id).is_none_or(Vec::is_empty)
+        })
+        .collect();
+    if !seen_edges.is_empty()
+        && isolated.len() > MAX_UNFOLDED_LAYER
+        && isolated.len() < ids.len()
+    {
+        let iso_set: BTreeSet<&str> = isolated.iter().copied().collect();
+        let connected_ids: Vec<String> = ids
+            .iter()
+            .filter(|id| !iso_set.contains(id.as_str()))
+            .cloned()
+            .collect();
+        let (mut positions, conn_w, conn_h) =
+            layout_subgraph(&connected_ids, edges, sizes, gap_x, gap_y, fold_long_chains);
+        let cols = (isolated.len() as f64).sqrt().ceil() as usize;
+        let (iso_pos, iso_w, iso_h) = layout_grid(&isolated, sizes, gap_x, gap_y, cols);
+        let offset_y = (conn_h + gap_y * 1.5).round();
+        for (id, (ix, iy)) in iso_pos {
+            positions.insert(id, (ix, (iy + offset_y).round()));
+        }
+        return (positions, conn_w.max(iso_w), offset_y + iso_h);
     }
 
     // Kahn topological sort with cycle-breaking fallback
@@ -158,42 +242,30 @@ fn layout_subgraph(
         }
     }
 
-    // Compute column widths and heights, vertically centering shorter columns
-    let col_widths: Vec<f64> = layers
+    // Compute per-layer local grids (folding layers with > MAX_UNFOLDED_LAYER nodes into sub-columns)
+    // and vertically center shorter columns.
+    let mut layer_blocks: Vec<LayoutBlock> = Vec::with_capacity(layers.len());
+    for layer in &layers {
+        let sub_cols = if layer.len() > MAX_UNFOLDED_LAYER {
+            layer.len().div_ceil(MAX_UNFOLDED_LAYER)
+        } else {
+            1
+        };
+        layer_blocks.push(layout_grid(layer, sizes, gap_x, gap_y, sub_cols));
+    }
+    let total_h = layer_blocks
         .iter()
-        .map(|layer| {
-            layer
-                .iter()
-                .map(|id| sizes.get(*id).map(|s| s.0).unwrap_or(292.0))
-                .fold(0.0_f64, f64::max)
-        })
-        .collect();
-    let col_heights: Vec<f64> = layers
-        .iter()
-        .map(|layer| {
-            if layer.is_empty() {
-                0.0
-            } else {
-                let sum: f64 = layer
-                    .iter()
-                    .map(|id| sizes.get(*id).map(|s| s.1).unwrap_or(150.0))
-                    .sum();
-                sum + gap_y * (layer.len().saturating_sub(1) as f64)
-            }
-        })
-        .collect();
-    let total_h = col_heights.iter().copied().fold(0.0_f64, f64::max);
+        .map(|(_, _, h)| *h)
+        .fold(0.0_f64, f64::max);
 
     let mut positions: BTreeMap<String, (f64, f64)> = BTreeMap::new();
     let mut cur_x: f64 = 0.0;
-    for (l_idx, layer) in layers.iter().enumerate() {
-        let mut cur_y = ((total_h - col_heights[l_idx]) * 0.5).max(0.0);
-        for &id in layer {
-            let (_, h) = sizes.get(id).copied().unwrap_or((292.0, 150.0));
-            positions.insert(id.to_string(), (cur_x.round(), cur_y.round()));
-            cur_y += h + gap_y;
+    for (local_pos, block_w, block_h) in &layer_blocks {
+        let offset_y = ((total_h - block_h) * 0.5).max(0.0);
+        for (id, (lx, ly)) in local_pos {
+            positions.insert(id.clone(), ((cur_x + lx).round(), (offset_y + ly).round()));
         }
-        cur_x += col_widths[l_idx] + gap_x;
+        cur_x += block_w + gap_x;
     }
     let total_w = (cur_x - gap_x).max(0.0);
 
@@ -208,35 +280,32 @@ fn layout_subgraph(
 
         // First pass: row 0 (layers 0..cols)
         let mut rx: f64 = 0.0;
-        for layer in layers.iter().take(cols) {
-            let mut ry: f64 = 0.0;
-            let mut cw: f64 = 0.0;
-            for &id in layer {
+        for (local_pos, block_w, block_h) in layer_blocks.iter().take(cols) {
+            for (id, (lx, ly)) in local_pos {
                 let (w, h) = sizes.get(id).copied().unwrap_or((292.0, 150.0));
-                folded.insert(id.to_string(), (rx.round(), ry.round()));
-                cw = cw.max(w);
-                ry += h + gap_y;
-                max_x = max_x.max(rx + w);
-                row0_h = row0_h.max(ry - gap_y);
+                let px = (rx + lx).round();
+                let py = ly.round();
+                folded.insert(id.clone(), (px, py));
+                max_x = max_x.max(px + w);
+                row0_h = row0_h.max(py + h);
             }
-            rx += cw + gap_x;
+            row0_h = row0_h.max(*block_h);
+            rx += block_w + gap_x;
         }
 
         // Second pass: row 1 (layers cols..)
         rx = 0.0;
         let row1_y = row0_h + gap_y;
-        for layer in layers.iter().skip(cols) {
-            let mut ry = row1_y;
-            let mut cw: f64 = 0.0;
-            for &id in layer {
+        for (local_pos, block_w, _) in layer_blocks.iter().skip(cols) {
+            for (id, (lx, ly)) in local_pos {
                 let (w, h) = sizes.get(id).copied().unwrap_or((292.0, 150.0));
-                folded.insert(id.to_string(), (rx.round(), ry.round()));
-                cw = cw.max(w);
-                ry += h + gap_y;
-                max_x = max_x.max(rx + w);
-                max_y = max_y.max(ry - gap_y);
+                let px = (rx + lx).round();
+                let py = (row1_y + ly).round();
+                folded.insert(id.clone(), (px, py));
+                max_x = max_x.max(px + w);
+                max_y = max_y.max(py + h);
             }
-            rx += cw + gap_x;
+            rx += block_w + gap_x;
         }
         return (folded, max_x, max_y.max(row0_h));
     }
@@ -275,12 +344,31 @@ pub fn compute_auto_layout(doc: &Document, selected_ids: Option<&[CardId]>) -> V
         return Vec::new();
     }
 
-    let flow_edges: Vec<(String, String)> = doc
+    // Include Flow links, Provenance links, TabFidelity::Linked dependencies, and Crop sources.
+    let mut flow_edges: Vec<(String, String)> = doc
         .links
         .values()
-        .filter(|l| matches!(l.kind, LinkKind::Flow { .. }) && !l.muted)
+        .filter(|l| {
+            matches!(l.kind, LinkKind::Flow { .. } | LinkKind::Provenance { .. }) && !l.muted
+        })
         .map(|l| (l.from.card_id().to_string(), l.to.card_id().to_string()))
         .collect();
+    for (cid, card) in &doc.cards {
+        if let Some(model) = &card.model {
+            for tab in &model.tabs {
+                if let TabFidelity::Linked { card_id: src_id } = &tab.fidelity {
+                    if src_id != cid && doc.cards.contains_key(src_id) {
+                        flow_edges.push((src_id.clone(), cid.clone()));
+                    }
+                }
+            }
+        }
+        if let Some(VisualLayer::Crop { source_card, .. }) = &card.visual {
+            if source_card != cid && doc.cards.contains_key(source_card) {
+                flow_edges.push((source_card.clone(), cid.clone()));
+            }
+        }
+    }
 
     let sizes: BTreeMap<String, (f64, f64)> = target_ids
         .iter()
@@ -531,5 +619,144 @@ mod tests {
         assert_eq!(rects.len(), 2);
         assert!((rects["a"].x - 500.0).abs() < 1.0);
         assert!(rects["b"].x > rects["a"].x + rects["a"].width);
+    }
+
+    #[test]
+    fn layout_includes_provenance_and_linked_fidelity_edges() {
+        use manifold_protocol::{ModelLayer, Tab};
+
+        let mut doc = crate::GraphEngine::new("prov-layout").document().clone();
+        doc.cards.insert("sheet".into(), dummy_card("sheet", "power", 0.0, 0.0));
+        doc.cards.insert("model".into(), dummy_card("model", "power", 0.0, 0.0));
+        doc.cards.insert("src".into(), dummy_card("src", "power", 0.0, 0.0));
+        let mut consumer = dummy_card("consumer", "power", 0.0, 0.0);
+        consumer.model = Some(ModelLayer {
+            tabs: vec![Tab {
+                id: "t1".into(),
+                name: "Linked".into(),
+                fidelity: TabFidelity::Linked {
+                    card_id: "src".into(),
+                },
+                lines: vec!["x = 1".into()],
+                note: None,
+            }],
+            active_tab: "t1".into(),
+            symbols: BTreeMap::new(),
+            iterative: false,
+        });
+        doc.cards.insert("consumer".into(), consumer);
+        doc.links.insert(
+            "p1".into(),
+            Link {
+                id: "p1".into(),
+                from: LinkAnchor::Card {
+                    card_id: "sheet".into(),
+                },
+                to: LinkAnchor::Card {
+                    card_id: "model".into(),
+                },
+                kind: LinkKind::Provenance {
+                    pinned_revision: 1,
+                    intent: "datasheet".into(),
+                },
+                muted: false,
+                waypoints: vec![],
+            },
+        );
+
+        let rects: BTreeMap<String, Rect> = compute_auto_layout(&doc, None).into_iter().collect();
+        // Provenance: sheet sits strictly left of model
+        assert!(rects["sheet"].x + rects["sheet"].width < rects["model"].x);
+        // TabFidelity::Linked: src sits strictly left of consumer
+        assert!(rects["src"].x + rects["src"].width < rects["consumer"].x);
+    }
+
+    #[test]
+    fn layout_folds_mixed_connected_and_many_isolated_cards_without_overlap() {
+        let mut doc = crate::GraphEngine::new("mixed-layout").document().clone();
+        doc.cards.insert("a".into(), dummy_card("a", "sys", 0.0, 0.0));
+        doc.cards.insert("b".into(), dummy_card("b", "sys", 0.0, 0.0));
+        doc.links.insert("l1".into(), flow("l1", "a", "b"));
+        for i in 0..10 {
+            let id = format!("iso-{i:02}");
+            doc.cards.insert(id.clone(), dummy_card(&id, "sys", 0.0, 0.0));
+        }
+
+        let rects: BTreeMap<String, Rect> = compute_auto_layout(&doc, None).into_iter().collect();
+        assert_eq!(rects.len(), 12);
+        // Connected pair ordered left-to-right at top
+        assert!(rects["a"].x + rects["a"].width < rects["b"].x);
+        // Isolated cards sit below the connected pair in a multi-column grid
+        let iso_min_y = (0..10)
+            .map(|i| rects[&format!("iso-{i:02}")].y)
+            .fold(f64::INFINITY, f64::min);
+        assert!(iso_min_y >= rects["a"].y + rects["a"].height);
+        let iso_max_x = (0..10)
+            .map(|i| rects[&format!("iso-{i:02}")].x)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(iso_max_x > rects["a"].x + rects["a"].width);
+
+        // Zero pairwise overlap
+        let vals: Vec<&Rect> = rects.values().collect();
+        for i in 0..vals.len() {
+            for j in (i + 1)..vals.len() {
+                let a = vals[i];
+                let b = vals[j];
+                let overlap = a.x < b.x + b.width
+                    && a.x + a.width > b.x
+                    && a.y < b.y + b.height
+                    && a.y + a.height > b.y;
+                assert!(!overlap, "Mixed layout cards overlap: {a:?} vs {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn layout_folds_disconnected_cards_into_compact_grid_with_zero_overlap() {
+        let mut doc = crate::GraphEngine::new("grid-layout").document().clone();
+        for i in 0..20 {
+            let id = format!("c-{i:02}");
+            doc.cards.insert(id.clone(), dummy_card(&id, "parts", 0.0, 0.0));
+        }
+
+        let rects: BTreeMap<String, Rect> = compute_auto_layout(&doc, None).into_iter().collect();
+        assert_eq!(rects.len(), 20);
+
+        let min_x = rects.values().map(|r| r.x).fold(f64::INFINITY, f64::min);
+        let max_x = rects
+            .values()
+            .map(|r| r.x + r.width)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let min_y = rects.values().map(|r| r.y).fold(f64::INFINITY, f64::min);
+        let max_y = rects
+            .values()
+            .map(|r| r.y + r.height)
+            .fold(f64::NEG_INFINITY, f64::max);
+
+        // Must be a multi-column grid (NOT a single vertical pole!)
+        assert!(
+            max_x - min_x > 1000.0,
+            "Expected multi-column grid width, got {}",
+            max_x - min_x
+        );
+        assert!(
+            max_y - min_y < 1200.0,
+            "Expected compact height (no vertical pole), got {}",
+            max_y - min_y
+        );
+
+        // Zero pairwise overlap
+        let vals: Vec<&Rect> = rects.values().collect();
+        for i in 0..vals.len() {
+            for j in (i + 1)..vals.len() {
+                let a = vals[i];
+                let b = vals[j];
+                let overlap = a.x < b.x + b.width
+                    && a.x + a.width > b.x
+                    && a.y < b.y + b.height
+                    && a.y + a.height > b.y;
+                assert!(!overlap, "Grid cards overlap: {a:?} vs {b:?}");
+            }
+        }
     }
 }

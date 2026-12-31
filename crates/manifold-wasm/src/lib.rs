@@ -1,18 +1,25 @@
 //! WebAssembly bridge (`wasm-bindgen`) for running the Manifold v2 `Card + Link + Case` engine.
 
+mod export;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use manifold_eval::{
     evaluate_active, evaluate_compare_matrix, evaluate_document_with_plugins,
-    evaluate_with_overrides, prepare_edit, sensitivity, solve_for, sweep, PluginResultStore,
+    evaluate_sequence_step, evaluate_with_overrides, pareto_explore_configured, prepare_edit,
+    sensitivity, solve_for, sweep_with_scale, PluginResultStore,
 };
 use manifold_graph::GraphEngine;
 use manifold_protocol::{
     CardStatus, Case, CaseId, CaseKind, CaseStatus, CommandBatch, DispatchResponse,
-    PluginEvalResponse, Rect, SymbolEval, Tab, Value,
+    FeasibleMap2DResult, GoalSeekResult, PluginEvalResponse, Rect, SweepResult, SymbolEval, Tab,
+    Value,
 };
 use manifold_spatial::{route_all_links, SpatialIndex};
-use manifold_units::{is_known_unit, parse_unit_expression, Dimension, Quantity};
+use manifold_units::{
+    display, display_in_unit, is_known_unit, list_common_units, parse_unit_expression,
+    reading_unit, Dimension, Quantity,
+};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -42,10 +49,12 @@ struct FeasibleMap2DOptions {
     x_symbol: Option<String>,
     x_min: Option<f64>,
     x_max: Option<f64>,
+    x_unit: Option<String>,
     y_card_id: Option<String>,
     y_symbol: Option<String>,
     y_min: Option<f64>,
     y_max: Option<f64>,
+    y_unit: Option<String>,
     resolution: Option<usize>,
     case_ids: Option<Vec<CaseId>>,
 }
@@ -115,6 +124,159 @@ struct PortCompatibility {
     source_unit: String,
     compatible: Vec<PortCandidate>,
     incompatible: Vec<PortCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmGoalSeekResult {
+    #[serde(flatten)]
+    base: GoalSeekResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    solution_unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    solution_in_unit: Option<f64>,
+    solution_display: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConvertedQuantity {
+    value: f64,
+    si_value: f64,
+    unit: String,
+    formatted: String,
+    auto_formatted: String,
+    absolute: bool,
+}
+
+fn convert_bound_for_symbol(
+    raw: f64,
+    unit: Option<&str>,
+    base: Option<(Dimension, bool)>,
+) -> Result<f64, String> {
+    if !raw.is_finite() {
+        return Err("Bound must be a finite number.".to_string());
+    }
+    let Some(u) = unit.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(raw);
+    };
+    let q = Quantity::from_unit(raw, u).map_err(|e| e.to_string())?;
+    if let Some((base_dim, base_abs)) = base {
+        if !q.dimension.same(base_dim) {
+            return Err(format!(
+                "Unit '{u}' is dimensionally incompatible with symbol unit (expected {}, got {}).",
+                base_dim.canonical_unit(),
+                q.dimension.canonical_unit()
+            ));
+        }
+        if q.absolute && !base_abs {
+            return Err(format!(
+                "Absolute temperature unit '{u}' cannot be used for a relative temperature quantity."
+            ));
+        }
+        if base_abs {
+            let c = q.value - 273.15;
+            return Ok(if c.abs() <= 1e-12 { 0.0 } else { c });
+        }
+        return Ok(q.value);
+    }
+    Ok(if q.absolute {
+        let c = q.value - 273.15;
+        if c.abs() <= 1e-12 { 0.0 } else { c }
+    } else {
+        q.value
+    })
+}
+
+fn eval_reading_to_quantity(reading: f64, dim: Dimension, absolute: bool) -> Quantity {
+    Quantity {
+        value: if absolute { reading + 273.15 } else { reading },
+        dimension: dim,
+        absolute,
+    }
+}
+
+fn format_quantity_in_unit(q: Quantity, unit: &str) -> Result<String, String> {
+    let trimmed = unit.trim();
+    if trimmed.is_empty() {
+        return Ok(display(q, None));
+    }
+    if trimmed == "1" {
+        let _ = q.to_unit("1").map_err(|e| e.to_string())?;
+        return Ok(display(q, None));
+    }
+    display_in_unit(q, trimmed, None).map_err(|e| e.to_string())
+}
+
+fn convert_quantity_data(
+    value: f64,
+    from_unit: &str,
+    to_unit: &str,
+    absolute: bool,
+) -> Result<ConvertedQuantity, String> {
+    if !value.is_finite() {
+        return Err("Quantity value must be finite.".to_string());
+    }
+    let from_trimmed = from_unit.trim();
+    let mut q = Quantity::from_unit(value, from_trimmed).map_err(|e| e.to_string())?;
+    if absolute && q.dimension.same(Dimension::TEMPERATURE) {
+        q.absolute = true;
+    }
+    let to_trimmed = to_unit.trim();
+    let (converted_val, unit_label, formatted) = if to_trimmed.is_empty() {
+        let v = if q.absolute {
+            let c = q.value - 273.15;
+            if c.abs() <= 1e-12 { 0.0 } else { c }
+        } else {
+            q.value
+        };
+        (v, reading_unit(q), display(q, None))
+    } else if to_trimmed == "1" {
+        let v = q.to_unit("1").map_err(|e| e.to_string())?;
+        (v, String::new(), display(q, None))
+    } else {
+        let v = q.to_unit(to_trimmed).map_err(|e| e.to_string())?;
+        let f = display_in_unit(q, to_trimmed, None).map_err(|e| e.to_string())?;
+        (v, to_trimmed.to_string(), f)
+    };
+    let auto_formatted = display(q, None);
+    Ok(ConvertedQuantity {
+        value: if converted_val == 0.0 {
+            0.0
+        } else {
+            converted_val
+        },
+        si_value: if q.value == 0.0 { 0.0 } else { q.value },
+        unit: unit_label,
+        formatted,
+        auto_formatted,
+        absolute: q.absolute,
+    })
+}
+
+fn format_in_unit_data(si_value: f64, unit: &str, absolute: bool) -> Result<String, String> {
+    if !si_value.is_finite() {
+        return Err("Quantity value must be finite.".to_string());
+    }
+    let trimmed = unit.trim();
+    if trimmed.is_empty() || trimmed == "1" {
+        return Ok(display(Quantity::scalar(si_value), None));
+    }
+    if trimmed == "°C" || trimmed == "degC" || trimmed == "°F" || trimmed == "degF" {
+        let q = Quantity {
+            value: si_value,
+            dimension: Dimension::TEMPERATURE,
+            absolute,
+        };
+        return display_in_unit(q, trimmed, None).map_err(|e| e.to_string());
+    }
+    let parsed = parse_unit_expression(trimmed).map_err(|e| e.to_string())?;
+    let q = Quantity {
+        value: si_value,
+        dimension: parsed.dimension,
+        absolute: absolute && parsed.dimension.same(Dimension::TEMPERATURE),
+    };
+    display_in_unit(q, trimmed, None).map_err(|e| e.to_string())
 }
 
 fn parse_unit_dim(unit: &str) -> Option<(Dimension, bool)> {
@@ -424,16 +586,16 @@ impl WasmEngine {
         }
     }
 
+    /// Load a workspace transparently from EITHER `.manifold` ZIP bytes OR canonical `.manifold.json` bytes.
     #[wasm_bindgen(js_name = fromArchive)]
     pub fn from_archive(bytes: &[u8]) -> Result<WasmEngine, JsValue> {
-        let graph =
-            GraphEngine::load_archive(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
-        let spatial = SpatialIndex::from_document(graph.document());
-        Ok(Self {
-            graph,
-            spatial,
-            plugins: PluginResultStore::new(),
-        })
+        Self::from_workspace_bytes_inner(bytes).map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Semantic alias for `fromArchive`: transparently loads `.manifold` ZIP or `.manifold.json` bytes.
+    #[wasm_bindgen(js_name = fromWorkspaceBytes)]
+    pub fn from_workspace_bytes(bytes: &[u8]) -> Result<WasmEngine, JsValue> {
+        Self::from_archive(bytes)
     }
 
     #[wasm_bindgen(js_name = saveArchive)]
@@ -441,6 +603,42 @@ impl WasmEngine {
         self.graph
             .save_archive()
             .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Export the workspace as deterministic, Git-diffable canonical `.manifold.json` text.
+    #[wasm_bindgen(js_name = saveCanonicalJson)]
+    pub fn save_canonical_json(&self) -> Result<String, JsValue> {
+        self.graph
+            .save_canonical_json()
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Export a self-contained Markdown design-review report (optionally scoped to `case_id`).
+    #[wasm_bindgen(js_name = exportMarkdown)]
+    pub fn export_markdown(&self, case_id: Option<String>) -> String {
+        let case_slice = case_id
+            .filter(|s| !s.trim().is_empty())
+            .map(|id| vec![id]);
+        let snap = evaluate_document_with_plugins(
+            self.graph.document(),
+            case_slice.as_deref(),
+            &self.plugins,
+        );
+        export::render_markdown(self.graph.document(), &snap)
+    }
+
+    /// Export a spreadsheet-ready RFC-4180 CSV table with affine temperature (`°C`/`°F`) accuracy.
+    #[wasm_bindgen(js_name = exportCsv)]
+    pub fn export_csv(&self, case_id: Option<String>) -> String {
+        let case_slice = case_id
+            .filter(|s| !s.trim().is_empty())
+            .map(|id| vec![id]);
+        let snap = evaluate_document_with_plugins(
+            self.graph.document(),
+            case_slice.as_deref(),
+            &self.plugins,
+        );
+        export::render_csv(self.graph.document(), &snap)
     }
 
     /// Current monotonic document revision as a JS `number`.
@@ -482,6 +680,14 @@ impl WasmEngine {
         };
         let snap = evaluate_active(self.graph.document(), parsed.as_deref(), &self.plugins);
         serde_json::to_string(&snap).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Evaluate a `CaseKind::Sequence` up to and including `step_index`, returning the true
+    /// integrated (RK4 `state()`, `prev()`, and cumulative rate-integral) snapshot at that step.
+    #[wasm_bindgen(js_name = evaluateSequenceStepJson)]
+    pub fn evaluate_sequence_step_json(&self, case_id: &str, step_index: usize) -> String {
+        let snap = evaluate_sequence_step(self.graph.document(), case_id, step_index, &self.plugins);
+        serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string())
     }
 
     /// Lazy Compare Matrix evaluation across selected (or all) Cases.
@@ -597,6 +803,7 @@ impl WasmEngine {
     }
 
     #[wasm_bindgen(js_name = sweepJson)]
+    #[allow(clippy::too_many_arguments)]
     pub fn sweep_json(
         &self,
         input_card_id: &str,
@@ -604,16 +811,20 @@ impl WasmEngine {
         min: f64,
         max: f64,
         steps: u32,
+        unit: Option<String>,
+        log_scale: Option<bool>,
     ) -> Result<String, JsValue> {
-        let res = sweep(
-            self.graph.document(),
-            input_card_id,
-            input_symbol,
-            min,
-            max,
-            steps as usize,
-            None,
-        );
+        let res = self
+            .sweep_data(
+                input_card_id,
+                input_symbol,
+                min,
+                max,
+                steps,
+                unit.as_deref(),
+                log_scale.unwrap_or(false),
+            )
+            .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
@@ -637,17 +848,19 @@ impl WasmEngine {
         input_symbol: &str,
         min: f64,
         max: f64,
+        unit: Option<String>,
     ) -> Result<String, JsValue> {
-        let res = solve_for(
-            self.graph.document(),
-            gate_card_id,
-            gate_line_idx,
-            input_card_id,
-            input_symbol,
-            min,
-            max,
-            None,
-        );
+        let res = self
+            .solve_for_data(
+                gate_card_id,
+                gate_line_idx,
+                input_card_id,
+                input_symbol,
+                min,
+                max,
+                unit.as_deref(),
+            )
+            .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
@@ -656,6 +869,7 @@ impl WasmEngine {
         &self,
         case_ids_json: Option<String>,
         objective_symbol: Option<String>,
+        maximize: Option<bool>,
     ) -> Result<String, JsValue> {
         let parsed: Option<Vec<CaseId>> = match case_ids_json {
             Some(s) if !s.trim().is_empty() => {
@@ -663,10 +877,11 @@ impl WasmEngine {
             }
             _ => None,
         };
-        let res = manifold_eval::pareto_explore_with_plugins(
+        let res = pareto_explore_configured(
             self.graph.document(),
             parsed.as_deref(),
             objective_symbol.as_deref(),
+            maximize.unwrap_or(false),
             &self.plugins,
         );
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -680,21 +895,42 @@ impl WasmEngine {
             }
             _ => FeasibleMap2DOptions::default(),
         };
-        let res = manifold_eval::feasible_map_2d_with_plugins(
-            self.graph.document(),
-            opts.x_card_id.as_deref(),
-            opts.x_symbol.as_deref(),
-            opts.x_min,
-            opts.x_max,
-            opts.y_card_id.as_deref(),
-            opts.y_symbol.as_deref(),
-            opts.y_min,
-            opts.y_max,
-            opts.resolution,
-            opts.case_ids.as_deref(),
-            &self.plugins,
-        );
+        let res = self
+            .feasible_map_2d_data(opts)
+            .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Convert a quantity from `from_unit` into `to_unit` using Rust `manifold-units`.
+    /// Set `absolute = true` when converting an absolute Kelvin value (e.g. `298.15 K` -> `25 °C`).
+    #[wasm_bindgen(js_name = convertQuantityJson)]
+    pub fn convert_quantity_json(
+        &self,
+        value: f64,
+        from_unit: &str,
+        to_unit: &str,
+        absolute: bool,
+    ) -> Result<String, JsValue> {
+        let res = convert_quantity_data(value, from_unit, to_unit, absolute)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Format a canonical SI base value (e.g. `Value::Scalar.value`) directly in `unit`.
+    #[wasm_bindgen(js_name = formatInUnit)]
+    pub fn format_in_unit(
+        &self,
+        si_value: f64,
+        unit: &str,
+        absolute: bool,
+    ) -> Result<String, JsValue> {
+        format_in_unit_data(si_value, unit, absolute).map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Curated engineering units registry from `manifold-units::list_common_units()` for UI autocomplete.
+    #[wasm_bindgen(js_name = commonUnitsJson)]
+    pub fn common_units_json(&self) -> String {
+        serde_json::to_string(list_common_units()).unwrap_or_else(|_| "[]".to_string())
     }
 
     #[wasm_bindgen(js_name = backSolveJson)]
@@ -878,6 +1114,227 @@ impl WasmEngine {
 }
 
 impl WasmEngine {
+    fn from_workspace_bytes_inner(bytes: &[u8]) -> Result<Self, String> {
+        let graph = GraphEngine::load_workspace_bytes(bytes).map_err(|e| e.to_string())?;
+        let spatial = SpatialIndex::from_document(graph.document());
+        Ok(Self {
+            graph,
+            spatial,
+            plugins: PluginResultStore::new(),
+        })
+    }
+
+    fn resolve_symbol_base_unit(
+        &self,
+        card_id: &str,
+        symbol: &str,
+        case_ids: Option<&[CaseId]>,
+    ) -> Option<(Dimension, bool, String)> {
+        let doc = self.graph.document();
+        let snap = evaluate_active(doc, case_ids, &self.plugins);
+        snap.cards
+            .get(card_id)
+            .and_then(|ce| ce.symbols.get(symbol))
+            .and_then(resolve_eval_unit)
+            .or_else(|| {
+                doc.cards
+                    .get(card_id)
+                    .and_then(|c| c.model.as_ref())
+                    .and_then(|m| m.symbols.get(symbol))
+                    .and_then(|meta| meta.unit.as_deref())
+                    .and_then(resolve_meta_unit)
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sweep_data(
+        &self,
+        input_card_id: &str,
+        input_symbol: &str,
+        min: f64,
+        max: f64,
+        steps: u32,
+        unit: Option<&str>,
+        log_scale: bool,
+    ) -> Result<SweepResult, String> {
+        let unit_opt = unit.map(str::trim).filter(|s| !s.is_empty());
+        let base_info = unit_opt.and_then(|_| {
+            self.resolve_symbol_base_unit(input_card_id, input_symbol, None)
+        });
+        let base_constraint = base_info.as_ref().map(|(dim, abs, _)| (*dim, *abs));
+
+        let min_eval = convert_bound_for_symbol(min, unit_opt, base_constraint)?;
+        let max_eval = convert_bound_for_symbol(max, unit_opt, base_constraint)?;
+
+        let mut res = sweep_with_scale(
+            self.graph.document(),
+            input_card_id,
+            input_symbol,
+            min_eval,
+            max_eval,
+            steps as usize,
+            None,
+            log_scale,
+        );
+
+        if let Some(u) = unit_opt {
+            let parsed_u = Quantity::from_unit(min, u).map_err(|e| e.to_string())?;
+            let (dim, abs) = base_constraint.unwrap_or((parsed_u.dimension, parsed_u.absolute));
+            let converted_xs: Vec<f64> = res
+                .x_values
+                .iter()
+                .map(|&x| {
+                    let q = eval_reading_to_quantity(x, dim, abs);
+                    q.to_unit(u).map(|v| if v == 0.0 { 0.0 } else { v })
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+
+            res.x_values = converted_xs.clone();
+            if u != "1" {
+                res.input_unit = u.to_string();
+            }
+            for val in res.series.values_mut() {
+                if let Value::AxisSeries {
+                    x_values, x_unit, ..
+                } = val
+                {
+                    *x_values = converted_xs.clone();
+                    *x_unit = if u == "1" { None } else { Some(u.to_string()) };
+                }
+            }
+        }
+
+        Ok(res)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn solve_for_data(
+        &self,
+        gate_card_id: &str,
+        gate_line_idx: u32,
+        input_card_id: &str,
+        input_symbol: &str,
+        min: f64,
+        max: f64,
+        unit: Option<&str>,
+    ) -> Result<WasmGoalSeekResult, String> {
+        let unit_opt = unit.map(str::trim).filter(|s| !s.is_empty());
+        let base_info = self.resolve_symbol_base_unit(input_card_id, input_symbol, None);
+        let base_constraint = base_info.as_ref().map(|(dim, abs, _)| (*dim, *abs));
+
+        let min_eval = convert_bound_for_symbol(min, unit_opt, base_constraint)?;
+        let max_eval = convert_bound_for_symbol(max, unit_opt, base_constraint)?;
+
+        let res = solve_for(
+            self.graph.document(),
+            gate_card_id,
+            gate_line_idx,
+            input_card_id,
+            input_symbol,
+            min_eval,
+            max_eval,
+            None,
+        );
+
+        let (solution_unit, solution_in_unit, solution_display) = if let Some(u) = unit_opt {
+            let parsed_u = Quantity::from_unit(min, u).map_err(|e| e.to_string())?;
+            let (dim, abs) = base_constraint.unwrap_or((parsed_u.dimension, parsed_u.absolute));
+            if res.input_value.is_finite() {
+                let q = eval_reading_to_quantity(res.input_value, dim, abs);
+                let in_u = q.to_unit(u).ok().map(|v| if v == 0.0 { 0.0 } else { v });
+                let disp = format_quantity_in_unit(q, u)
+                    .unwrap_or_else(|_| res.input_formatted.clone());
+                let unit_out = if u == "1" { None } else { Some(u.to_string()) };
+                (unit_out, in_u, disp)
+            } else {
+                let unit_out = if u == "1" { None } else { Some(u.to_string()) };
+                (unit_out, None, res.input_formatted.clone())
+            }
+        } else {
+            let base_unit = base_info
+                .map(|(_, _, u)| u)
+                .filter(|u| !u.is_empty() && u != "1");
+            let in_u = res
+                .input_value
+                .is_finite()
+                .then_some(if res.input_value == 0.0 {
+                    0.0
+                } else {
+                    res.input_value
+                });
+            (base_unit, in_u, res.input_formatted.clone())
+        };
+
+        Ok(WasmGoalSeekResult {
+            base: res,
+            solution_unit,
+            solution_in_unit,
+            solution_display,
+        })
+    }
+
+    fn feasible_map_2d_data(
+        &self,
+        opts: FeasibleMap2DOptions,
+    ) -> Result<FeasibleMap2DResult, String> {
+        let x_unit = opts.x_unit.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let y_unit = opts.y_unit.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+        let x_base = if x_unit.is_some() {
+            match (opts.x_card_id.as_deref(), opts.x_symbol.as_deref()) {
+                (Some(c), Some(s)) if !c.trim().is_empty() && !s.trim().is_empty() => self
+                    .resolve_symbol_base_unit(c, s, opts.case_ids.as_deref())
+                    .map(|(dim, abs, _)| (dim, abs)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let y_base = if y_unit.is_some() {
+            match (opts.y_card_id.as_deref(), opts.y_symbol.as_deref()) {
+                (Some(c), Some(s)) if !c.trim().is_empty() && !s.trim().is_empty() => self
+                    .resolve_symbol_base_unit(c, s, opts.case_ids.as_deref())
+                    .map(|(dim, abs, _)| (dim, abs)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let x_min = match opts.x_min {
+            Some(v) => Some(convert_bound_for_symbol(v, x_unit, x_base)?),
+            None => None,
+        };
+        let x_max = match opts.x_max {
+            Some(v) => Some(convert_bound_for_symbol(v, x_unit, x_base)?),
+            None => None,
+        };
+        let y_min = match opts.y_min {
+            Some(v) => Some(convert_bound_for_symbol(v, y_unit, y_base)?),
+            None => None,
+        };
+        let y_max = match opts.y_max {
+            Some(v) => Some(convert_bound_for_symbol(v, y_unit, y_base)?),
+            None => None,
+        };
+
+        Ok(manifold_eval::feasible_map_2d_with_plugins(
+            self.graph.document(),
+            opts.x_card_id.as_deref(),
+            opts.x_symbol.as_deref(),
+            x_min,
+            x_max,
+            opts.y_card_id.as_deref(),
+            opts.y_symbol.as_deref(),
+            y_min,
+            y_max,
+            opts.resolution,
+            opts.case_ids.as_deref(),
+            &self.plugins,
+        ))
+    }
+
     fn compatible_ports_data(
         &self,
         from_card_id: &str,
@@ -1123,5 +1580,371 @@ mod tests {
             .incompatible
             .iter()
             .any(|c| c.symbol == "dT" && c.unit == "K"));
+    }
+
+    #[test]
+    fn transparent_zip_and_canonical_json_load_and_export_with_celsius() {
+        let mut engine = WasmEngine::new("thermal-bridge");
+        let card = make_model_card(
+            "therm",
+            &[
+                "T_amb = 25 °C",
+                "T_cold = -40 °C",
+                "dT = 10 K",
+                "P_heat = 2.5 kW",
+                "T_amb <= 60 °C",
+            ],
+            BTreeMap::from([(
+                "P_heat".to_string(),
+                SymbolMeta {
+                    unit: Some("kW".to_string()),
+                    rollup: Some(manifold_protocol::RollupKind::Sum),
+                    ..SymbolMeta::default()
+                },
+            )]),
+            false,
+        );
+        engine
+            .graph
+            .apply_batch(&CommandBatch {
+                summary: Some("add thermal card".to_string()),
+                expected_revision: 0,
+                commands: vec![
+                    Command::AddCard { card, alias: None },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "hot".to_string(),
+                            name: "Hot Case".to_string(),
+                            status: CaseStatus::Draft,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: BTreeMap::from([(
+                                "therm.T_amb".to_string(),
+                                "75 °C".to_string(),
+                            )]),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: Vec::new(),
+                            active_counts: BTreeMap::new(),
+                            added_cards: Vec::new(),
+                            added_links: Vec::new(),
+                        },
+                    },
+                ],
+            })
+            .expect("apply batch");
+
+        // 1. Canonical JSON save + transparent reload via from_workspace_bytes_inner
+        let canonical_json = engine.graph.save_canonical_json().expect("save json");
+        let from_json =
+            WasmEngine::from_workspace_bytes_inner(canonical_json.as_bytes()).expect("load json");
+        assert_eq!(from_json.graph.document(), engine.graph.document());
+
+        // 2. ZIP save + transparent reload via from_workspace_bytes_inner
+        let zip_bytes = engine.graph.save_archive().expect("save zip");
+        let from_zip = WasmEngine::from_workspace_bytes_inner(&zip_bytes).expect("load zip");
+        assert_eq!(from_zip.graph.document(), engine.graph.document());
+
+        // 3. Markdown export (nominal & scoped case)
+        let md_nominal = engine.export_markdown(None);
+        assert!(md_nominal.contains("# Manifold Design Review Report: thermal-bridge"));
+        assert!(md_nominal.contains("1/1 passing"));
+        assert!(md_nominal.contains("25 °C"));
+
+        let md_hot = engine.export_markdown(Some("hot".to_string()));
+        assert!(md_hot.contains("0/1 passing"));
+        assert!(md_hot.contains("75 °C"));
+
+        // 4. CSV export must emit °C numeric values (25 and -40), NOT Kelvin (298.15 / 233.15)
+        let csv = engine.export_csv(None);
+        assert!(
+            csv.contains("therm,therm,,false,symbol,T_amb,25,°C,25 °C"),
+            "Expected °C reading 25 in CSV, got:\n{csv}"
+        );
+        assert!(
+            csv.contains("therm,therm,,false,symbol,T_cold,-40,°C,-40 °C"),
+            "Expected °C reading -40 in CSV, got:\n{csv}"
+        );
+        assert!(
+            csv.contains("therm,therm,,false,symbol,dT,10,K,10 K"),
+            "Expected relative K reading 10 in CSV, got:\n{csv}"
+        );
+        assert!(
+            !csv.contains("298.15"),
+            "CSV must not leak Kelvin 298.15 for °C symbol:\n{csv}"
+        );
+    }
+
+    #[test]
+    fn unit_safe_sweep_solve_for_and_feasible_map_2d() {
+        let mut engine = WasmEngine::new("unit-safe-explore");
+        let card = make_model_card(
+            "pwr",
+            &[
+                "P_supply = 50 kW",
+                "P_load = 30 kW",
+                "P_margin = P_supply - P_load",
+                "P_supply >= P_load",
+                "T_core = 25 °C",
+                "T_core <= 100 °C",
+            ],
+            BTreeMap::new(),
+            false,
+        );
+        engine
+            .graph
+            .apply_batch(&CommandBatch {
+                summary: Some("add power & thermal card".to_string()),
+                expected_revision: 0,
+                commands: vec![Command::AddCard { card, alias: None }],
+            })
+            .expect("apply batch");
+
+        // 1. Unit-safe log-scale sweep in kW: [10, 100] kW -> geometric midpoint = sqrt(1000) kW
+        let sw = engine
+            .sweep_data("pwr", "P_load", 10.0, 100.0, 3, Some("kW"), true)
+            .expect("sweep in kW");
+        assert_eq!(sw.input_unit, "kW");
+        assert_eq!(sw.x_values.len(), 3);
+        assert!((sw.x_values[0] - 10.0).abs() < 1e-9);
+        assert!((sw.x_values[1] - 1000.0_f64.sqrt()).abs() < 1e-9);
+        assert!((sw.x_values[2] - 100.0).abs() < 1e-9);
+        // At 10 kW and ~31.6 kW both gates pass (2); at 100 kW power gate fails (1).
+        assert_eq!(sw.passing_gates, vec![2, 2, 1]);
+        for v in sw.series.values() {
+            if let Value::AxisSeries { x_unit, x_values, .. } = v {
+                assert_eq!(x_unit.as_deref(), Some("kW"));
+                assert_eq!(x_values, &sw.x_values);
+            }
+        }
+
+        // Dimension mismatch in sweep is rejected cleanly
+        assert!(engine
+            .sweep_data("pwr", "P_load", 10.0, 100.0, 3, Some("kg"), false)
+            .is_err());
+
+        // Affine °F sweep: [68 °F, 248 °F] = [20 °C, 120 °C] crosses 100 °C gate
+        let sw_f = engine
+            .sweep_data("pwr", "T_core", 68.0, 248.0, 3, Some("°F"), false)
+            .expect("sweep in °F");
+        assert_eq!(sw_f.input_unit, "°F");
+        assert!((sw_f.x_values[0] - 68.0).abs() < 1e-9);
+        assert!((sw_f.x_values[2] - 248.0).abs() < 1e-9);
+        assert_eq!(sw_f.passing_gates, vec![2, 2, 1]);
+
+        // 2. Unit-safe solve_for in kW and MW
+        let sol_kw = engine
+            .solve_for_data("pwr", 3, "pwr", "P_load", 10.0, 100.0, Some("kW"))
+            .expect("solve in kW");
+        assert!(sol_kw.base.converged);
+        assert!(
+            (sol_kw.base.input_value - 50_000.0).abs() < 1e-2,
+            "expected ~50000 W, got {}",
+            sol_kw.base.input_value
+        );
+        assert!(
+            (sol_kw.solution_in_unit.unwrap() - 50.0).abs() < 1e-5,
+            "expected ~50 kW, got {:?}",
+            sol_kw.solution_in_unit
+        );
+        assert_eq!(sol_kw.solution_unit.as_deref(), Some("kW"));
+        assert_eq!(sol_kw.solution_display, "50 kW");
+
+        let sol_mw = engine
+            .solve_for_data("pwr", 3, "pwr", "P_load", 0.01, 0.1, Some("MW"))
+            .expect("solve in MW");
+        assert!(sol_mw.base.converged);
+        assert!(
+            (sol_mw.solution_in_unit.unwrap() - 0.05).abs() < 1e-6,
+            "expected ~0.05 MW, got {:?}",
+            sol_mw.solution_in_unit
+        );
+        assert_eq!(sol_mw.solution_display, "0.05 MW");
+
+        // Affine °F solve_for: T_core <= 100 °C -> boundary at 212 °F
+        let sol_f = engine
+            .solve_for_data("pwr", 5, "pwr", "T_core", 68.0, 300.0, Some("°F"))
+            .expect("solve in °F");
+        assert!(sol_f.base.converged);
+        assert!((sol_f.solution_in_unit.unwrap() - 212.0).abs() < 1e-4);
+        assert_eq!(sol_f.solution_display, "212 °F");
+
+        // 3. Unit-safe feasible_map_2d with xUnit/yUnit
+        let map = engine
+            .feasible_map_2d_data(FeasibleMap2DOptions {
+                x_card_id: Some("pwr".to_string()),
+                x_symbol: Some("P_supply".to_string()),
+                x_min: Some(20.0),
+                x_max: Some(80.0),
+                x_unit: Some("kW".to_string()),
+                y_card_id: Some("pwr".to_string()),
+                y_symbol: Some("P_load".to_string()),
+                y_min: Some(10.0),
+                y_max: Some(70.0),
+                y_unit: Some("kW".to_string()),
+                resolution: Some(5),
+                case_ids: None,
+            })
+            .expect("feasible_map_2d in kW");
+        assert_eq!(map.resolution, 5);
+        assert!((map.x_values[0] - 20_000.0).abs() < 1e-6);
+        assert!((map.x_values[4] - 80_000.0).abs() < 1e-6);
+        assert!((map.y_values[0] - 10_000.0).abs() < 1e-6);
+        assert!((map.y_values[4] - 70_000.0).abs() < 1e-6);
+        assert!(engine
+            .feasible_map_2d_data(FeasibleMap2DOptions {
+                x_card_id: Some("pwr".to_string()),
+                x_symbol: Some("P_supply".to_string()),
+                x_min: Some(10.0),
+                x_max: Some(20.0),
+                x_unit: Some("kg".to_string()),
+                ..FeasibleMap2DOptions::default()
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn unit_conversion_formatting_and_common_units() {
+        let engine = WasmEngine::new("units-test");
+
+        let kw = convert_quantity_data(34_000.0, "W", "kW", false).expect("W -> kW");
+        assert!((kw.value - 34.0).abs() < 1e-12);
+        assert!((kw.si_value - 34_000.0).abs() < 1e-12);
+        assert_eq!(kw.formatted, "34 kW");
+
+        let c_from_k = convert_quantity_data(298.15, "K", "°C", true).expect("K abs -> °C");
+        assert!((c_from_k.value - 25.0).abs() < 1e-12);
+        assert_eq!(c_from_k.formatted, "25 °C");
+        assert!(c_from_k.absolute);
+
+        let f_from_c = convert_quantity_data(25.0, "°C", "°F", true).expect("°C -> °F");
+        assert!((f_from_c.value - 77.0).abs() < 1e-12);
+        assert_eq!(f_from_c.formatted, "77 °F");
+
+        // Relative K cannot convert to absolute °C
+        assert!(convert_quantity_data(10.0, "K", "°C", false).is_err());
+        // Dimension mismatch fails cleanly
+        assert!(convert_quantity_data(10.0, "kW", "kg", false).is_err());
+
+        assert_eq!(format_in_unit_data(298.15, "°C", true).unwrap(), "25 °C");
+        assert_eq!(format_in_unit_data(298.15, "°F", true).unwrap(), "77 °F");
+        assert_eq!(format_in_unit_data(34_000.0, "kW", false).unwrap(), "34 kW");
+        assert_eq!(format_in_unit_data(0.75, "1", false).unwrap(), "0.75");
+        assert!(format_in_unit_data(10.0, "°C", false).is_err());
+
+        let units: Vec<String> =
+            serde_json::from_str(&engine.common_units_json()).expect("common units json");
+        assert!(units.len() > 20);
+        assert!(units.contains(&"kW".to_string()));
+        assert!(units.contains(&"degC".to_string()));
+    }
+
+    #[test]
+    fn sequence_step_evaluation_and_pareto_maximize() {
+        let mut engine = WasmEngine::new("seq-pareto");
+        let card = make_model_card(
+            "pwr",
+            &[
+                "P_in = 20 W",
+                "P_load = 30 W",
+                "P_net = P_in - P_load",
+                "P_in >= P_load",
+            ],
+            BTreeMap::from([(
+                "P_in".to_string(),
+                SymbolMeta {
+                    rollup: Some(manifold_protocol::RollupKind::Sum),
+                    ..SymbolMeta::default()
+                },
+            )]),
+            false,
+        );
+        engine
+            .graph
+            .apply_batch(&CommandBatch {
+                summary: Some("add sequence card".to_string()),
+                expected_revision: 0,
+                commands: vec![
+                    Command::AddCard { card, alias: None },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "boost".to_string(),
+                            name: "Boost".to_string(),
+                            status: CaseStatus::Draft,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: BTreeMap::from([("pwr.P_in".to_string(), "50 W".to_string())]),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: Vec::new(),
+                            active_counts: BTreeMap::new(),
+                            added_cards: Vec::new(),
+                            added_links: Vec::new(),
+                        },
+                    },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "mission".to_string(),
+                            name: "Mission Seq".to_string(),
+                            status: CaseStatus::Draft,
+                            author: None,
+                            kind: CaseKind::Sequence {
+                                steps: vec![
+                                    manifold_protocol::SequenceStep {
+                                        case_id: "nominal".to_string(),
+                                        duration_s: 10.0,
+                                        label: Some("Dip".to_string()),
+                                    },
+                                    manifold_protocol::SequenceStep {
+                                        case_id: "boost".to_string(),
+                                        duration_s: 10.0,
+                                        label: Some("Recover".to_string()),
+                                    },
+                                ],
+                            },
+                            overrides: BTreeMap::new(),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: Vec::new(),
+                            active_counts: BTreeMap::new(),
+                            added_cards: Vec::new(),
+                            added_links: Vec::new(),
+                        },
+                    },
+                ],
+            })
+            .expect("apply batch");
+
+        let step0: manifold_protocol::EvaluatedSnapshot =
+            serde_json::from_str(&engine.evaluate_sequence_step_json("mission", 0))
+                .expect("step 0 json");
+        assert_eq!(step0.passing_gates, 0);
+        let Value::Scalar { value: e0, .. } = step0.cards["pwr"].symbols["E_net"].value else {
+            panic!("expected scalar E_net at step 0");
+        };
+        assert!((e0 - (-100.0)).abs() < 1e-9);
+
+        let step1: manifold_protocol::EvaluatedSnapshot =
+            serde_json::from_str(&engine.evaluate_sequence_step_json("mission", 1))
+                .expect("step 1 json");
+        assert_eq!(step1.passing_gates, 1);
+        let Value::Scalar { value: e1, .. } = step1.cards["pwr"].symbols["E_net"].value else {
+            panic!("expected scalar E_net at step 1");
+        };
+        assert!((e1 - 100.0).abs() < 1e-9);
+
+        // Pareto explore with maximize=true vs maximize=false
+        let p_min: manifold_protocol::ParetoResult = serde_json::from_str(
+            &engine
+                .pareto_explore_json(None, Some("P_in".to_string()), Some(false))
+                .expect("pareto min"),
+        )
+        .expect("parse pareto min");
+        let p_max: manifold_protocol::ParetoResult = serde_json::from_str(
+            &engine
+                .pareto_explore_json(None, Some("P_in".to_string()), Some(true))
+                .expect("pareto max"),
+        )
+        .expect("parse pareto max");
+        assert_eq!(p_min.objective_symbol, "P_in");
+        assert_eq!(p_max.objective_symbol, "P_in");
+        assert!(p_max.evaluated_count > 0);
     }
 }

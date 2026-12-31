@@ -31,6 +31,7 @@ import sys
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 _CELSIUS_UNITS = ("°C", "degC")
+_FAHRENHEIT_UNITS = ("°F", "degF")
 _ABS_TEMP_UNITS = ("°C", "degC", "°F", "degF")
 
 
@@ -160,6 +161,7 @@ def block(
         "outputs": [{"name": n, "unit": u} for n, u in outputs],
     }
     input_units = {n: u for n, u in inputs}
+    output_units = {n: u for n, u in outputs}
     declared_output_names = {n for n, _ in outputs}
 
     def decorator(fn: Callable[[Dict[str, float], str], Dict[str, Any]]):
@@ -185,11 +187,24 @@ def block(
                                 expected_u = input_units.get(k)
                                 wire_u = str(v.get("unit") or "")
                                 wire_abs = bool(v.get("absolute", False))
-                                # Harmonize °C <-> K automatically against the declared port unit
-                                if expected_u == "K" and (wire_abs or wire_u in _CELSIUS_UNITS):
-                                    val += 273.15
-                                elif expected_u in _CELSIUS_UNITS and wire_u == "K" and not wire_abs:
-                                    val -= 273.15
+                                # Rust host pre-converts inputs to each port's declared unit via Quantity::to_unit.
+                                # Harmonize °C/°F <-> K only when a caller sends a different temperature unit.
+                                if expected_u and wire_u != expected_u:
+                                    if wire_u in _CELSIUS_UNITS or (not wire_u and wire_abs):
+                                        if expected_u == "K":
+                                            val += 273.15
+                                        elif expected_u in _FAHRENHEIT_UNITS:
+                                            val = val * 9.0 / 5.0 + 32.0
+                                    elif wire_u in _FAHRENHEIT_UNITS:
+                                        if expected_u == "K":
+                                            val = (val - 32.0) * 5.0 / 9.0 + 273.15
+                                        elif expected_u in _CELSIUS_UNITS:
+                                            val = (val - 32.0) * 5.0 / 9.0
+                                    elif wire_u == "K" and not wire_abs:
+                                        if expected_u in _CELSIUS_UNITS:
+                                            val -= 273.15
+                                        elif expected_u in _FAHRENHEIT_UNITS:
+                                            val = (val - 273.15) * 9.0 / 5.0 + 32.0
                                 scalar_in[k] = val
                             else:
                                 scalar_in[k] = float(v)
@@ -219,10 +234,12 @@ def block(
                                 else:
                                     raw_outputs[k] = v
 
-                        wire_out = {
-                            out_name: _normalize_output_value(out_val)
-                            for out_name, out_val in raw_outputs.items()
-                        }
+                        wire_out = {}
+                        for out_name, out_val in raw_outputs.items():
+                            if isinstance(out_val, (int, float)) and not isinstance(out_val, bool):
+                                wire_out[out_name] = scalar(float(out_val), output_units.get(out_name, "1"))
+                            else:
+                                wire_out[out_name] = _normalize_output_value(out_val)
                         wire_artifacts = [_normalize_artifact(a) for a in raw_artifacts]
                         wire_warnings = [str(w) for w in raw_warnings]
                         result = {

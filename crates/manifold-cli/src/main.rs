@@ -12,69 +12,19 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use manifold_eval::{evaluate_document, prepare_edit, PluginResultStore};
+use manifold_eval::{evaluate_document_with_plugins, prepare_edit, PluginResultStore};
 use manifold_graph::GraphEngine;
 use manifold_protocol::{CardStatus, CommandBatch, Document, StaleLink};
 use manifold_units::Quantity;
 use serde::Serialize;
 
-use crate::export::{export_workspace_with_assets, ExportFormat};
+use crate::export::{export_workspace_with_plugins, ExportFormat};
 use crate::mcp::McpContext;
-use crate::plugin_host::{describe_plugin, run_plugin_cached, PluginRegistry};
-use crate::storage::write_file_atomic;
-
-const MAX_WORKSPACE_FILE_BYTES: u64 = 256 * 1024 * 1024;
-
-fn is_json_workspace_path(path: &std::path::Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
-}
-
-/// Transparently load either a `.manifold` ZIP archive or a canonical `.json` workspace
-/// (auto-detected by `.json` extension or leading `{`).
-fn load_workspace(path: &std::path::Path) -> Result<GraphEngine, String> {
-    let meta = std::fs::metadata(path)
-        .map_err(|e| format!("Cannot open workspace '{}': {e}", path.display()))?;
-    if meta.is_dir() {
-        return Err(format!(
-            "Workspace path '{}' is a directory, expected a .manifold or .json file.",
-            path.display()
-        ));
-    }
-    if meta.len() == 0 {
-        return Err(format!(
-            "Workspace file '{}' is empty (0 bytes).",
-            path.display()
-        ));
-    }
-    if meta.len() > MAX_WORKSPACE_FILE_BYTES {
-        return Err(format!(
-            "Workspace file '{}' ({} bytes) exceeds 256 MiB limit.",
-            path.display(),
-            meta.len()
-        ));
-    }
-    let bytes =
-        std::fs::read(path).map_err(|e| format!("Failed reading '{}': {e}", path.display()))?;
-    if is_json_workspace_path(path) || manifold_graph::is_canonical_json_bytes(&bytes) {
-        GraphEngine::load_canonical_json(&bytes).map_err(|e| e.to_string())
-    } else {
-        GraphEngine::load_archive(&bytes).map_err(|e| e.to_string())
-    }
-}
-
-/// Atomically persist a workspace as canonical JSON when `path` ends with `.json`,
-/// otherwise as a `.manifold` v2 ZIP archive.
-fn save_workspace(eng: &GraphEngine, path: &std::path::Path) -> Result<(), String> {
-    if is_json_workspace_path(path) {
-        let json = eng.save_canonical_json().map_err(|e| e.to_string())?;
-        write_file_atomic(path, json.as_bytes())
-    } else {
-        let bytes = eng.save_archive().map_err(|e| e.to_string())?;
-        write_file_atomic(path, &bytes)
-    }
-}
+use crate::plugin_host::{
+    describe_plugin, evaluate_document_plugins, evaluate_workspace_plugins_for_cases,
+    run_plugin_cached, PluginRegistry,
+};
+use crate::storage::{load_workspace, save_workspace, write_file_atomic};
 
 #[derive(Parser)]
 #[command(
@@ -101,7 +51,7 @@ enum Commands {
     /// or run CI gate & provenance verification with `--check-gates`.
     Inspect {
         file: PathBuf,
-        /// Run gate & provenance verification and exit 0 (pass), 1 (gate/math/case fail), or 2 (stale provenance).
+        /// Run gate & provenance verification and exit 0 (pass), 1 (gate/math/case/plugin fail), or 2 (stale provenance).
         #[arg(long)]
         check_gates: bool,
         /// Case ID(s) to evaluate (comma-separated or repeatable; use `all` with `--check-gates` to verify every Case).
@@ -113,6 +63,9 @@ enum Commands {
         /// Emit structured machine-readable JSON when `--check-gates` is set.
         #[arg(long)]
         json: bool,
+        /// Human-configured compute plugin registry JSON to evaluate plugin-backed cards before inspecting.
+        #[arg(long)]
+        plugins: Option<PathBuf>,
     },
     /// Export an evaluated workspace as Markdown, CSV, canonical JSON, or interactive HTML.
     Export {
@@ -123,6 +76,9 @@ enum Commands {
         case: Option<String>,
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Human-configured compute plugin registry JSON to evaluate plugin-backed cards before exporting.
+        #[arg(long)]
+        plugins: Option<PathBuf>,
     },
     /// Compute a semantic engineering diff between two workspaces (`.manifold` or `.json`).
     Diff {
@@ -136,6 +92,9 @@ enum Commands {
         out: Option<PathBuf>,
         #[arg(long)]
         fail_on_regression: bool,
+        /// Human-configured compute plugin registry JSON to evaluate plugin-backed cards before diffing.
+        #[arg(long)]
+        plugins: Option<PathBuf>,
     },
     /// Import external hardware data (BOM CSV or CAD mass summary) into a workspace.
     Import {
@@ -149,6 +108,9 @@ enum Commands {
         /// Path to a CAD mass/CG summary (CSV or JSON) to compare against evaluated rollups/cards.
         #[arg(long, conflicts_with = "bom")]
         cad: Option<PathBuf>,
+        /// Fail with exit code 1 if any matched CAD entry's drift exceeds this percentage threshold (for `--cad`).
+        #[arg(long)]
+        max_drift_pct: Option<f64>,
         /// Emit machine-readable JSON output.
         #[arg(long)]
         json: bool,
@@ -191,6 +153,9 @@ enum Commands {
         token: Option<String>,
         #[arg(long)]
         plugins: Option<PathBuf>,
+        /// Explicitly authorize additional browser origin(s) for CORS/WebSocket (repeatable; localhost is always allowed).
+        #[arg(long = "allow-origin")]
+        allow_origin: Vec<String>,
     },
     /// Describe or execute a trusted local compute plugin (JSON-RPC 2.0 over stdio).
     Plugin {
@@ -329,12 +294,9 @@ fn evaluate_case_gate_report(
     case_name: String,
     override_cases: Option<&[String]>,
     extra_case_error: Option<(String, String)>,
+    plugins: &PluginResultStore,
 ) -> CaseGateReport {
-    let snap = manifold_eval::evaluate_active(
-        doc,
-        override_cases,
-        &manifold_eval::PluginResultStore::default(),
-    );
+    let snap = manifold_eval::evaluate_active(doc, override_cases, plugins);
     let mut failing_gates = Vec::new();
     let mut errors = Vec::new();
 
@@ -370,18 +332,34 @@ fn evaluate_case_gate_report(
             });
         }
 
-        if let CardStatus::Error { message } = &card_eval.status {
-            let already_recorded = errors
-                .iter()
-                .any(|e| e.card_id == *cid && e.message == *message);
-            if !already_recorded {
+        match &card_eval.status {
+            CardStatus::Error { message } => {
+                let already_recorded = errors
+                    .iter()
+                    .any(|e| e.card_id == *cid && e.message == *message);
+                if !already_recorded {
+                    errors.push(CardErrorInfo {
+                        card_id: cid.clone(),
+                        card_name: card_name.clone(),
+                        line_index: None,
+                        message: message.clone(),
+                    });
+                }
+            }
+            CardStatus::PendingPlugin {
+                plugin_id,
+                input_hash,
+            } => {
                 errors.push(CardErrorInfo {
                     card_id: cid.clone(),
                     card_name: card_name.clone(),
                     line_index: None,
-                    message: message.clone(),
+                    message: format!(
+                        "Pending compute plugin '{plugin_id}' (hash {input_hash}) not evaluated; pass --plugins <registry.json>"
+                    ),
                 });
             }
+            _ => {}
         }
 
         for (sym_name, sym_eval) in &card_eval.symbols {
@@ -424,20 +402,33 @@ fn evaluate_case_gate_report(
     }
 }
 
-/// Evaluate gates, math/case errors, and provenance staleness across selected cases.
+/// Evaluate gates, math/case/plugin errors, and provenance staleness across selected cases.
 /// Exit codes:
-/// - `0`: all checked cases pass all gates, zero math/case errors, and zero stale provenance links (or `allow_stale`)
-/// - `1`: any failing gate, math error, or case error
+/// - `0`: all checked cases pass all gates, zero math/case/plugin errors, and zero stale provenance links (or `allow_stale`)
+/// - `1`: any failing gate, math error, case error, or unevaluated/failing compute plugin card
 /// - `2`: all gates pass and zero errors, but one or more stale provenance links exist (and `!allow_stale`)
+#[cfg(test)]
 fn run_check_gates(
     doc: &Document,
     cases_arg: &[String],
     allow_stale: bool,
 ) -> (i32, GateCheckReport) {
+    run_check_gates_with_plugins(doc, cases_arg, allow_stale, &PluginRegistry::default())
+        .expect("default empty plugin registry cannot error")
+}
+
+fn run_check_gates_with_plugins(
+    doc: &Document,
+    cases_arg: &[String],
+    allow_stale: bool,
+    registry: &PluginRegistry,
+) -> Result<(i32, GateCheckReport), String> {
     let normalized = normalize_case_args(cases_arg);
     let mut case_reports = Vec::new();
+    let mut plugin_cache = PluginResultStore::new();
 
     if normalized.is_empty() {
+        evaluate_document_plugins(doc, None, registry, &mut plugin_cache)?;
         let active_label = if doc.active_cases.is_empty() {
             "default".to_string()
         } else {
@@ -464,25 +455,30 @@ fn run_check_gates(
             active_name,
             None,
             None,
+            &plugin_cache,
         ));
     } else if normalized.iter().any(|s| s.eq_ignore_ascii_case("all")) {
         if doc.cases.is_empty() {
+            evaluate_document_plugins(doc, None, registry, &mut plugin_cache)?;
             case_reports.push(evaluate_case_gate_report(
                 doc,
                 "default".to_string(),
                 "Default".to_string(),
                 None,
                 None,
+                &plugin_cache,
             ));
         } else {
             for case in &doc.cases {
                 let single = [case.id.clone()];
+                evaluate_document_plugins(doc, Some(&single), registry, &mut plugin_cache)?;
                 case_reports.push(evaluate_case_gate_report(
                     doc,
                     case.id.clone(),
                     case.name.clone(),
                     Some(&single),
                     None,
+                    &plugin_cache,
                 ));
             }
         }
@@ -490,12 +486,14 @@ fn run_check_gates(
         for case_id in normalized {
             if let Some(case) = doc.cases.iter().find(|c| c.id == case_id) {
                 let single = [case.id.clone()];
+                evaluate_document_plugins(doc, Some(&single), registry, &mut plugin_cache)?;
                 case_reports.push(evaluate_case_gate_report(
                     doc,
                     case.id.clone(),
                     case.name.clone(),
                     Some(&single),
                     None,
+                    &plugin_cache,
                 ));
             } else {
                 let single = [case_id.clone()];
@@ -505,6 +503,7 @@ fn run_check_gates(
                     case_id.clone(),
                     Some(&single),
                     Some((case_id.clone(), format!("Unknown case '{case_id}'"))),
+                    &plugin_cache,
                 ));
             }
         }
@@ -546,7 +545,7 @@ fn run_check_gates(
         cases: case_reports,
     };
 
-    (exit_code, report)
+    Ok((exit_code, report))
 }
 
 fn format_gate_check_report(report: &GateCheckReport) -> String {
@@ -629,59 +628,96 @@ async fn main() {
             case,
             allow_stale,
             json,
-        } => load_workspace(&file).and_then(|eng| {
-            if check_gates {
-                let (exit_code, report) = run_check_gates(eng.document(), &case, allow_stale);
-                if json {
+            plugins,
+        } => {
+            let registry = match plugins {
+                Some(p) => PluginRegistry::load_file(&p),
+                None => Ok(PluginRegistry::default()),
+            };
+            registry.and_then(|reg| {
+                let eng = load_workspace(&file)?;
+                if check_gates {
+                    let (exit_code, report) =
+                        run_check_gates_with_plugins(eng.document(), &case, allow_stale, &reg)?;
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                        );
+                    } else {
+                        print!("{}", format_gate_check_report(&report));
+                    }
+                    if exit_code != 0 {
+                        std::process::exit(exit_code);
+                    }
+                    Ok(())
+                } else {
+                    let normalized = normalize_case_args(&case);
+                    let case_slice = if normalized.is_empty() {
+                        None
+                    } else {
+                        Some(normalized.as_slice())
+                    };
+                    let mut plugin_cache = PluginResultStore::new();
+                    evaluate_workspace_plugins_for_cases(
+                        eng.document(),
+                        case_slice,
+                        true,
+                        &reg,
+                        &mut plugin_cache,
+                    )?;
+                    let snap =
+                        evaluate_document_with_plugins(eng.document(), case_slice, &plugin_cache);
                     println!(
                         "{}",
-                        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "document": eng.document(),
+                            "snapshot": snap
+                        }))
+                        .map_err(|e| e.to_string())?
                     );
-                } else {
-                    print!("{}", format_gate_check_report(&report));
+                    Ok(())
                 }
-                if exit_code != 0 {
-                    std::process::exit(exit_code);
-                }
-                Ok(())
-            } else {
-                let normalized = normalize_case_args(&case);
-                let case_slice = if normalized.is_empty() {
-                    None
-                } else {
-                    Some(normalized.as_slice())
-                };
-                let snap = evaluate_document(eng.document(), case_slice);
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "document": eng.document(),
-                        "snapshot": snap
-                    }))
-                    .map_err(|e| e.to_string())?
-                );
-                Ok(())
-            }
-        }),
+            })
+        }
         Commands::Export {
             file,
             format,
             case,
             out,
-        } => load_workspace(&file).and_then(|eng| {
-            let rendered = export_workspace_with_assets(
-                eng.document(),
-                eng.assets(),
-                format,
-                case.as_deref(),
-            )?;
-            if let Some(out_path) = out {
-                write_file_atomic(&out_path, rendered.as_bytes())?;
-            } else {
-                print!("{rendered}");
-            }
-            Ok(())
-        }),
+            plugins,
+        } => {
+            let registry = match plugins {
+                Some(p) => PluginRegistry::load_file(&p),
+                None => Ok(PluginRegistry::default()),
+            };
+            registry.and_then(|reg| {
+                let eng = load_workspace(&file)?;
+                let mut plugin_cache = PluginResultStore::new();
+                let req_cases = case.as_ref().map(|c| vec![c.clone()]);
+                let include_all = matches!(format, ExportFormat::Html | ExportFormat::Md);
+                evaluate_workspace_plugins_for_cases(
+                    eng.document(),
+                    req_cases.as_deref(),
+                    include_all,
+                    &reg,
+                    &mut plugin_cache,
+                )?;
+                let rendered = export_workspace_with_plugins(
+                    eng.document(),
+                    eng.assets(),
+                    &plugin_cache,
+                    format,
+                    case.as_deref(),
+                )?;
+                if let Some(out_path) = out {
+                    write_file_atomic(&out_path, rendered.as_bytes())?;
+                } else {
+                    print!("{rendered}");
+                }
+                Ok(())
+            })
+        }
         Commands::Diff {
             base,
             head,
@@ -689,35 +725,63 @@ async fn main() {
             case,
             out,
             fail_on_regression,
-        } => load_workspace(&base).and_then(|base_eng| {
-            let head_eng = load_workspace(&head)?;
-            let normalized = case
-                .as_deref()
-                .map(normalize_case_args)
-                .unwrap_or_default();
-            let case_slice = if normalized.is_empty() {
-                None
-            } else {
-                Some(normalized.as_slice())
+            plugins,
+        } => {
+            let registry = match plugins {
+                Some(p) => PluginRegistry::load_file(&p),
+                None => Ok(PluginRegistry::default()),
             };
-            let report =
-                diff::compute_workspace_diff(base_eng.document(), head_eng.document(), case_slice);
-            let rendered = diff::render_diff(&report, format)?;
-            if let Some(out_path) = out {
-                write_file_atomic(&out_path, rendered.as_bytes())?;
-            } else {
-                print!("{rendered}");
-            }
-            if fail_on_regression && report.has_regressions {
-                std::process::exit(1);
-            }
-            Ok(())
-        }),
+            registry.and_then(|reg| {
+                let base_eng = load_workspace(&base)?;
+                let head_eng = load_workspace(&head)?;
+                let normalized = case
+                    .as_deref()
+                    .map(normalize_case_args)
+                    .unwrap_or_default();
+                let case_slice = if normalized.is_empty() {
+                    None
+                } else {
+                    Some(normalized.as_slice())
+                };
+                let mut plugin_cache = PluginResultStore::new();
+                evaluate_workspace_plugins_for_cases(
+                    base_eng.document(),
+                    case_slice,
+                    true,
+                    &reg,
+                    &mut plugin_cache,
+                )?;
+                evaluate_workspace_plugins_for_cases(
+                    head_eng.document(),
+                    case_slice,
+                    true,
+                    &reg,
+                    &mut plugin_cache,
+                )?;
+                let report = diff::compute_workspace_diff_with_plugins(
+                    base_eng.document(),
+                    head_eng.document(),
+                    case_slice,
+                    &plugin_cache,
+                );
+                let rendered = diff::render_diff(&report, format)?;
+                if let Some(out_path) = out {
+                    write_file_atomic(&out_path, rendered.as_bytes())?;
+                } else {
+                    print!("{rendered}");
+                }
+                if fail_on_regression && report.has_regressions {
+                    std::process::exit(1);
+                }
+                Ok(())
+            })
+        }
         Commands::Import {
             file,
             bom,
             name,
             cad,
+            max_drift_pct,
             json,
         } => match (bom, cad) {
             (Some(bom_path), None) => load_workspace(&file).and_then(|mut eng| {
@@ -744,6 +808,13 @@ async fn main() {
                 Ok(())
             }),
             (None, Some(cad_path)) => load_workspace(&file).and_then(|eng| {
+                if let Some(threshold) = max_drift_pct {
+                    if !threshold.is_finite() || threshold < 0.0 {
+                        return Err(
+                            "--max-drift-pct must be a finite non-negative number.".to_string()
+                        );
+                    }
+                }
                 let text = std::fs::read_to_string(&cad_path).map_err(|e| {
                     format!("Failed reading CAD summary '{}': {e}", cad_path.display())
                 })?;
@@ -765,6 +836,15 @@ async fn main() {
                     );
                 } else {
                     print!("{}", import::format_cad_drift_report(&report));
+                }
+                if let Some(threshold) = max_drift_pct {
+                    if import::cad_drift_exceeds_threshold(&report, threshold) {
+                        eprintln!(
+                            "error: CAD max drift {:.2}% exceeds --max-drift-pct threshold {:.2}%",
+                            report.max_drift_pct, threshold
+                        );
+                        std::process::exit(1);
+                    }
                 }
                 Ok(())
             }),
@@ -855,6 +935,7 @@ async fn main() {
             port,
             token,
             plugins,
+            allow_origin,
         } => {
             let token = token.or_else(|| std::env::var("MANIFOLD_DAEMON_TOKEN").ok());
             let registry = match plugins {
@@ -862,7 +943,7 @@ async fn main() {
                 None => Ok(PluginRegistry::default()),
             };
             match registry.and_then(|reg| load_or_create_for_server(&file).map(|eng| (eng, reg))) {
-                Ok((eng, reg)) => daemon::serve(eng, file, port, token, reg).await,
+                Ok((eng, reg)) => daemon::serve(eng, file, port, token, reg, allow_origin).await,
                 Err(e) => Err(e),
             }
         }
@@ -934,7 +1015,8 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::export::export_workspace;
+    use crate::export::{export_workspace, export_workspace_with_assets};
+    use manifold_eval::evaluate_document;
     use manifold_protocol::{
         Card, Command, CommandBatch, ModelLayer, PlaneState, Rect, Tab, TabFidelity,
     };
@@ -2190,5 +2272,90 @@ mod tests {
         assert_eq!(code_nom, 0);
         assert_eq!(report_nom.total_cases, 1);
         assert_eq!(report_nom.passing_cases, 1);
+    }
+
+    #[test]
+    fn check_gates_flags_pending_plugin_as_exit_1_and_passes_when_plugins_evaluated() {
+        let beam_script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/python-sdk/examples/cantilever_beam.py");
+
+        let mut eng = GraphEngine::new("ci-plugin-gates");
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add plugin beam card".into()),
+            commands: vec![Command::AddCard {
+                alias: None,
+                card: Card {
+                    id: "beam".into(),
+                    parent_id: None,
+                    name: "Cantilever Beam".into(),
+                    revision: 0,
+                    bounds: Rect { x: 0.0, y: 0.0, width: 280.0, height: 180.0 },
+                    planes: [
+                        PlaneState { visible: true, opacity: 1.0 },
+                        PlaneState { visible: true, opacity: 1.0 },
+                        PlaneState { visible: true, opacity: 1.0 },
+                    ],
+                    tags: vec![],
+                    muted: false,
+                    count: 1.0,
+                    active_count: None,
+                    visual: None,
+                    model: Some(ModelLayer {
+                        tabs: vec![Tab {
+                            id: "fea".into(),
+                            name: "FEA".into(),
+                            fidelity: TabFidelity::Plugin {
+                                plugin_id: "structural.cantilever_beam".into(),
+                            },
+                            lines: vec![
+                                "F = 1200 N".into(),
+                                "L = 1.5 m".into(),
+                                "E = 69 GPa".into(),
+                                "b = 0.04 m".into(),
+                                "h = 0.06 m".into(),
+                                "sigma_max <= 100 MPa".into(),
+                            ],
+                            note: None,
+                        }],
+                        active_tab: "fea".into(),
+                        symbols: BTreeMap::new(),
+                        iterative: false,
+                    }),
+                    data: None,
+                    markup: vec![],
+                    metadata: BTreeMap::new(),
+                },
+            }],
+        })
+        .unwrap();
+
+        // Without --plugins registry: PendingPlugin MUST fail with exit 1 (never falsely pass 0!)
+        let (code_no_plug, rep_no_plug) = run_check_gates(eng.document(), &[], false);
+        assert_eq!(code_no_plug, 1, "PendingPlugin must exit 1: {rep_no_plug:?}");
+        assert_eq!(rep_no_plug.status, "fail");
+        assert!(
+            rep_no_plug.cases[0]
+                .errors
+                .iter()
+                .any(|e| e.message.contains("Pending compute plugin")),
+            "expected PendingPlugin error message: {:?}",
+            rep_no_plug.cases[0].errors
+        );
+
+        // With --plugins registry: plugin runs and sigma_max <= 100 MPa passes with exit 0!
+        let mut reg = PluginRegistry::default();
+        reg.plugins.insert(
+            "structural.cantilever_beam".into(),
+            plugin_host::RegisteredPlugin {
+                program: "python3".into(),
+                args: vec![beam_script.to_string_lossy().to_string()],
+            },
+        );
+        let (code_with_plug, rep_with_plug) =
+            run_check_gates_with_plugins(eng.document(), &[], false, &reg).unwrap();
+        assert_eq!(code_with_plug, 0, "evaluated plugin gate must exit 0: {rep_with_plug:?}");
+        assert_eq!(rep_with_plug.passing_gates, 1);
+        assert_eq!(rep_with_plug.total_gates, 1);
     }
 }

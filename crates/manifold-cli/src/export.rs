@@ -8,13 +8,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use clap::ValueEnum;
-use manifold_eval::evaluate_document;
+use manifold_eval::{evaluate_document_with_plugins, PluginResultStore};
 use manifold_graph::write_canonical_json;
 use manifold_protocol::{
     AssetHash, CardStatus, CaseKind, CaseStatus, CompareRowKind, Document, EvaluatedSnapshot,
-    LinkKind, MultiplicityScale, RollupKind, SymbolLock, TabFidelity, Value,
+    LinkKind, MultiplicityScale, RollupKind, SymbolLock, TabFidelity, Value, VisualLayer,
 };
+use manifold_units::{display, parse_unit_expression, Dimension, Quantity};
 use serde::Serialize;
+
+use crate::plugin_host::{encode_base64, validate_plugin_artifact};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ExportFormat {
@@ -35,9 +38,28 @@ pub fn export_workspace(
 }
 
 /// Evaluate `doc` with its content-addressed `assets` and render in the requested format.
+#[allow(dead_code)]
 pub fn export_workspace_with_assets(
     doc: &Document,
     assets: &BTreeMap<AssetHash, Vec<u8>>,
+    format: ExportFormat,
+    case_id: Option<&str>,
+) -> Result<String, String> {
+    export_workspace_with_plugins(
+        doc,
+        assets,
+        &PluginResultStore::default(),
+        format,
+        case_id,
+    )
+}
+
+/// Evaluate `doc` with its content-addressed `assets` and pre-evaluated `plugins`, then render
+/// in the requested format.
+pub fn export_workspace_with_plugins(
+    doc: &Document,
+    assets: &BTreeMap<AssetHash, Vec<u8>>,
+    plugins: &PluginResultStore,
     format: ExportFormat,
     case_id: Option<&str>,
 ) -> Result<String, String> {
@@ -59,11 +81,11 @@ pub fn export_workspace_with_assets(
         return write_canonical_json(doc, assets).map_err(|e| e.to_string());
     }
 
-    let snap = evaluate_document(doc, case_slice.as_deref());
+    let snap = evaluate_document_with_plugins(doc, case_slice.as_deref(), plugins);
     Ok(match format {
         ExportFormat::Md => render_markdown(doc, &snap),
         ExportFormat::Csv => render_csv(doc, &snap),
-        ExportFormat::Html => render_html(doc, &snap, case_id),
+        ExportFormat::Html => render_html(doc, assets, plugins, &snap, case_id),
         ExportFormat::Json => unreachable!(),
     })
 }
@@ -116,6 +138,28 @@ fn render_markdown(doc: &Document, snap: &EvaluatedSnapshot) -> String {
         let _ = writeln!(out);
         for (cid, err) in &snap.case_errors {
             let _ = writeln!(out, "- `{}`: {}", md_escape(cid), md_escape(err));
+        }
+        let _ = writeln!(out);
+    }
+
+    if !snap.stale_links.is_empty() {
+        let _ = writeln!(out, "### Stale Provenance Links");
+        let _ = writeln!(out);
+        for sl in &snap.stale_links {
+            let src_name = doc
+                .cards
+                .get(&sl.source_card_id)
+                .map(|c| c.name.as_str())
+                .unwrap_or(sl.source_card_id.as_str());
+            let _ = writeln!(
+                out,
+                "- Link `{}`: source **{}** (`{}`) pinned at rev `{}` (current rev `{}`)",
+                md_escape(&sl.link_id),
+                md_escape(src_name),
+                md_escape(&sl.source_card_id),
+                sl.pinned_revision,
+                sl.current_revision
+            );
         }
         let _ = writeln!(out);
     }
@@ -308,6 +352,10 @@ fn render_markdown(doc: &Document, snap: &EvaluatedSnapshot) -> String {
                     .and_then(|e| e.active_tab.as_deref())
                     .unwrap_or(model.active_tab.as_str());
                 if let Some(tab) = model.tabs.iter().find(|t| t.id == active_tab_id) {
+                    if let Some(note) = tab.note.as_deref().filter(|n| !n.trim().is_empty()) {
+                        let _ = writeln!(out, "> {}", note.trim().replace('\n', "\n> "));
+                        let _ = writeln!(out);
+                    }
                     if !tab.lines.is_empty() {
                         let _ = writeln!(out, "```text");
                         for line in &tab.lines {
@@ -368,6 +416,21 @@ fn render_markdown(doc: &Document, snap: &EvaluatedSnapshot) -> String {
     out
 }
 
+fn csv_numeric_value(raw: f64, absolute: bool) -> f64 {
+    if absolute {
+        let c = raw - 273.15;
+        if c.abs() <= 1e-12 {
+            0.0
+        } else if (c - c.round()).abs() <= 1e-11 {
+            c.round()
+        } else {
+            c
+        }
+    } else {
+        raw
+    }
+}
+
 fn render_csv(doc: &Document, snap: &EvaluatedSnapshot) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -384,8 +447,20 @@ fn render_csv(doc: &Document, snap: &EvaluatedSnapshot) -> String {
 
         for (sym, sym_ev) in &ce.symbols {
             let (raw_val, unit) = match &sym_ev.value {
-                Value::Scalar { value, unit, .. } => (format!("{value}"), unit.as_str()),
-                Value::Ensemble { nominal, unit, .. } => (format!("{nominal}"), unit.as_str()),
+                Value::Scalar {
+                    value,
+                    unit,
+                    absolute,
+                } => (format!("{}", csv_numeric_value(*value, *absolute)), unit.as_str()),
+                Value::Ensemble {
+                    nominal,
+                    unit,
+                    absolute,
+                    ..
+                } => (
+                    format!("{}", csv_numeric_value(*nominal, *absolute)),
+                    unit.as_str(),
+                ),
                 Value::AxisSeries { values, unit, .. } => {
                     (format!("{} pts", values.len()), unit.as_str())
                 }
@@ -540,6 +615,23 @@ struct HtmlCardMeta {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct HtmlStaleLink {
+    link_id: String,
+    source_card_id: String,
+    source_card_name: String,
+    pinned_revision: u64,
+    current_revision: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HtmlMediaItem {
+    name: String,
+    data_uri: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct HtmlCasePayload {
     id: String,
     name: String,
@@ -548,7 +640,7 @@ struct HtmlCasePayload {
     active_cases: Vec<String>,
     passing_gates: usize,
     total_gates: usize,
-    stale_links: usize,
+    stale_links: Vec<HtmlStaleLink>,
     case_errors: Vec<(String, String)>,
     cards: BTreeMap<String, HtmlCardState>,
 }
@@ -559,10 +651,12 @@ struct HtmlCardState {
     status: String,
     tab_name: String,
     fidelity: String,
+    note: Option<String>,
     lines: Vec<String>,
     symbols: Vec<HtmlSymbolRow>,
     gates: Vec<HtmlGateRow>,
     errors: Vec<(usize, String)>,
+    media: Vec<HtmlMediaItem>,
     gate_state: &'static str,
     passing_gates: usize,
     total_gates: usize,
@@ -573,6 +667,7 @@ struct HtmlCardState {
 struct HtmlSymbolRow {
     symbol: String,
     formatted: String,
+    ensemble_bounds: Option<String>,
     rollup: String,
     bus_op: String,
     scale_by: String,
@@ -590,8 +685,139 @@ struct HtmlGateRow {
     fail_prob: String,
 }
 
+fn format_ensemble_bounds(val: &Value) -> Option<String> {
+    let Value::Ensemble {
+        unit,
+        absolute,
+        std_dev,
+        p05,
+        p95,
+        ..
+    } = val
+    else {
+        return None;
+    };
+    if std_dev.is_none() && p05.is_none() && p95.is_none() {
+        return None;
+    }
+    let dim = {
+        let trimmed = unit.trim();
+        if *absolute || matches!(trimmed, "°C" | "degC" | "°F" | "degF") {
+            Dimension::TEMPERATURE
+        } else if trimmed.is_empty() || trimmed == "1" {
+            Dimension::SCALAR
+        } else {
+            parse_unit_expression(trimmed)
+                .map(|q| q.dimension)
+                .unwrap_or(Dimension::SCALAR)
+        }
+    };
+
+    let mut parts = Vec::new();
+    if let Some(sd) = std_dev.filter(|v| v.is_finite()) {
+        let sigma3 = Quantity {
+            value: 3.0 * sd,
+            dimension: dim,
+            absolute: false,
+        };
+        parts.push(format!("3σ ±{}", display(sigma3, None)));
+    }
+    if let (Some(lo), Some(hi)) = (
+        p05.filter(|v| v.is_finite()),
+        p95.filter(|v| v.is_finite()),
+    ) {
+        let q_lo = Quantity {
+            value: lo,
+            dimension: dim,
+            absolute: *absolute,
+        };
+        let q_hi = Quantity {
+            value: hi,
+            dimension: dim,
+            absolute: *absolute,
+        };
+        parts.push(format!("P05 {} / P95 {}", display(q_lo, None), display(q_hi, None)));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" · "))
+    }
+}
+
+fn collect_card_media_items(
+    doc: &Document,
+    card: &manifold_protocol::Card,
+    ce: Option<&manifold_protocol::CardEval>,
+    assets: &BTreeMap<AssetHash, Vec<u8>>,
+    plugins: &PluginResultStore,
+) -> Vec<HtmlMediaItem> {
+    let mut items = Vec::new();
+
+    if let Some(VisualLayer::Media { asset, mime, .. }) = &card.visual {
+        let is_safe_raster = matches!(
+            mime.as_str(),
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        );
+        let is_svg = mime == "image/svg+xml";
+        if (is_safe_raster || is_svg) && assets.contains_key(asset) {
+            if let Some(raw_bytes) = assets.get(asset) {
+                let b64 = encode_base64(raw_bytes);
+                let safe = if is_svg {
+                    validate_plugin_artifact(asset, mime, &b64).is_ok()
+                } else {
+                    true
+                };
+                if safe {
+                    let label = doc
+                        .assets
+                        .get(asset)
+                        .and_then(|m| m.filename.clone())
+                        .unwrap_or_else(|| format!("{} media", card.name));
+                    items.push(HtmlMediaItem {
+                        name: label,
+                        data_uri: format!("data:{mime};base64,{b64}"),
+                    });
+                }
+            }
+        }
+    }
+
+    if let Some(ev) = ce {
+        for art_ref in &ev.artifacts {
+            let Some(resp) = plugins.get(&art_ref.input_hash) else {
+                continue;
+            };
+            let Some(art) = resp.artifacts.get(art_ref.index as usize) else {
+                continue;
+            };
+            if art.data_base64.is_empty()
+                || !matches!(art.mime.as_str(), "image/png" | "image/svg+xml")
+            {
+                continue;
+            }
+            if validate_plugin_artifact(&art.name, &art.mime, &art.data_base64).is_ok() {
+                let clean_b64: String = art
+                    .data_base64
+                    .chars()
+                    .filter(|c| !c.is_ascii_whitespace())
+                    .collect();
+                items.push(HtmlMediaItem {
+                    name: art.name.clone(),
+                    data_uri: format!("data:{};base64,{clean_b64}", art.mime),
+                });
+            }
+        }
+    }
+
+    items
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_html_case_payload(
     doc: &Document,
+    assets: &BTreeMap<AssetHash, Vec<u8>>,
+    plugins: &PluginResultStore,
     id: String,
     name: String,
     status: String,
@@ -607,6 +833,7 @@ fn build_html_case_payload(
 
         let mut tab_name = String::new();
         let mut fidelity = String::new();
+        let mut note = None;
         let mut lines = Vec::new();
         if let Some(model) = &card.model {
             let active_tab_id = ce
@@ -619,6 +846,12 @@ fn build_html_case_payload(
                     TabFidelity::Plugin { plugin_id } => format!("plugin:{plugin_id}"),
                     TabFidelity::Linked { card_id } => format!("linked:{card_id}"),
                 };
+                note = tab
+                    .note
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 lines = tab.lines.clone();
             }
         }
@@ -635,6 +868,7 @@ fn build_html_case_payload(
                 symbols.push(HtmlSymbolRow {
                     symbol: sym.clone(),
                     formatted: sym_ev.formatted.clone(),
+                    ensemble_bounds: format_ensemble_bounds(&sym_ev.value),
                     rollup: sym_meta
                         .and_then(|m| m.rollup)
                         .map(rollup_str)
@@ -683,6 +917,8 @@ fn build_html_case_payload(
                 .collect();
         }
 
+        let media = collect_card_media_items(doc, card, ce, assets, plugins);
+
         let gate_state = if total_gates == 0 {
             "none"
         } else if passing_gates == total_gates {
@@ -697,16 +933,34 @@ fn build_html_case_payload(
                 status: status_s,
                 tab_name,
                 fidelity,
+                note,
                 lines,
                 symbols,
                 gates,
                 errors,
+                media,
                 gate_state,
                 passing_gates,
                 total_gates,
             },
         );
     }
+
+    let stale_links = snap
+        .stale_links
+        .iter()
+        .map(|sl| HtmlStaleLink {
+            link_id: sl.link_id.clone(),
+            source_card_id: sl.source_card_id.clone(),
+            source_card_name: doc
+                .cards
+                .get(&sl.source_card_id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| sl.source_card_id.clone()),
+            pinned_revision: sl.pinned_revision,
+            current_revision: sl.current_revision,
+        })
+        .collect();
 
     HtmlCasePayload {
         id,
@@ -716,7 +970,7 @@ fn build_html_case_payload(
         active_cases: snap.active_cases.clone(),
         passing_gates: snap.passing_gates as usize,
         total_gates: snap.total_gates as usize,
-        stale_links: snap.stale_links.len(),
+        stale_links,
         case_errors: snap
             .case_errors
             .iter()
@@ -894,6 +1148,8 @@ fn render_topology_svg(
 
 fn render_html(
     doc: &Document,
+    assets: &BTreeMap<AssetHash, Vec<u8>>,
+    plugins: &PluginResultStore,
     initial_snap: &EvaluatedSnapshot,
     requested_case: Option<&str>,
 ) -> String {
@@ -919,6 +1175,8 @@ fn render_html(
         };
         case_payloads.push(build_html_case_payload(
             doc,
+            assets,
+            plugins,
             "__active__".to_string(),
             active_label,
             "active".to_string(),
@@ -931,7 +1189,7 @@ fn render_html(
         let snap_for_case = if !multi_active && initial_case_id == case.id {
             initial_snap.clone()
         } else {
-            evaluate_document(doc, Some(std::slice::from_ref(&case.id)))
+            evaluate_document_with_plugins(doc, Some(std::slice::from_ref(&case.id)), plugins)
         };
         let kind_str = match &case.kind {
             CaseKind::Overlay => "overlay".to_string(),
@@ -939,6 +1197,8 @@ fn render_html(
         };
         case_payloads.push(build_html_case_payload(
             doc,
+            assets,
+            plugins,
             case.id.clone(),
             case.name.clone(),
             case_status_str(case.status).to_string(),
@@ -1123,6 +1383,10 @@ fn render_html(
                 cards_html.push_str("</div>");
             }
 
+            if let Some(note) = &st.note {
+                let _ = write!(cards_html, "<p class=\"card-note\">{}</p>", html_escape(note));
+            }
+
             if !st.lines.is_empty() {
                 cards_html.push_str("<pre class=\"eq-block\"><code>");
                 for line in &st.lines {
@@ -1131,18 +1395,44 @@ fn render_html(
                 cards_html.push_str("</code></pre>");
             }
 
+            if !st.media.is_empty() {
+                cards_html.push_str("<div class=\"artifact-gallery\">");
+                for m in &st.media {
+                    let _ = write!(
+                        cards_html,
+                        "<figure class=\"artifact-fig\"><img src=\"{}\" alt=\"{}\"><figcaption>{}</figcaption></figure>",
+                        html_escape(&m.data_uri),
+                        html_escape(&m.name),
+                        html_escape(&m.name),
+                    );
+                }
+                cards_html.push_str("</div>");
+            }
+
             if !st.symbols.is_empty() {
-                cards_html.push_str(
-                    "<div class=\"table-wrap\"><table><thead><tr>\
-                     <th>Symbol</th><th class=\"num\">Value</th><th>Rollup</th><th>Bus Op</th><th>Scale By</th><th>Lock</th>\
-                     </tr></thead><tbody>",
-                );
+                let has_bounds = st.symbols.iter().any(|s| s.ensemble_bounds.is_some());
+                cards_html.push_str("<div class=\"table-wrap\"><table><thead><tr><th>Symbol</th><th class=\"num\">Value</th>");
+                if has_bounds {
+                    cards_html.push_str("<th>Bounds (3σ / P05–P95)</th>");
+                }
+                cards_html.push_str("<th>Rollup</th><th>Bus Op</th><th>Scale By</th><th>Lock</th></tr></thead><tbody>");
                 for sym in &st.symbols {
                     let _ = write!(
                         cards_html,
-                        "<tr><td class=\"mono\">{}</td><td class=\"num mono\">{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                        "<tr><td class=\"mono\">{}</td><td class=\"num mono\">{}</td>",
                         html_escape(&sym.symbol),
                         html_escape(&sym.formatted),
+                    );
+                    if has_bounds {
+                        let _ = write!(
+                            cards_html,
+                            "<td class=\"mono bounds-cell\">{}</td>",
+                            html_escape(sym.ensemble_bounds.as_deref().unwrap_or("—")),
+                        );
+                    }
+                    let _ = write!(
+                        cards_html,
+                        "<td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
                         html_escape(&sym.rollup),
                         html_escape(&sym.bus_op),
                         html_escape(&sym.scale_by),
@@ -1227,13 +1517,54 @@ fn render_html(
     let doc_id_esc = html_escape(&doc.id);
     let initial_passing = initial_case.passing_gates;
     let initial_total = initial_case.total_gates;
-    let stale_pill = if initial_case.stale_links > 0 {
+    let stale_pill = if !initial_case.stale_links.is_empty() {
         format!(
             "<span class=\"kpi-pill warn\" id=\"kpi-stale\">{} Stale Links</span>",
-            initial_case.stale_links
+            initial_case.stale_links.len()
         )
     } else {
         "<span class=\"kpi-pill warn\" id=\"kpi-stale\" style=\"display:none\"></span>".to_string()
+    };
+
+    let case_errors_html = if initial_case.case_errors.is_empty() {
+        "<div id=\"case-errors-box\" class=\"error-box alert-box\" style=\"display:none\"></div>"
+            .to_string()
+    } else {
+        let mut s = String::from(
+            "<div id=\"case-errors-box\" class=\"error-box alert-box\"><strong>Case Errors</strong><ul>",
+        );
+        for (cid, msg) in &initial_case.case_errors {
+            let _ = write!(
+                s,
+                "<li><code>{}</code>: {}</li>",
+                html_escape(cid),
+                html_escape(msg)
+            );
+        }
+        s.push_str("</ul></div>");
+        s
+    };
+
+    let stale_links_html = if initial_case.stale_links.is_empty() {
+        "<div id=\"stale-links-box\" class=\"warn-box alert-box\" style=\"display:none\"></div>"
+            .to_string()
+    } else {
+        let mut s = String::from(
+            "<div id=\"stale-links-box\" class=\"warn-box alert-box\"><strong>Stale Provenance Links</strong><ul>",
+        );
+        for sl in &initial_case.stale_links {
+            let _ = write!(
+                s,
+                "<li>Link <code>{}</code>: source <strong>{}</strong> (<code>{}</code>) pinned at rev <code>{}</code> &rarr; current rev <code>{}</code></li>",
+                html_escape(&sl.link_id),
+                html_escape(&sl.source_card_name),
+                html_escape(&sl.source_card_id),
+                sl.pinned_revision,
+                sl.current_revision
+            );
+        }
+        s.push_str("</ul></div>");
+        s
     };
 
     let report_data = HtmlReportData {
@@ -1517,12 +1848,88 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
   color: var(--text);
   font-size: 12px;
 }}
-.error-box ul {{ margin: 6px 0 0 18px; padding: 0; }}
+.error-box ul, .warn-box ul {{ margin: 6px 0 0 18px; padding: 0; }}
+.warn-box {{
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--warn);
+  background: var(--warn-bg);
+  color: var(--text);
+  font-size: 12px;
+}}
+.alert-box {{ margin-bottom: 16px; }}
+.card-note {{
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  white-space: pre-wrap;
+}}
+.bounds-cell {{ color: var(--muted); font-size: 11.5px; }}
+.artifact-gallery {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0 0 12px;
+}}
+.artifact-fig {{
+  margin: 0;
+  padding: 8px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-width: 100%;
+}}
+.artifact-fig img {{
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  height: auto;
+  border-radius: 4px;
+}}
+.artifact-fig figcaption {{
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+}}
 .empty-state {{
   padding: 18px;
   text-align: center;
   color: var(--muted);
   font-style: italic;
+}}
+@media print {{
+  :root {{
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-alt: #f8fafc;
+    --border: #94a3b8;
+    --text: #0f172a;
+    --muted: #334155;
+    --code-bg: #f8fafc;
+  }}
+  body {{
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }}
+  .page {{ max-width: none; padding: 0; }}
+  .toolbar {{ display: none !important; }}
+  .card-panel, .panel, .alert-box, .artifact-fig {{
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
+  .card-panel {{
+    border: 1px solid #94a3b8;
+    box-shadow: none;
+  }}
+  table {{ page-break-inside: auto; }}
+  tr {{ break-inside: avoid; page-break-inside: avoid; }}
 }}
 </style>
 </head>
@@ -1553,6 +1960,9 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
       {tag_buttons_html}
     </div>
   </div>
+
+  {case_errors_html}
+  {stale_links_html}
 
   <section>
     <h2>System Topology</h2>
@@ -1608,12 +2018,42 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
     }}
 
     const staleEl = document.getElementById("kpi-stale");
+    const staleList = Array.isArray(cp.staleLinks) ? cp.staleLinks : [];
     if (staleEl) {{
-      if (cp.staleLinks > 0) {{
+      if (staleList.length > 0) {{
         staleEl.style.display = "";
-        staleEl.textContent = cp.staleLinks + " Stale Links";
+        staleEl.textContent = staleList.length + " Stale Links";
       }} else {{
         staleEl.style.display = "none";
+      }}
+    }}
+
+    const caseErrBox = document.getElementById("case-errors-box");
+    const caseErrs = Array.isArray(cp.caseErrors) ? cp.caseErrors : [];
+    if (caseErrBox) {{
+      if (caseErrs.length > 0) {{
+        caseErrBox.style.display = "";
+        caseErrBox.innerHTML = "<strong>Case Errors</strong><ul>" + caseErrs.map(function(e) {{
+          return "<li><code>" + esc(e[0]) + "</code>: " + esc(e[1]) + "</li>";
+        }}).join("") + "</ul>";
+      }} else {{
+        caseErrBox.style.display = "none";
+        caseErrBox.innerHTML = "";
+      }}
+    }}
+
+    const staleBox = document.getElementById("stale-links-box");
+    if (staleBox) {{
+      if (staleList.length > 0) {{
+        staleBox.style.display = "";
+        staleBox.innerHTML = "<strong>Stale Provenance Links</strong><ul>" + staleList.map(function(sl) {{
+          return "<li>Link <code>" + esc(sl.linkId) + "</code>: source <strong>" + esc(sl.sourceCardName)
+            + "</strong> (<code>" + esc(sl.sourceCardId) + "</code>) pinned at rev <code>"
+            + esc(sl.pinnedRevision) + "</code> &rarr; current rev <code>" + esc(sl.currentRevision) + "</code></li>";
+        }}).join("") + "</ul>";
+      }} else {{
+        staleBox.style.display = "none";
+        staleBox.innerHTML = "";
       }}
     }}
 
@@ -1676,15 +2116,33 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
         html += '</div>';
       }}
 
+      if (st.note) {{
+        html += '<p class="card-note">' + esc(st.note) + '</p>';
+      }}
+
       if (st.lines && st.lines.length) {{
         html += '<pre class="eq-block"><code>' + st.lines.map(esc).join("\n") + '</code></pre>';
       }}
 
+      if (st.media && st.media.length) {{
+        html += '<div class="artifact-gallery">';
+        st.media.forEach(function(m) {{
+          if (m.dataUri && String(m.dataUri).indexOf("data:image/") === 0) {{
+            html += '<figure class="artifact-fig"><img src="' + esc(m.dataUri) + '" alt="' + esc(m.name) + '"><figcaption>' + esc(m.name) + '</figcaption></figure>';
+          }}
+        }});
+        html += '</div>';
+      }}
+
       if (st.symbols && st.symbols.length) {{
-        html += '<div class="table-wrap"><table><thead><tr><th>Symbol</th><th class="num">Value</th><th>Rollup</th><th>Bus Op</th><th>Scale By</th><th>Lock</th></tr></thead><tbody>';
+        const hasBounds = st.symbols.some(function(s) {{ return Boolean(s.ensembleBounds); }});
+        html += '<div class="table-wrap"><table><thead><tr><th>Symbol</th><th class="num">Value</th>'
+              + (hasBounds ? '<th>Bounds (3\u03c3 / P05\u2013P95)</th>' : '')
+              + '<th>Rollup</th><th>Bus Op</th><th>Scale By</th><th>Lock</th></tr></thead><tbody>';
         st.symbols.forEach(function(sym) {{
-          html += '<tr><td class="mono">' + esc(sym.symbol) + '</td><td class="num mono">' + esc(sym.formatted)
-                + '</td><td>' + esc(sym.rollup) + '</td><td>' + esc(sym.busOp)
+          html += '<tr><td class="mono">' + esc(sym.symbol) + '</td><td class="num mono">' + esc(sym.formatted) + '</td>'
+                + (hasBounds ? '<td class="mono bounds-cell">' + esc(sym.ensembleBounds || "\u2014") + '</td>' : '')
+                + '<td>' + esc(sym.rollup) + '</td><td>' + esc(sym.busOp)
                 + '</td><td>' + esc(sym.scaleBy) + '</td><td>' + esc(sym.lock) + '</td></tr>';
         }});
         html += '</tbody></table></div>';
@@ -1763,4 +2221,258 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
         total = initial_total,
         link_count = doc.links.len(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use manifold_graph::GraphEngine;
+    use manifold_protocol::{
+        default_planes, Card, Case, CaseKind, CaseStatus, Command, CommandBatch, Link, LinkAnchor,
+        LinkKind, ModelLayer, PluginArtifact, PluginEvalResponse, Rect, Tab, TabFidelity,
+        VisualLayer,
+    };
+
+    #[test]
+    fn csv_export_subtracts_273_15_for_absolute_celsius_temperatures() {
+        let mut eng = GraphEngine::new("csv-celsius");
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: None,
+            commands: vec![Command::AddCard {
+                alias: None,
+                card: Card {
+                    id: "th".into(),
+                    parent_id: None,
+                    name: "Thermal".into(),
+                    revision: 0,
+                    bounds: Rect { x: 0.0, y: 0.0, width: 220.0, height: 120.0 },
+                    planes: default_planes(),
+                    tags: vec![],
+                    muted: false,
+                    count: 1.0,
+                    active_count: None,
+                    visual: None,
+                    model: Some(ModelLayer {
+                        tabs: vec![Tab {
+                            id: "default".into(),
+                            name: "Default".into(),
+                            fidelity: TabFidelity::Equations,
+                            lines: vec!["T_amb = 25 °C".into(), "T_unc = 30 ± 2 °C".into()],
+                            note: None,
+                        }],
+                        active_tab: "default".into(),
+                        symbols: BTreeMap::new(),
+                        iterative: false,
+                    }),
+                    data: None,
+                    markup: vec![],
+                    metadata: BTreeMap::new(),
+                },
+            }],
+        })
+        .unwrap();
+
+        let csv = export_workspace(eng.document(), ExportFormat::Csv, None).unwrap();
+        assert!(
+            csv.contains("th,Thermal,,false,symbol,T_amb,25,°C,"),
+            "25 °C must export as 25, not 298.15:\n{csv}"
+        );
+        assert!(
+            !csv.contains("298.15"),
+            "CSV must not contain raw Kelvin 298.15 for °C:\n{csv}"
+        );
+        assert!(
+            csv.contains("th,Thermal,,false,symbol,T_unc,30,°C,"),
+            "30 ± 2 °C ensemble nominal must export as 30, not 303.15:\n{csv}"
+        );
+    }
+
+    #[test]
+    fn html_export_includes_print_css_notes_case_errors_stale_links_ensemble_bounds_and_media() {
+        let mut eng = GraphEngine::new("stakeholder-html");
+        // Minimal valid 1x1 PNG bytes
+        let png_bytes: Vec<u8> = vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae,
+            0x42, 0x60, 0x82,
+        ];
+        let png_hash = eng.put_asset(png_bytes, "image/png", Some("board.png".into()));
+
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: None,
+            commands: vec![
+                Command::AddCard {
+                    alias: None,
+                    card: Card {
+                        id: "src".into(),
+                        parent_id: None,
+                        name: "Spec Card".into(),
+                        revision: 0,
+                        bounds: Rect { x: 0.0, y: 0.0, width: 220.0, height: 120.0 },
+                        planes: default_planes(),
+                        tags: vec!["thermal".into()],
+                        muted: false,
+                        count: 1.0,
+                        active_count: None,
+                        visual: Some(VisualLayer::Media {
+                            asset: png_hash,
+                            mime: "image/png".into(),
+                            natural_w: 1,
+                            natural_h: 1,
+                        }),
+                        model: Some(ModelLayer {
+                            tabs: vec![Tab {
+                                id: "default".into(),
+                                name: "Default".into(),
+                                fidelity: TabFidelity::Equations,
+                                lines: vec!["Q = 100 ± 10 W".into()],
+                                note: Some("Reviewed at PDR milestone".into()),
+                            }],
+                            active_tab: "default".into(),
+                            symbols: BTreeMap::new(),
+                            iterative: false,
+                        }),
+                        data: None,
+                        markup: vec![],
+                        metadata: BTreeMap::new(),
+                    },
+                },
+                Command::AddCard {
+                    alias: None,
+                    card: Card {
+                        id: "plug".into(),
+                        parent_id: None,
+                        name: "FEA Solver".into(),
+                        revision: 0,
+                        bounds: Rect { x: 300.0, y: 0.0, width: 220.0, height: 120.0 },
+                        planes: default_planes(),
+                        tags: vec![],
+                        muted: false,
+                        count: 1.0,
+                        active_count: None,
+                        visual: None,
+                        model: Some(ModelLayer {
+                            tabs: vec![Tab {
+                                id: "fea".into(),
+                                name: "FEA".into(),
+                                fidelity: TabFidelity::Plugin {
+                                    plugin_id: "demo.fea".into(),
+                                },
+                                lines: vec!["F = 100 N".into()],
+                                note: None,
+                            }],
+                            active_tab: "fea".into(),
+                            symbols: BTreeMap::new(),
+                            iterative: false,
+                        }),
+                        data: None,
+                        markup: vec![],
+                        metadata: BTreeMap::new(),
+                    },
+                },
+                Command::AddLink {
+                    alias: None,
+                    link: Link {
+                        id: "prov-stale".into(),
+                        from: LinkAnchor::Card { card_id: "src".into() },
+                        to: LinkAnchor::Card { card_id: "plug".into() },
+                        kind: LinkKind::Provenance {
+                            pinned_revision: 1,
+                            intent: "thermal basis".into(),
+                        },
+                        muted: false,
+                        waypoints: vec![],
+                    },
+                },
+                Command::UpsertCase {
+                    case: Case {
+                        id: "bad-ov".into(),
+                        name: "Broken Override".into(),
+                        status: CaseStatus::Draft,
+                        author: None,
+                        kind: CaseKind::Overlay,
+                        overrides: BTreeMap::from([("src.Q".into(), "not-a-valid-expr @@".into())]),
+                        tab_selections: BTreeMap::new(),
+                        muted_cards: vec![],
+                        active_counts: BTreeMap::new(),
+                        added_cards: vec![],
+                        added_links: vec![],
+                    },
+                },
+                Command::SetActiveCases {
+                    case_ids: vec!["bad-ov".into()],
+                },
+            ],
+        })
+        .unwrap();
+
+        // Advance src revision so prov-stale becomes stale
+        eng.apply_batch(&CommandBatch {
+            expected_revision: eng.revision(),
+            summary: None,
+            commands: vec![Command::PatchTabLines {
+                card_id: "src".into(),
+                tab_id: "default".into(),
+                lines: vec!["Q = 110 ± 10 W".into()],
+            }],
+        })
+        .unwrap();
+
+        // Seed plugin cache with an SVG artifact for card `plug`
+        let mut plugins = PluginResultStore::new();
+        let resolved =
+            manifold_eval::resolve_plugin_card_inputs(eng.document(), "plug", None, &plugins)
+                .unwrap();
+        let svg_b64 = encode_base64(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>"#,
+        );
+        plugins.insert(
+            resolved.input_hash,
+            PluginEvalResponse {
+                outputs: BTreeMap::from([(
+                    "stress".into(),
+                    Value::Scalar {
+                        value: 50e6,
+                        unit: "Pa".into(),
+                        absolute: false,
+                    },
+                )]),
+                artifacts: vec![PluginArtifact {
+                    name: "stress_map.svg".into(),
+                    mime: "image/svg+xml".into(),
+                    data_base64: svg_b64,
+                }],
+                warnings: vec![],
+            },
+        );
+
+        let html = export_workspace_with_plugins(
+            eng.document(),
+            eng.assets(),
+            &plugins,
+            ExportFormat::Html,
+            None,
+        )
+        .unwrap();
+
+        assert!(html.contains("@media print"));
+        assert!(html.contains("break-inside: avoid"));
+        assert!(html.contains(".toolbar { display: none !important; }"));
+        assert!(html.contains("Reviewed at PDR milestone"));
+        assert!(html.contains("Case Errors"));
+        assert!(html.contains("Stale Provenance Links"));
+        assert!(html.contains("prov-stale"));
+        assert!(html.contains("Spec Card"));
+        assert!(html.contains("3σ"));
+        assert!(html.contains("P05"));
+        assert!(html.contains("P95"));
+        assert!(html.contains("data:image/png;base64,"));
+        assert!(html.contains("data:image/svg+xml;base64,"));
+        assert!(html.contains("stress_map.svg"));
+        assert!(!html.contains("http://"));
+        assert!(!html.contains("https://"));
+    }
 }

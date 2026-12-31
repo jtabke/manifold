@@ -1,15 +1,20 @@
 //! Out-of-process Compute Plugin host (JSON-RPC 2.0 over stdio) with human-owned registry,
-//! bounded stdout/stderr, clamped timeouts, and content-hash caching.
+//! bounded stdout/stderr, clamped timeouts, declared-unit input conversion, and content-hash caching.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use manifold_eval::{plugin_input_hash, PluginResultStore};
-use manifold_protocol::{ComputePluginManifest, PluginEvalRequest, PluginEvalResponse, Value};
-use manifold_units::Quantity;
+use manifold_eval::{
+    evaluate_document_with_plugins, plugin_input_hash, resolve_plugin_card_inputs,
+    PluginResultStore,
+};
+use manifold_protocol::{
+    CardStatus, ComputePluginManifest, Document, PluginEvalRequest, PluginEvalResponse, Value,
+};
+use manifold_units::{Dimension, Quantity};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
 
@@ -34,12 +39,67 @@ pub struct PluginRegistry {
     pub plugins: BTreeMap<String, RegisteredPlugin>,
 }
 
+fn resolve_registry_relative_path(raw: &str, registry_dir: &Path, is_program: bool) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return raw.to_string();
+    }
+    let p = Path::new(trimmed);
+    if p.is_absolute() {
+        return raw.to_string();
+    }
+    // Keep bare executable names like "python3" on PATH; only resolve relative paths for `program`.
+    if is_program && !trimmed.contains('/') && !trimmed.contains('\\') && !trimmed.starts_with('.') {
+        return raw.to_string();
+    }
+    let from_reg = registry_dir.join(p);
+    if from_reg.exists() {
+        return from_reg
+            .canonicalize()
+            .unwrap_or(from_reg)
+            .to_string_lossy()
+            .into_owned();
+    }
+    if p.exists() {
+        return p
+            .canonicalize()
+            .unwrap_or_else(|_| p.to_path_buf())
+            .to_string_lossy()
+            .into_owned();
+    }
+    if let Some(parent) = registry_dir.parent() {
+        let from_parent = parent.join(p);
+        if from_parent.exists() {
+            return from_parent
+                .canonicalize()
+                .unwrap_or(from_parent)
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    raw.to_string()
+}
+
 impl PluginRegistry {
     pub fn load_file(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| format!("Failed reading plugin registry '{}': {e}", path.display()))?;
-        serde_json::from_str(&raw)
-            .map_err(|e| format!("Invalid plugin registry JSON '{}': {e}", path.display()))
+        let mut reg: Self = serde_json::from_str(&raw)
+            .map_err(|e| format!("Invalid plugin registry JSON '{}': {e}", path.display()))?;
+
+        let abs_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let registry_dir = abs_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+
+        for entry in reg.plugins.values_mut() {
+            entry.program = resolve_registry_relative_path(&entry.program, registry_dir, true);
+            for arg in &mut entry.args {
+                *arg = resolve_registry_relative_path(arg, registry_dir, false);
+            }
+        }
+        Ok(reg)
     }
 
     pub fn get(&self, plugin_id: &str) -> Option<&RegisteredPlugin> {
@@ -57,6 +117,27 @@ pub fn describe_plugin(program: &str, args: &[String]) -> Result<ComputePluginMa
     serde_json::from_value(resp).map_err(|e| format!("Invalid plugin manifest: {e}"))
 }
 
+fn convert_input_for_port(q: Quantity, port_unit: &str) -> Result<Value, String> {
+    let trimmed = port_unit.trim();
+    let target = if trimmed.is_empty() { "1" } else { trimmed };
+    let is_abs_temp = matches!(target, "°C" | "degC" | "°F" | "degF");
+    let converted = if is_abs_temp && q.dimension.same(Dimension::TEMPERATURE) && !q.absolute {
+        Quantity {
+            absolute: true,
+            ..q
+        }
+        .to_unit(target)
+    } else {
+        q.to_unit(target)
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(Value::Scalar {
+        value: converted,
+        unit: target.to_string(),
+        absolute: is_abs_temp,
+    })
+}
+
 pub fn run_plugin_cached(
     program: &str,
     args: &[String],
@@ -72,20 +153,33 @@ pub fn run_plugin_cached(
         return Ok((hash, hit.clone(), true));
     }
 
-    let wire_inputs: BTreeMap<String, Value> = inputs
+    // Query manifest so every scalar input is converted to its declared port unit (e.g. mm, mOhm, kW)
+    // BEFORE crossing the JSON-RPC boundary.
+    let manifest = describe_plugin(program, args)?;
+    let port_units: BTreeMap<&str, &str> = manifest
+        .inputs
         .iter()
-        .map(|(k, q)| {
-            let unit = manifold_units::reading_unit(*q);
-            (
-                k.clone(),
-                Value::Scalar {
-                    value: if q.absolute { q.value - 273.15 } else { q.value },
-                    unit: if unit.is_empty() { "1".into() } else { unit },
-                    absolute: q.absolute,
-                },
-            )
-        })
+        .map(|p| (p.name.as_str(), p.unit.as_str()))
         .collect();
+
+    let mut wire_inputs: BTreeMap<String, Value> = BTreeMap::new();
+    for (k, q) in inputs {
+        let val = if let Some(&declared_unit) = port_units.get(k.as_str()) {
+            convert_input_for_port(*q, declared_unit).map_err(|e| {
+                format!(
+                    "Plugin '{plugin_id}' input '{k}' cannot convert to declared unit '{declared_unit}': {e}"
+                )
+            })?
+        } else {
+            let unit = manifold_units::reading_unit(*q);
+            Value::Scalar {
+                value: if q.absolute { q.value - 273.15 } else { q.value },
+                unit: if unit.is_empty() { "1".into() } else { unit },
+                absolute: q.absolute,
+            }
+        };
+        wire_inputs.insert(k.clone(), val);
+    }
 
     let req = PluginEvalRequest {
         inputs: wire_inputs,
@@ -145,6 +239,231 @@ pub fn run_plugin_cached(
     Ok((hash, parsed, false))
 }
 
+/// Evaluate all registered compute-plugin cards reachable under `case_ids` (supporting chained
+/// plugin cards via bounded fixed-point passes) and store results into `cache`.
+pub fn evaluate_document_plugins(
+    doc: &Document,
+    case_ids: Option<&[String]>,
+    registry: &PluginRegistry,
+    cache: &mut PluginResultStore,
+) -> Result<usize, String> {
+    if registry.plugins.is_empty() {
+        return Ok(0);
+    }
+    let mut executed = 0usize;
+    let mut attempted: HashSet<(String, String)> = HashSet::new();
+    let max_passes = doc.cards.len().max(1) + 1;
+
+    for _ in 0..max_passes {
+        let snap = evaluate_document_with_plugins(doc, case_ids, cache);
+        let pending: Vec<(String, String, String)> = snap
+            .cards
+            .iter()
+            .filter_map(|(cid, ce)| match &ce.status {
+                CardStatus::PendingPlugin {
+                    plugin_id,
+                    input_hash,
+                } if registry.get(plugin_id).is_some()
+                    && !attempted.contains(&(cid.clone(), input_hash.clone())) =>
+                {
+                    Some((cid.clone(), plugin_id.clone(), input_hash.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+
+        if pending.is_empty() {
+            break;
+        }
+
+        let mut progressed = false;
+        for (cid, _plugin_id, hash) in pending {
+            attempted.insert((cid.clone(), hash));
+            let resolved = resolve_plugin_card_inputs(doc, &cid, case_ids, cache)?;
+            if let Some(entry) = registry.get(&resolved.plugin_id) {
+                let (_, _, hit) = run_plugin_cached(
+                    &entry.program,
+                    &entry.args,
+                    &resolved.plugin_id,
+                    &resolved.case_key,
+                    &resolved.inputs,
+                    15_000,
+                    cache,
+                )?;
+                if !hit {
+                    executed += 1;
+                }
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+
+    Ok(executed)
+}
+
+/// Evaluate registered plugins for the requested case set and optionally for every defined Case
+/// in `doc.cases` (so Compare Matrix / HTML case switchers have populated plugin outputs).
+pub fn evaluate_workspace_plugins_for_cases(
+    doc: &Document,
+    requested_cases: Option<&[String]>,
+    include_all_cases: bool,
+    registry: &PluginRegistry,
+    cache: &mut PluginResultStore,
+) -> Result<usize, String> {
+    if registry.plugins.is_empty() {
+        return Ok(0);
+    }
+    let mut executed = evaluate_document_plugins(doc, requested_cases, registry, cache)?;
+    if include_all_cases {
+        for case in &doc.cases {
+            let single = [case.id.clone()];
+            executed += evaluate_document_plugins(doc, Some(&single), registry, cache)?;
+        }
+    }
+    Ok(executed)
+}
+
+/// Extract ranges of validated benign `<!doctype svg ...>` declarations (no internal `[` subset).
+/// Returns `Err` if any `<!doctype` declaration is malformed, non-SVG, or contains an internal DTD subset.
+fn validate_svg_doctypes(name: &str, lower: &str) -> Result<Vec<(usize, usize)>, String> {
+    let mut ranges = Vec::new();
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find("<!doctype") {
+        let start = search_from + rel;
+        let Some(end_rel) = lower[start..].find('>') else {
+            return Err(format!(
+                "SVG artifact '{name}' rejected by security policy (unterminated DOCTYPE)."
+            ));
+        };
+        let end = start + end_rel;
+        let decl = &lower[start..=end];
+        if decl.contains('[') {
+            return Err(format!(
+                "SVG artifact '{name}' rejected by security policy (DOCTYPE internal subset forbidden)."
+            ));
+        }
+        let after_kw = decl["<!doctype".len()..decl.len() - 1].trim_start();
+        let is_svg_root = after_kw == "svg"
+            || after_kw
+                .strip_prefix("svg")
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_whitespace()));
+        if !is_svg_root {
+            return Err(format!(
+                "SVG artifact '{name}' rejected by security policy (non-SVG DOCTYPE forbidden)."
+            ));
+        }
+        ranges.push((start, end));
+        search_from = end + 1;
+    }
+    Ok(ranges)
+}
+
+fn is_xmlns_attribute_value(lower: &str, uri_start: usize) -> bool {
+    let prefix = lower[..uri_start].trim_end();
+    let Some(before_quote) = prefix.strip_suffix('"').or_else(|| prefix.strip_suffix('\'')) else {
+        return false;
+    };
+    let Some(before_eq) = before_quote.trim_end().strip_suffix('=') else {
+        return false;
+    };
+    let attr_tail = before_eq.trim_end();
+    let attr_start = attr_tail
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == ':' || c == '-' || c == '_'))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let attr_name = &attr_tail[attr_start..];
+    attr_name == "xmlns"
+        || attr_name
+            .strip_prefix("xmlns:")
+            .is_some_and(|ns| !ns.is_empty() && ns.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+}
+
+fn validate_svg_urls(name: &str, lower: &str, doctype_ranges: &[(usize, usize)]) -> Result<(), String> {
+    const ALLOWED_XMLNS_URIS: [&str; 6] = [
+        "http://www.w3.org/2000/svg",
+        "https://www.w3.org/2000/svg",
+        "http://www.w3.org/1999/xlink",
+        "https://www.w3.org/1999/xlink",
+        "http://www.w3.org/2000/xmlns/",
+        "https://www.w3.org/2000/xmlns/",
+    ];
+
+    for scheme in ["http://", "https://"] {
+        let mut search_from = 0usize;
+        while let Some(rel) = lower[search_from..].find(scheme) {
+            let start = search_from + rel;
+            let end = lower[start..]
+                .find(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')'))
+                .map(|off| start + off)
+                .unwrap_or(lower.len());
+            let uri = &lower[start..end];
+
+            let in_benign_doctype = doctype_ranges
+                .iter()
+                .any(|&(ds, de)| start > ds && end <= de)
+                && (uri.starts_with("http://www.w3.org/graphics/svg/")
+                    || uri.starts_with("https://www.w3.org/graphics/svg/"));
+
+            let is_allowed_xmlns =
+                ALLOWED_XMLNS_URIS.contains(&uri) && is_xmlns_attribute_value(lower, start);
+
+            if !in_benign_doctype && !is_allowed_xmlns {
+                return Err(format!(
+                    "SVG artifact '{name}' rejected by security policy (external URL '{uri}' forbidden)."
+                ));
+            }
+            search_from = end;
+        }
+    }
+
+    // Explicitly block protocol-relative or active schemes inside `href=` / `xlink:href=` / `src=`
+    let bytes = lower.as_bytes();
+    for attr in ["href", "src"] {
+        let mut search_from = 0usize;
+        while let Some(rel) = lower[search_from..].find(attr) {
+            let start = search_from + rel;
+            let boundary_ok = start == 0 || {
+                let prev = bytes[start - 1];
+                !(prev.is_ascii_alphanumeric() || prev == b'-' || prev == b'_')
+            };
+            let after_attr = start + attr.len();
+            if boundary_ok {
+                let rest = lower[after_attr..].trim_start();
+                if let Some(after_eq) = rest.strip_prefix('=') {
+                    let val_raw = after_eq.trim_start();
+                    let val = if let Some(q) = val_raw.strip_prefix('"') {
+                        q.split('"').next().unwrap_or("")
+                    } else if let Some(q) = val_raw.strip_prefix('\'') {
+                        q.split('\'').next().unwrap_or("")
+                    } else {
+                        val_raw
+                            .split(|c: char| c.is_ascii_whitespace() || c == '>')
+                            .next()
+                            .unwrap_or("")
+                    }
+                    .trim();
+                    if val.starts_with("//")
+                        || val.starts_with("http://")
+                        || val.starts_with("https://")
+                        || val.starts_with("javascript:")
+                        || val.starts_with("vbscript:")
+                        || val.starts_with("data:text/html")
+                    {
+                        return Err(format!(
+                            "SVG artifact '{name}' rejected by security policy (unsafe {attr}='{val}')."
+                        ));
+                    }
+                }
+            }
+            search_from = after_attr;
+        }
+    }
+    Ok(())
+}
+
 /// Zero-dependency strict security gate for plugin visual artifacts (PNG & SVG only).
 /// Neutralizes SVG XSS/XXE/SSRF and PNG decompression bombs before caching or serving.
 pub fn validate_plugin_artifact(name: &str, mime: &str, data_base64: &str) -> Result<Vec<u8>, String> {
@@ -175,7 +494,6 @@ pub fn validate_plugin_artifact(name: &str, mime: &str, data_base64: &str) -> Re
                 .map_err(|_| format!("SVG artifact '{name}' is not valid UTF-8."))?;
             let lower = text.to_ascii_lowercase();
             for forbidden in [
-                "<!doctype",
                 "<!entity",
                 "<script",
                 "<foreignobject",
@@ -183,8 +501,8 @@ pub fn validate_plugin_artifact(name: &str, mime: &str, data_base64: &str) -> Re
                 "<object",
                 "<embed",
                 "javascript:",
-                "http://",
-                "https://",
+                "vbscript:",
+                "data:text/html",
                 "@import",
             ] {
                 if lower.contains(forbidden) {
@@ -193,16 +511,41 @@ pub fn validate_plugin_artifact(name: &str, mime: &str, data_base64: &str) -> Re
                     ));
                 }
             }
-            // Reject inline event handlers (`onload=`, `onclick=`, etc.)
-            for chunk in lower.split("on").skip(1) {
-                if let Some(eq) = chunk.find('=') {
-                    let ident = chunk[..eq].trim();
-                    if !ident.is_empty() && ident.len() <= 24 && ident.chars().all(|c| c.is_ascii_alphabetic()) {
-                        return Err(format!(
-                            "SVG artifact '{name}' rejected by security policy (event handler 'on{ident}')."
-                        ));
+
+            let doctype_ranges = validate_svg_doctypes(name, &lower)?;
+            validate_svg_urls(name, &lower, &doctype_ranges)?;
+
+            // Reject inline event handlers (`onload=`, `onclick=`, `<svg/onerror=...>`, etc.)
+            // using identifier-boundary scanning so `<polygon points="...">` and `version="1.1"` pass.
+            let bytes_lower = lower.as_bytes();
+            let mut i = 0usize;
+            while i + 3 < bytes_lower.len() {
+                if bytes_lower[i] == b'o' && bytes_lower[i + 1] == b'n' {
+                    let prev_ok = i == 0 || {
+                        let prev = bytes_lower[i - 1];
+                        !(prev.is_ascii_alphanumeric() || prev == b'-' || prev == b'_' || prev == b':')
+                    };
+                    if prev_ok {
+                        let mut j = i + 2;
+                        while j < bytes_lower.len() && bytes_lower[j].is_ascii_alphabetic() {
+                            j += 1;
+                        }
+                        let ident_len = j - (i + 2);
+                        if ident_len > 0 && ident_len <= 24 {
+                            let mut k = j;
+                            while k < bytes_lower.len() && bytes_lower[k].is_ascii_whitespace() {
+                                k += 1;
+                            }
+                            if k < bytes_lower.len() && bytes_lower[k] == b'=' {
+                                let ident = &lower[i + 2..j];
+                                return Err(format!(
+                                    "SVG artifact '{name}' rejected by security policy (event handler 'on{ident}')."
+                                ));
+                            }
+                        }
                     }
                 }
+                i += 1;
             }
             Ok(bytes)
         }
@@ -210,6 +553,30 @@ pub fn validate_plugin_artifact(name: &str, mime: &str, data_base64: &str) -> Re
             "Artifact '{name}' uses disallowed MIME '{mime}' (only image/png and image/svg+xml allowed)."
         )),
     }
+}
+
+pub fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
@@ -346,4 +713,156 @@ fn call_jsonrpc_stdio(
         .get("result")
         .cloned()
         .ok_or_else(|| "Plugin JSON-RPC response missing 'result'.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn svg_artifact_validator_allows_w3c_xmlns_and_benign_doctype_while_blocking_xss_and_ssrf() {
+        let valid_w3c_svg = concat!(
+            r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" viewBox="0 0 100 100">"#,
+            r#"<defs><rect id="box" width="10" height="10"/></defs>"#,
+            r##"<polygon points="0,0 50,50 0,50" fill="#38bdf8"/>"##,
+            r##"<use xlink:href="#box" x="10" y="10"/>"##,
+            r#"</svg>"#
+        );
+        let ok_b64 = encode_base64(valid_w3c_svg.as_bytes());
+        assert!(
+            validate_plugin_artifact("plot.svg", "image/svg+xml", &ok_b64).is_ok(),
+            "standard W3C SVG with xmlns, xlink, benign DOCTYPE, and <polygon points> must pass"
+        );
+
+        let attacks = [
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><rect onclick = "evil()"/></svg>"#,
+            r#"<svg/onerror=alert(1)></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)">x</a></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/leak.png"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="http://evil.example/leak.png"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><image href="http://www.w3.org/2000/svg"/></svg>"#,
+            r#"<!DOCTYPE svg [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]><svg>&xxe;</svg>"#,
+        ];
+        for attack in attacks {
+            let b64 = encode_base64(attack.as_bytes());
+            assert!(
+                validate_plugin_artifact("bad.svg", "image/svg+xml", &b64).is_err(),
+                "SVG attack should have been rejected: {attack}"
+            );
+        }
+    }
+
+    #[test]
+    fn plugin_registry_resolves_relative_paths_against_registry_parent_dir() {
+        let base = std::env::temp_dir().join(format!("manifold-reg-rel-{}", std::process::id()));
+        let sub = base.join("scripts");
+        let _ = std::fs::create_dir_all(&sub);
+        let script_path = sub.join("echo_plugin.py");
+        std::fs::write(&script_path, "# dummy plugin\n").unwrap();
+
+        let reg_path = base.join("registry.json");
+        std::fs::write(
+            &reg_path,
+            r#"{
+              "plugins": {
+                "demo.echo": {
+                  "program": "python3",
+                  "args": ["scripts/echo_plugin.py", "--flag"]
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let reg = PluginRegistry::load_file(&reg_path).expect("load registry");
+        let entry = reg.get("demo.echo").expect("demo.echo entry");
+        assert_eq!(entry.program, "python3");
+        let expected = script_path.canonicalize().unwrap().to_string_lossy().to_string();
+        assert_eq!(entry.args[0], expected);
+        assert_eq!(entry.args[1], "--flag");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn run_plugin_converts_scalar_inputs_to_declared_port_units_before_rpc() {
+        let sdk_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/python-sdk");
+        let script_path = std::env::temp_dir().join(format!(
+            "manifold-unit-echo-{}.py",
+            std::process::id()
+        ));
+        let script = format!(
+            concat!(
+                "import sys\n",
+                "sys.path.insert(0, {:?})\n",
+                "from manifold_plugin import block\n",
+                "@block(\n",
+                "    id='test.unit_echo',\n",
+                "    name='Unit Echo',\n",
+                "    inputs=[('L', 'mm'), ('P', 'kW'), ('R', 'mOhm'), ('T', 'degC')],\n",
+                "    outputs=[('L_mm', '1'), ('P_kw', '1'), ('R_mohm', '1'), ('T_c', '1')],\n",
+                ")\n",
+                "def solve(inputs, _corner):\n",
+                "    return {{\n",
+                "        'L_mm': (inputs['L'], '1'),\n",
+                "        'P_kw': (inputs['P'], '1'),\n",
+                "        'R_mohm': (inputs['R'], '1'),\n",
+                "        'T_c': (inputs['T'], '1'),\n",
+                "    }}\n",
+                "if __name__ == '__main__':\n",
+                "    solve.serve_stdio()\n"
+            ),
+            sdk_dir.canonicalize().unwrap().to_string_lossy()
+        );
+        std::fs::write(&script_path, script).unwrap();
+        let args = vec![script_path.to_string_lossy().to_string()];
+
+        let mut inputs = BTreeMap::new();
+        // Manifold stores SI: 1.5 m -> must reach plugin as 1500 mm, 2500 W -> 2.5 kW, 0.025 ohm -> 25 mOhm, 300 K -> 26.85 degC!
+        inputs.insert("L".into(), Quantity::from_unit(1.5, "m").unwrap());
+        inputs.insert("P".into(), Quantity::from_unit(2500.0, "W").unwrap());
+        inputs.insert("R".into(), Quantity::from_unit(0.025, "ohm").unwrap());
+        inputs.insert("T".into(), Quantity::from_unit(300.0, "K").unwrap());
+
+        let mut cache = PluginResultStore::new();
+        let (_, resp, _) = run_plugin_cached(
+            "python3",
+            &args,
+            "test.unit_echo",
+            "nominal",
+            &inputs,
+            5_000,
+            &mut cache,
+        )
+        .expect("unit-converted eval");
+
+        let get_val = |k: &str| match resp.outputs.get(k) {
+            Some(Value::Scalar { value, .. }) => *value,
+            other => panic!("expected scalar for {k}, got {other:?}"),
+        };
+        assert!((get_val("L_mm") - 1500.0).abs() < 1e-6, "got {}", get_val("L_mm"));
+        assert!((get_val("P_kw") - 2.5).abs() < 1e-6, "got {}", get_val("P_kw"));
+        assert!((get_val("R_mohm") - 25.0).abs() < 1e-6, "got {}", get_val("R_mohm"));
+        assert!((get_val("T_c") - 26.85).abs() < 1e-6, "got {}", get_val("T_c"));
+
+        // Dimension mismatch (kg passed to mm input) must error before spawning evaluate!
+        let mut bad_inputs = inputs.clone();
+        bad_inputs.insert("L".into(), Quantity::from_unit(10.0, "kg").unwrap());
+        let err = run_plugin_cached(
+            "python3",
+            &args,
+            "test.unit_echo",
+            "bad-dim",
+            &bad_inputs,
+            5_000,
+            &mut cache,
+        );
+        assert!(err.is_err(), "expected dimension mismatch error");
+
+        let _ = std::fs::remove_file(&script_path);
+    }
 }

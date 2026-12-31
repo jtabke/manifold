@@ -3,9 +3,33 @@
 
 use std::collections::BTreeMap;
 
-use manifold_protocol::{Card, CardId, Document, LinkAnchor, Rect};
+use manifold_protocol::{Card, CardId, Document, LinkAnchor, Rect, VisualLayer};
 pub use manifold_protocol::{Point2D, RoutedLink, SnapResult};
 use rstar::{RTree, RTreeObject, AABB};
+
+/// Effective visual card height matching `renderer.ts` (`computeCardHeight`) and `layout.rs`
+/// so tall equation/tab/view/CSV cards have zero unclickable dead zones at the bottom.
+pub fn effective_card_height(card: &Card) -> f64 {
+    let mut h = 42.0_f64;
+    if let Some(model) = &card.model {
+        if model.tabs.len() > 1 {
+            h += 25.0;
+        }
+        if let Some(tab) = model
+            .tabs
+            .iter()
+            .find(|t| t.id == model.active_tab)
+            .or_else(|| model.tabs.first())
+        {
+            h += (tab.lines.len() as f64) * 25.0 + 16.0;
+        }
+    } else if matches!(card.visual, Some(VisualLayer::View { .. })) {
+        h += 160.0;
+    } else if card.data.is_some() {
+        h += 24.0;
+    }
+    card.bounds.height.max(h)
+}
 
 #[derive(Debug, Clone)]
 struct CardEntry {
@@ -48,7 +72,12 @@ impl SpatialIndex {
             })
             .map(|c| CardEntry {
                 id: c.id.clone(),
-                bounds: c.bounds,
+                bounds: Rect {
+                    x: c.bounds.x,
+                    y: c.bounds.y,
+                    width: c.bounds.width,
+                    height: effective_card_height(c),
+                },
             })
             .collect();
         Self {
@@ -127,14 +156,15 @@ pub fn route_all_links(doc: &Document) -> Vec<RoutedLink> {
 
 fn anchor_point(card: &Card, anchor: &LinkAnchor, is_source: bool) -> Point2D {
     let b = card.bounds;
+    let eff_h = effective_card_height(card);
     match anchor {
         LinkAnchor::Region { rect, .. } => Point2D {
             x: b.x + (rect[0] + rect[2] * 0.5) * b.width,
-            y: b.y + (rect[1] + rect[3] * 0.5) * b.height,
+            y: b.y + (rect[1] + rect[3] * 0.5) * eff_h,
         },
         _ => Point2D {
             x: if is_source { b.x + b.width } else { b.x },
-            y: b.y + b.height * 0.5,
+            y: b.y + eff_h * 0.5,
         },
     }
 }
@@ -194,5 +224,148 @@ mod tests {
         let index = SpatialIndex::from_cards(&cards);
         assert_eq!(index.hit_test_point(150.0, 150.0), vec!["a".to_string()]);
         assert!(index.hit_test_point(f64::NAN, 150.0).is_empty());
+    }
+
+    #[test]
+    fn tall_equation_card_is_hittable_and_selectable_to_bottom_edge() {
+        use manifold_protocol::{DataLayer, ModelLayer, Tab, TabFidelity, ViewKind};
+
+        let lines: Vec<String> = (1..=16).map(|i| format!("x_{i} = {i} W")).collect();
+        let mut cards = BTreeMap::new();
+        cards.insert(
+            "tall".into(),
+            Card {
+                id: "tall".into(),
+                parent_id: None,
+                name: "Tall Solver".into(),
+                revision: 1,
+                bounds: Rect {
+                    x: 50.0,
+                    y: 40.0,
+                    width: 280.0,
+                    height: 140.0, // stored bounds shorter than 16 equations
+                },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    tabs: vec![
+                        Tab {
+                            id: "t1".into(),
+                            name: "Main".into(),
+                            fidelity: TabFidelity::Equations,
+                            lines,
+                            note: None,
+                        },
+                        Tab {
+                            id: "t2".into(),
+                            name: "Alt".into(),
+                            fidelity: TabFidelity::Equations,
+                            lines: vec!["x_1 = 2 W".into()],
+                            note: None,
+                        },
+                    ],
+                    active_tab: "t1".into(),
+                    symbols: BTreeMap::new(),
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        cards.insert(
+            "view".into(),
+            Card {
+                id: "view".into(),
+                parent_id: None,
+                name: "Map".into(),
+                revision: 1,
+                bounds: Rect {
+                    x: 500.0,
+                    y: 40.0,
+                    width: 280.0,
+                    height: 80.0,
+                },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: Some(VisualLayer::View {
+                    view_kind: ViewKind::Blueprint2D,
+                }),
+                model: None,
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+        cards.insert(
+            "csv".into(),
+            Card {
+                id: "csv".into(),
+                parent_id: None,
+                name: "Catalog".into(),
+                revision: 1,
+                bounds: Rect {
+                    x: 900.0,
+                    y: 40.0,
+                    width: 240.0,
+                    height: 40.0,
+                },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: None,
+                data: Some(DataLayer {
+                    asset: String::new(),
+                    columns: vec![],
+                    inline_csv: Some("part,mass\nA,1\n".into()),
+                    key_column: None,
+                }),
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        // Expected tall card height: 42 (header) + 25 (2 tabs) + 16*25 + 16 = 483
+        let tall_h = effective_card_height(&cards["tall"]);
+        assert_eq!(tall_h, 483.0);
+
+        let index = SpatialIndex::from_cards(&cards);
+        // Point near the very bottom of the 16-equation card (y = 40 + 475 = 515) MUST hit!
+        assert_eq!(
+            index.hit_test_point(180.0, 515.0),
+            vec!["tall".to_string()]
+        );
+        // Just past the bottom edge (y = 40 + 485 = 525) must NOT hit.
+        assert!(index.hit_test_point(180.0, 525.0).is_empty());
+        // Marquee intersecting only the bottom slice of the tall card MUST select it.
+        assert_eq!(
+            index.query_rect(Rect {
+                x: 40.0,
+                y: 490.0,
+                width: 300.0,
+                height: 30.0,
+            }),
+            vec!["tall".to_string()]
+        );
+        // View card without tall explicit bounds still covers view area (42 + 160 = 202)
+        assert_eq!(
+            index.hit_test_point(600.0, 230.0),
+            vec!["view".to_string()]
+        );
+        // Compact CSV data card covers header + badge height (42 + 24 = 66)
+        assert_eq!(
+            index.hit_test_point(1000.0, 100.0),
+            vec!["csv".to_string()]
+        );
     }
 }

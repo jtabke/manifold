@@ -13,12 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use clap::ValueEnum;
-use manifold_eval::evaluate_document;
+use manifold_eval::{evaluate_document_with_plugins, PluginResultStore};
 use manifold_protocol::{
     Card, CardStatus, Case, CaseKind, CaseStatus, CompareRowKind, Document, EvaluatedSnapshot,
     GateEval, Link, LinkAnchor, LinkKind, RollupKind, Value,
 };
-use manifold_units::{display, parse_unit_expression, Quantity};
+use manifold_units::{display, parse_unit_expression, Dimension, Quantity};
 use serde::Serialize;
 
 /// Margin change threshold (in percentage points) to report a `shifted` gate transition.
@@ -165,13 +165,25 @@ pub struct BudgetDelta {
 
 /// Evaluate `base` and `head` documents (optionally under specific `case_ids`) and compute
 /// a deterministic semantic engineering diff report.
+#[allow(dead_code)]
 pub fn compute_workspace_diff(
     base: &Document,
     head: &Document,
     case_ids: Option<&[String]>,
 ) -> WorkspaceDiffReport {
-    let base_snap = evaluate_document(base, case_ids);
-    let head_snap = evaluate_document(head, case_ids);
+    compute_workspace_diff_with_plugins(base, head, case_ids, &PluginResultStore::default())
+}
+
+/// Evaluate `base` and `head` documents with pre-evaluated `plugins` and compute
+/// a deterministic semantic engineering diff report.
+pub fn compute_workspace_diff_with_plugins(
+    base: &Document,
+    head: &Document,
+    case_ids: Option<&[String]>,
+    plugins: &PluginResultStore,
+) -> WorkspaceDiffReport {
+    let base_snap = evaluate_document_with_plugins(base, case_ids, plugins);
+    let head_snap = evaluate_document_with_plugins(head, case_ids, plugins);
 
     let structural = compute_structural_diff(base, head);
     let gate_transitions = compute_gate_transitions(base, &base_snap, head, &head_snap);
@@ -670,9 +682,12 @@ fn extract_rollups(
         return out;
     }
 
-    // Fallback for caseless workspaces: aggregate directly from `SymbolMeta.rollup`.
-    type RollupGroup = Vec<(String, f64, String, bool)>;
-    let mut groups: BTreeMap<(String, u8), (RollupKind, RollupGroup)> = BTreeMap::new();
+    // Fallback for caseless workspaces: aggregate directly from `SymbolMeta.rollup`,
+    // partitioning by dimensional compatibility so mismatched units are never summed.
+    type RollupMember = (String, Quantity, String);
+    type RollupGroupKey = (String, u8, [u64; 8], bool);
+    type RollupGroupVal = (RollupKind, Vec<RollupMember>);
+    let mut groups: BTreeMap<RollupGroupKey, RollupGroupVal> = BTreeMap::new();
     for (cid, card) in &doc.cards {
         if card.muted {
             continue;
@@ -707,54 +722,111 @@ fn extract_rollups(
                 } => (*nominal, unit.clone(), *absolute),
                 _ => continue,
             };
+            let dim = dimension_for_unit(&unit, absolute);
+            let qty = Quantity {
+                value: val,
+                dimension: dim,
+                absolute,
+            };
             let tag = match kind {
                 RollupKind::Sum => 0,
                 RollupKind::Max => 1,
                 RollupKind::Min => 2,
             };
+            let dim_key = dim.normalized().0.map(|e| {
+                let clean = if e.abs() <= 1e-12 { 0.0 } else { e };
+                clean.to_bits()
+            });
             groups
-                .entry((sym.clone(), tag))
+                .entry((sym.clone(), tag, dim_key, absolute))
                 .or_insert_with(|| (kind, Vec::new()))
                 .1
-                .push((cid.clone(), val, unit, absolute));
+                .push((cid.clone(), qty, unit));
         }
     }
 
-    for ((sym, _), (kind, members)) in groups {
+    // Track whether a (sym, kind) pair appears with more than one compatible dimension group
+    let mut multi_dim_counts: BTreeMap<(String, u8), usize> = BTreeMap::new();
+    for ((sym, tag, _, _), (_, members)) in &groups {
+        let distinct_cards: BTreeSet<&str> = members.iter().map(|m| m.0.as_str()).collect();
+        if distinct_cards.len() >= 2 {
+            *multi_dim_counts.entry((sym.clone(), *tag)).or_insert(0) += 1;
+        }
+    }
+
+    for ((sym, tag, _, absolute), (kind, members)) in groups {
         let distinct_cards: BTreeSet<&str> = members.iter().map(|m| m.0.as_str()).collect();
         if distinct_cards.len() < 2 {
             continue;
         }
-        let mut acc: Option<f64> = None;
+        let mut acc: Option<Quantity> = None;
         let mut unit_str = String::new();
-        let mut absolute = false;
-        for (_, val, unit, abs) in &members {
+        let mut compatible = true;
+        for (_, qty, unit) in &members {
             if unit_str.is_empty() {
                 unit_str = unit.clone();
-                absolute = *abs;
             }
-            acc = Some(match (kind, acc) {
-                (RollupKind::Sum, None) => *val,
-                (RollupKind::Sum, Some(prev)) => prev + *val,
-                (RollupKind::Max, None) => *val,
-                (RollupKind::Max, Some(prev)) => prev.max(*val),
-                (RollupKind::Min, None) => *val,
-                (RollupKind::Min, Some(prev)) => prev.min(*val),
-            });
+            acc = match (kind, acc) {
+                (_, None) => Some(*qty),
+                (RollupKind::Sum, Some(prev)) => match prev.checked_add(*qty) {
+                    Ok(sum) => Some(sum),
+                    Err(_) => {
+                        compatible = false;
+                        break;
+                    }
+                },
+                (RollupKind::Max, Some(prev)) => {
+                    if !prev.dimension.same(qty.dimension) || prev.absolute != qty.absolute {
+                        compatible = false;
+                        break;
+                    }
+                    Some(if qty.value > prev.value { *qty } else { prev })
+                }
+                (RollupKind::Min, Some(prev)) => {
+                    if !prev.dimension.same(qty.dimension) || prev.absolute != qty.absolute {
+                        compatible = false;
+                        break;
+                    }
+                    Some(if qty.value < prev.value { *qty } else { prev })
+                }
+            };
+        }
+        if !compatible {
+            continue;
         }
         if let Some(total) = acc {
-            let formatted = format_rollup_quantity(total, &unit_str, absolute);
+            let formatted = format_rollup_quantity(total.value, &unit_str, absolute);
             let prefix = match kind {
                 RollupKind::Sum => "Total",
                 RollupKind::Max => "Max",
                 RollupKind::Min => "Min",
             };
-            let numeric = if absolute { None } else { Some(total) };
-            out.insert(format!("{prefix} {sym}"), (formatted, numeric));
+            let label = if multi_dim_counts.get(&(sym.clone(), tag)).copied().unwrap_or(0) > 1
+                && !unit_str.is_empty()
+            {
+                format!("{prefix} {sym} ({unit_str})")
+            } else {
+                format!("{prefix} {sym}")
+            };
+            let numeric = if absolute { None } else { Some(total.value) };
+            out.insert(label, (formatted, numeric));
         }
     }
 
     out
+}
+
+fn dimension_for_unit(unit: &str, absolute: bool) -> Dimension {
+    let trimmed = unit.trim();
+    if absolute || matches!(trimmed, "°C" | "degC" | "°F" | "degF") {
+        return Dimension::TEMPERATURE;
+    }
+    if trimmed.is_empty() || trimmed == "1" {
+        return Dimension::SCALAR;
+    }
+    parse_unit_expression(trimmed)
+        .map(|q| q.dimension)
+        .unwrap_or(Dimension::SCALAR)
 }
 
 fn select_compare_column_index(snap: &EvaluatedSnapshot, case_ids: Option<&[String]>) -> usize {
@@ -782,18 +854,27 @@ fn select_compare_column_index(snap: &EvaluatedSnapshot, case_ids: Option<&[Stri
 }
 
 fn format_rollup_quantity(value: f64, unit: &str, absolute: bool) -> String {
-    if let Ok(parsed) = parse_unit_expression(unit) {
+    let trimmed = unit.trim();
+    if absolute || matches!(trimmed, "°C" | "degC" | "°F" | "degF") {
         let q = Quantity {
             value,
-            dimension: parsed.dimension,
-            absolute,
+            dimension: Dimension::TEMPERATURE,
+            absolute: true,
         };
         return display(q, None);
     }
-    if unit.is_empty() || unit == "1" {
+    if let Ok(parsed) = parse_unit_expression(trimmed) {
+        let q = Quantity {
+            value,
+            dimension: parsed.dimension,
+            absolute: false,
+        };
+        return display(q, None);
+    }
+    if trimmed.is_empty() || trimmed == "1" {
         format!("{value:.4}")
     } else {
-        format!("{value:.4} {unit}")
+        format!("{value:.4} {trimmed}")
     }
 }
 
@@ -1678,5 +1759,102 @@ mod tests {
         let html = render_diff(&report, DiffFormat::Html).unwrap();
         assert!(!html.contains("<script>alert"));
         assert!(html.contains("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;"));
+    }
+
+    #[test]
+    fn caseless_temperature_rollup_formats_celsius_and_guards_dimension_mismatch() {
+        let mut max_temp_meta = BTreeMap::new();
+        max_temp_meta.insert(
+            "T_j".to_string(),
+            SymbolMeta {
+                rollup: Some(RollupKind::Max),
+                ..Default::default()
+            },
+        );
+        let mut sum_meta = BTreeMap::new();
+        sum_meta.insert(
+            "val".to_string(),
+            SymbolMeta {
+                rollup: Some(RollupKind::Sum),
+                ..Default::default()
+            },
+        );
+        let mut sum_temp_meta = BTreeMap::new();
+        sum_temp_meta.insert(
+            "T_sum".to_string(),
+            SymbolMeta {
+                rollup: Some(RollupKind::Sum),
+                ..Default::default()
+            },
+        );
+
+        let base = make_doc(
+            "caseless-base",
+            1,
+            vec![
+                make_card("t1", "Hot A", vec!["T_j = 50 °C", "T_sum = 25 °C", "val = 10 kg"], {
+                    let mut m = max_temp_meta.clone();
+                    m.extend(sum_meta.clone());
+                    m.extend(sum_temp_meta.clone());
+                    m
+                }),
+                make_card("t2", "Hot B", vec!["T_j = 75 °C", "T_sum = 30 °C", "val = 5 m"], {
+                    let mut m = max_temp_meta.clone();
+                    m.extend(sum_meta.clone());
+                    m.extend(sum_temp_meta.clone());
+                    m
+                }),
+            ],
+            vec![],
+        );
+        let head = make_doc(
+            "caseless-head",
+            2,
+            vec![
+                make_card("t1", "Hot A", vec!["T_j = 50 °C", "T_sum = 25 °C", "val = 10 kg"], {
+                    let mut m = max_temp_meta.clone();
+                    m.extend(sum_meta.clone());
+                    m.extend(sum_temp_meta.clone());
+                    m
+                }),
+                make_card("t2", "Hot B", vec!["T_j = 85 °C", "T_sum = 30 °C", "val = 5 m"], {
+                    let mut m = max_temp_meta;
+                    m.extend(sum_meta);
+                    m.extend(sum_temp_meta);
+                    m
+                }),
+            ],
+            vec![],
+        );
+
+        let report = compute_workspace_diff(&base, &head, None);
+        // Max T_j must format in °C (75 °C -> 85 °C), NOT 348.15 °C -> 358.15 °C!
+        let temp_delta = report
+            .budget_deltas
+            .iter()
+            .find(|b| b.symbol == "Max T_j")
+            .expect("Max T_j rollup present");
+        assert!(
+            temp_delta.before_formatted.contains("75") && !temp_delta.before_formatted.contains("348"),
+            "unexpected before_formatted: {}",
+            temp_delta.before_formatted
+        );
+        assert!(
+            temp_delta.after_formatted.contains("85") && !temp_delta.after_formatted.contains("358"),
+            "unexpected after_formatted: {}",
+            temp_delta.after_formatted
+        );
+
+        // Mismatched dimensions (`10 kg` + `5 m`) and summed absolute °C (`25 °C + 30 °C`) MUST NOT produce bogus rollups!
+        assert!(
+            !report.budget_deltas.iter().any(|b| b.symbol.contains("val")),
+            "dimension-mismatched rollups must never be summed: {:?}",
+            report.budget_deltas
+        );
+        assert!(
+            !report.budget_deltas.iter().any(|b| b.symbol.contains("T_sum")),
+            "absolute temperatures must never be summed: {:?}",
+            report.budget_deltas
+        );
     }
 }

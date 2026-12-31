@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxumPath, Query, State};
@@ -27,7 +28,7 @@ use tokio::sync::broadcast;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::plugin_host::{decode_base64, describe_plugin, run_plugin_cached, PluginRegistry};
-use crate::storage::{generate_session_token, write_file_atomic};
+use crate::storage::{generate_session_token, save_workspace};
 
 pub struct DaemonState {
     pub engine: Mutex<GraphEngine>,
@@ -37,11 +38,16 @@ pub struct DaemonState {
     pub plugin_cache: Mutex<PluginResultStore>,
     pub tx: broadcast::Sender<String>,
     pub token: String,
+    pub allowed_origins: Vec<String>,
 }
 
 #[derive(Deserialize)]
 struct WsQuery {
     token: Option<String>,
+}
+
+fn normalize_origin(raw: &str) -> String {
+    raw.trim().trim_end_matches('/').to_string()
 }
 
 fn is_local_origin(origin: &HeaderValue) -> bool {
@@ -53,6 +59,18 @@ fn is_local_origin(origin: &HeaderValue) -> bool {
         || s.starts_with("http://localhost:")
         || s == "http://localhost"
         || s.starts_with("http://[::1]:")
+        || s == "http://[::1]"
+}
+
+fn is_allowed_origin(origin: &HeaderValue, extra_origins: &[String]) -> bool {
+    if is_local_origin(origin) {
+        return true;
+    }
+    let Ok(s) = origin.to_str() else {
+        return false;
+    };
+    let normalized = s.trim_end_matches('/');
+    extra_origins.iter().any(|allowed| allowed == normalized)
 }
 
 fn require_auth(headers: &HeaderMap, state: &DaemonState) -> Result<(), (StatusCode, Json<JsonValue>)> {
@@ -71,8 +89,11 @@ fn require_auth(headers: &HeaderMap, state: &DaemonState) -> Result<(), (StatusC
 }
 
 pub fn build_router(state: Arc<DaemonState>) -> Router {
+    let extra_origins = state.allowed_origins.clone();
     let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::predicate(|origin, _| is_local_origin(origin)))
+        .allow_origin(AllowOrigin::predicate(move |origin, _| {
+            is_allowed_origin(origin, &extra_origins)
+        }))
         .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
         .allow_headers([
             axum::http::header::AUTHORIZATION,
@@ -87,6 +108,7 @@ pub fn build_router(state: Arc<DaemonState>) -> Router {
         .route("/api/redo", post(post_redo))
         .route("/api/proposals", post(post_proposal))
         .route("/api/proposals/{id}/apply", post(post_apply_proposal))
+        .route("/api/proposals/{id}/rebase", post(post_rebase_proposal))
         .route("/api/proposals/{id}/dismiss", post(post_dismiss_proposal))
         .route("/api/plugins", get(get_plugins))
         .route("/api/plugins/run", post(post_run_plugin))
@@ -102,10 +124,21 @@ pub async fn serve(
     port: u16,
     token_override: Option<String>,
     plugin_registry: PluginRegistry,
+    allow_origins: Vec<String>,
 ) -> Result<(), String> {
     let token = token_override.unwrap_or_else(generate_session_token);
     let (tx, _) = broadcast::channel(64);
     let plugin_count = plugin_registry.plugins.len();
+    let allowed_origins: Vec<String> = allow_origins
+        .into_iter()
+        .map(|s| normalize_origin(&s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let origin_summary = if allowed_origins.is_empty() {
+        "localhost-only".to_string()
+    } else {
+        format!("localhost + {}", allowed_origins.join(", "))
+    };
     let state = Arc::new(DaemonState {
         engine: Mutex::new(engine),
         file_path,
@@ -114,6 +147,7 @@ pub async fn serve(
         plugin_cache: Mutex::new(PluginResultStore::new()),
         tx,
         token: token.clone(),
+        allowed_origins,
     });
     let app = build_router(state);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -121,7 +155,7 @@ pub async fn serve(
         .await
         .map_err(|e| format!("Failed to bind {addr}: {e}"))?;
     eprintln!(
-        "manifoldd listening on http://{addr} (token={token}; plugins={plugin_count}; browser: ?daemon=http://{addr}&token={token})"
+        "manifoldd listening on http://{addr} (token={token}; plugins={plugin_count}; origins={origin_summary}; browser: ?daemon=http://{addr}&token={token})"
     );
     axum::serve(listener, app)
         .await
@@ -239,17 +273,7 @@ async fn post_dispatch(
                 })),
             )
         })?;
-        let bytes = match eng.save_archive() {
-            Ok(b) => b,
-            Err(e) => {
-                eng.undo();
-                return Err((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "code": "archive_error", "message": e.to_string() })),
-                ));
-            }
-        };
-        if let Err(e) = write_file_atomic(&state.file_path, &bytes) {
+        if let Err(e) = save_workspace(&eng, &state.file_path) {
             eng.undo();
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -275,18 +299,13 @@ async fn post_undo(
         let mut eng = state.engine.lock().unwrap_or_else(|e| e.into_inner());
         let changed = eng.undo();
         if changed {
-            let bytes = eng.save_archive().map_err(|e| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "code": "archive_error", "message": e.to_string() })),
-                )
-            })?;
-            write_file_atomic(&state.file_path, &bytes).map_err(|e| {
-                (
+            if let Err(e) = save_workspace(&eng, &state.file_path) {
+                eng.redo();
+                return Err((
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({ "code": "io_error", "message": e })),
-                )
-            })?;
+                ));
+            }
         }
         (changed, eng.document().clone())
     };
@@ -305,18 +324,13 @@ async fn post_redo(
         let mut eng = state.engine.lock().unwrap_or_else(|e| e.into_inner());
         let changed = eng.redo();
         if changed {
-            let bytes = eng.save_archive().map_err(|e| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "code": "archive_error", "message": e.to_string() })),
-                )
-            })?;
-            write_file_atomic(&state.file_path, &bytes).map_err(|e| {
-                (
+            if let Err(e) = save_workspace(&eng, &state.file_path) {
+                eng.undo();
+                return Err((
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({ "code": "io_error", "message": e })),
-                )
-            })?;
+                ));
+            }
         }
         (changed, eng.document().clone())
     };
@@ -388,17 +402,7 @@ async fn post_apply_proposal(
                 })),
             )
         })?;
-        let bytes = match eng.save_archive() {
-            Ok(b) => b,
-            Err(e) => {
-                eng.undo();
-                return Err((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "code": "archive_error", "message": e.to_string() })),
-                ));
-            }
-        };
-        if let Err(e) = write_file_atomic(&state.file_path, &bytes) {
+        if let Err(e) = save_workspace(&eng, &state.file_path) {
             eng.undo();
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -415,6 +419,60 @@ async fn post_apply_proposal(
         .remove(&id);
     broadcast_state(&state, &doc_clone);
     Ok(Json(json!({ "applied": id, "revision": doc_clone.revision })))
+}
+
+async fn post_rebase_proposal(
+    headers: HeaderMap,
+    State(state): State<Arc<DaemonState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<Proposal>, (StatusCode, Json<JsonValue>)> {
+    require_auth(&headers, &state)?;
+    let existing = state
+        .proposals
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "code": "not_found", "message": format!("Proposal {id} not found.") })),
+            )
+        })?;
+
+    let mut rebased = {
+        let eng = state.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = state.plugin_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rebased_batch = existing.batch.clone();
+        rebased_batch.expected_revision = eng.revision();
+        prepare_edit_with_plugins(&eng, &rebased_batch, &cache)
+    };
+    rebased.proposal_id = id.clone();
+
+    if !rebased.can_apply {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "code": "rebase_conflict",
+                "proposalId": id,
+                "proposal": rebased,
+                "message": "Proposal cannot be cleanly rebased onto the current revision."
+            })),
+        ));
+    }
+
+    state
+        .proposals
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, rebased.clone());
+    let msg = serde_json::to_string(&json!({
+        "type": "proposal",
+        "proposal": rebased
+    }))
+    .unwrap_or_default();
+    let _ = state.tx.send(msg);
+    Ok(Json(rebased))
 }
 
 async fn post_dismiss_proposal(
@@ -444,7 +502,7 @@ async fn ws_handler(
     State(state): State<Arc<DaemonState>>,
 ) -> Result<impl IntoResponse, StatusCode> {
     if let Some(origin) = headers.get(axum::http::header::ORIGIN) {
-        if !is_local_origin(origin) {
+        if !is_allowed_origin(origin, &state.allowed_origins) {
             return Err(StatusCode::FORBIDDEN);
         }
     }
@@ -561,14 +619,15 @@ async fn post_run_plugin(
         cache.get(&h).cloned().map(|resp| (h, resp))
     };
 
-    let (hash, resp, cache_hit) = if let Some((h, resp)) = cached_hit {
-        (h, resp, true)
+    let (hash, resp, cache_hit, runtime_ms) = if let Some((h, resp)) = cached_hit {
+        (h, resp, true, 0u64)
     } else {
         let prog = entry.program.clone();
         let args = entry.args.clone();
         let pid = plugin_id.clone();
         let crn = corner.clone();
         let inp = inputs.clone();
+        let started = Instant::now();
         let (h, resp) = tokio::task::spawn_blocking(move || {
             let mut local_cache = PluginResultStore::new();
             run_plugin_cached(&prog, &args, &pid, &crn, &inp, timeout_ms, &mut local_cache)
@@ -587,12 +646,13 @@ async fn post_run_plugin(
                 Json(json!({ "code": "plugin_exec_error", "message": e })),
             )
         })?;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
         state
             .plugin_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(h.clone(), resp.clone());
-        (h, resp, false)
+        (h, resp, false, elapsed_ms)
     };
 
     // Re-read latest document AFTER plugin execution so we never broadcast a stale revision!
@@ -602,11 +662,16 @@ async fn post_run_plugin(
     };
     let _ = doc_clone;
     broadcast_state(&state, &latest_doc);
+    let mut resp_json = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = resp_json.as_object_mut() {
+        obj.insert("runtimeMs".into(), json!(runtime_ms));
+    }
     Ok(Json(json!({
         "pluginId": plugin_id,
         "inputHash": hash,
         "cacheHit": cache_hit,
-        "response": resp
+        "runtimeMs": runtime_ms,
+        "response": resp_json
     })))
 }
 
@@ -701,4 +766,275 @@ async fn handle_socket(socket: WebSocket, state: Arc<DaemonState>) {
     });
     while let Some(Ok(_)) = receiver.next().await {}
     send_task.abort();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin_host::RegisteredPlugin;
+    use crate::storage::{load_workspace, local_http_request, save_workspace};
+    use manifold_protocol::{
+        default_planes, Card, CardMove, Command, ModelLayer, Rect, Tab, TabFidelity,
+    };
+
+    fn make_card(id: &str, name: &str, lines: Vec<&str>) -> Card {
+        Card {
+            id: id.into(),
+            parent_id: None,
+            name: name.into(),
+            revision: 0,
+            bounds: Rect { x: 0.0, y: 0.0, width: 240.0, height: 120.0 },
+            planes: default_planes(),
+            tags: vec![],
+            muted: false,
+            count: 1.0,
+            active_count: None,
+            visual: None,
+            model: Some(ModelLayer {
+                tabs: vec![Tab {
+                    id: "default".into(),
+                    name: "Default".into(),
+                    fidelity: TabFidelity::Equations,
+                    lines: lines.into_iter().map(str::to_string).collect(),
+                    note: None,
+                }],
+                active_tab: "default".into(),
+                symbols: BTreeMap::new(),
+                iterative: false,
+            }),
+            data: None,
+            markup: vec![],
+            metadata: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn origin_policy_defaults_localhost_and_honors_explicit_allow_origin() {
+        let localhost = HeaderValue::from_static("http://localhost:5173");
+        let loopback = HeaderValue::from_static("http://127.0.0.1:7742");
+        let hosted = HeaderValue::from_static("https://jeremytabke.com");
+        let evil = HeaderValue::from_static("https://evil.example");
+        let spoof = HeaderValue::from_static("http://localhost.evil.com");
+
+        assert!(is_allowed_origin(&localhost, &[]));
+        assert!(is_allowed_origin(&loopback, &[]));
+        assert!(!is_allowed_origin(&hosted, &[]));
+        assert!(!is_allowed_origin(&evil, &[]));
+        assert!(!is_allowed_origin(&spoof, &[]));
+
+        let allowed = vec![normalize_origin("https://jeremytabke.com/")];
+        assert!(is_allowed_origin(&hosted, &allowed));
+        assert!(!is_allowed_origin(&evil, &allowed));
+        assert!(!is_allowed_origin(&spoof, &allowed));
+    }
+
+    #[tokio::test]
+    async fn daemon_preserves_manifold_json_rebases_proposals_and_reports_plugin_runtime_ms() {
+        let tmp_json = std::env::temp_dir().join(format!(
+            "manifold-daemon-test-{}.manifold.json",
+            std::process::id()
+        ));
+        let eng = GraphEngine::new("daemon-json-test");
+        save_workspace(&eng, &tmp_json).expect("seed .manifold.json");
+
+        let beam_script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/python-sdk/examples/cantilever_beam.py");
+        let mut reg = PluginRegistry::default();
+        reg.plugins.insert(
+            "structural.cantilever_beam".into(),
+            RegisteredPlugin {
+                program: "python3".into(),
+                args: vec![beam_script.to_string_lossy().to_string()],
+            },
+        );
+
+        let token = "test-daemon-token".to_string();
+        let (tx, _) = broadcast::channel(64);
+        let state = Arc::new(DaemonState {
+            engine: Mutex::new(eng),
+            file_path: tmp_json.clone(),
+            proposals: Mutex::new(BTreeMap::new()),
+            plugin_registry: reg,
+            plugin_cache: Mutex::new(PluginResultStore::new()),
+            tx,
+            token: token.clone(),
+            allowed_origins: vec!["https://jeremytabke.com".into()],
+        });
+        let app = build_router(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let assert_disk_is_json = |path: &PathBuf| {
+            let raw = std::fs::read(path).expect("read disk workspace");
+            assert!(
+                !raw.starts_with(b"PK\x03\x04") && manifold_graph::is_canonical_json_bytes(&raw),
+                "daemon overwrote .manifold.json with non-JSON bytes!"
+            );
+        };
+
+        // 1. Dispatch card addition -> preserves .manifold.json
+        let add_batch = CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add card".into()),
+            commands: vec![Command::AddCard {
+                alias: None,
+                card: make_card("c1", "Panel", vec!["P = 100 W"]),
+            }],
+        };
+        let body = serde_json::to_vec(&add_batch).unwrap();
+        let u = base_url.clone();
+        let t = token.clone();
+        let (st, _) = tokio::task::spawn_blocking(move || {
+            local_http_request(&u, "POST", "/api/dispatch", Some(&t), Some(&body))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(st, 200);
+        assert_disk_is_json(&tmp_json);
+        assert_eq!(load_workspace(&tmp_json).unwrap().revision(), 1);
+
+        // 2. Undo & Redo -> both preserve .manifold.json
+        for ep in ["/api/undo", "/api/redo"] {
+            let u = base_url.clone();
+            let t = token.clone();
+            let (st, _) = tokio::task::spawn_blocking(move || {
+                local_http_request(&u, "POST", ep, Some(&t), None)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(st, 200);
+            assert_disk_is_json(&tmp_json);
+        }
+
+        // 3. Stage a proposal at cur_rev, then drag c1 (advancing to cur_rev + 1), verify apply -> 409,
+        //    rebase -> 200 at cur_rev + 1, and apply -> 200 preserving .manifold.json!
+        let cur_rev = load_workspace(&tmp_json).unwrap().revision();
+        let prop_batch = CommandBatch {
+            expected_revision: cur_rev,
+            summary: Some("Update P to 150 W".into()),
+            commands: vec![Command::PatchTabLines {
+                card_id: "c1".into(),
+                tab_id: "default".into(),
+                lines: vec!["P = 150 W".into()],
+            }],
+        };
+        let prop_body = serde_json::to_vec(&prop_batch).unwrap();
+        let u = base_url.clone();
+        let t = token.clone();
+        let (st, resp_bytes) = tokio::task::spawn_blocking(move || {
+            local_http_request(&u, "POST", "/api/proposals", Some(&t), Some(&prop_body))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(st, 200);
+        let staged: Proposal = serde_json::from_slice(&resp_bytes).unwrap();
+        assert!(staged.can_apply);
+        let pid = staged.proposal_id.clone();
+
+        // Simulate a 1px canvas drag advancing revision cur_rev -> cur_rev + 1
+        let drag_batch = CommandBatch {
+            expected_revision: cur_rev,
+            summary: Some("Drag c1".into()),
+            commands: vec![Command::MoveCards {
+                moves: vec![CardMove {
+                    card_id: "c1".into(),
+                    x: 1.0,
+                    y: 0.0,
+                    width: None,
+                    height: None,
+                }],
+            }],
+        };
+        let drag_body = serde_json::to_vec(&drag_batch).unwrap();
+        let u = base_url.clone();
+        let t = token.clone();
+        let (st, _) = tokio::task::spawn_blocking(move || {
+            local_http_request(&u, "POST", "/api/dispatch", Some(&t), Some(&drag_body))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(st, 200);
+        let after_drag_rev = load_workspace(&tmp_json).unwrap().revision();
+        assert_eq!(after_drag_rev, cur_rev + 1);
+
+        // Stale apply must return 409
+        let apply_path = format!("/api/proposals/{pid}/apply");
+        let u = base_url.clone();
+        let t = token.clone();
+        let ap = apply_path.clone();
+        let (st, _) = tokio::task::spawn_blocking(move || {
+            local_http_request(&u, "POST", &ap, Some(&t), None)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(st, 409);
+
+        // Rebase succeeds at after_drag_rev and preserves proposal_id
+        let rebase_path = format!("/api/proposals/{pid}/rebase");
+        let u = base_url.clone();
+        let t = token.clone();
+        let (st, rb_bytes) = tokio::task::spawn_blocking(move || {
+            local_http_request(&u, "POST", &rebase_path, Some(&t), None)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(st, 200);
+        let rebased: Proposal = serde_json::from_slice(&rb_bytes).unwrap();
+        assert_eq!(rebased.proposal_id, pid);
+        assert_eq!(rebased.base_revision, after_drag_rev);
+        assert_eq!(rebased.batch.expected_revision, after_drag_rev);
+        assert!(rebased.can_apply);
+
+        // Apply now succeeds and preserves .manifold.json
+        let u = base_url.clone();
+        let t = token.clone();
+        let (st, _) = tokio::task::spawn_blocking(move || {
+            local_http_request(&u, "POST", &apply_path, Some(&t), None)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(st, 200);
+        assert_disk_is_json(&tmp_json);
+        assert_eq!(load_workspace(&tmp_json).unwrap().revision(), after_drag_rev + 1);
+
+        // 4. POST /api/plugins/run returns measured runtimeMs
+        let run_body = serde_json::to_vec(&json!({
+            "pluginId": "structural.cantilever_beam",
+            "inputs": {
+                "F": { "value": 1000.0, "unit": "N" },
+                "L": { "value": 1.0, "unit": "m" },
+                "E": { "value": 69.0, "unit": "GPa" },
+                "b": { "value": 0.04, "unit": "m" },
+                "h": { "value": 0.06, "unit": "m" }
+            }
+        }))
+        .unwrap();
+        let u = base_url.clone();
+        let t = token.clone();
+        let (st, plug_bytes) = tokio::task::spawn_blocking(move || {
+            local_http_request(&u, "POST", "/api/plugins/run", Some(&t), Some(&run_body))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(st, 200);
+        let plug_val: JsonValue = serde_json::from_slice(&plug_bytes).unwrap();
+        assert_eq!(plug_val["cacheHit"], false);
+        assert!(plug_val["runtimeMs"].as_u64().is_some());
+        assert!(plug_val["response"]["runtimeMs"].as_u64().is_some());
+
+        server.abort();
+        let _ = std::fs::remove_file(&tmp_json);
+    }
 }

@@ -36,11 +36,15 @@ pub struct BomImportReport {
     pub total_cost: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_mass_kg: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_power_w: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_current_a: Option<f64>,
 }
 
-/// Parse a KiCad or generic BOM CSV dynamically, compute summary totals, and apply an atomic
-/// `CommandBatch` creating a `Card` with a `DataLayer`, summary equations, and `RollupKind::Sum`
-/// metadata on cost/mass symbols.
+/// Parse a KiCad or generic BOM CSV/TSV (`,`, `;`, or `\t`) dynamically, compute summary totals,
+/// and apply an atomic `CommandBatch` creating a `Card` with a `DataLayer`, summary equations,
+/// and `RollupKind::Sum` metadata on cost/mass/power/current symbols.
 pub fn import_bom_csv(
     engine: &mut GraphEngine,
     csv_text: &str,
@@ -68,10 +72,18 @@ pub fn import_bom_csv(
                 .mass_unit_hint
                 .clone()
                 .or_else(|| Some("kg".to_string()))
+        } else if detected.power_col == Some(idx) {
+            detected
+                .power_unit_hint
+                .clone()
+                .or_else(|| Some("W".to_string()))
+        } else if detected.current_col == Some(idx) {
+            detected
+                .current_unit_hint
+                .clone()
+                .or_else(|| Some("A".to_string()))
         } else {
-            extract_header_unit(&name).and_then(|u| {
-                parse_unit_expression(&u).ok().map(|_| u)
-            })
+            extract_header_unit(&name).and_then(|u| parse_unit_expression(&u).ok().map(|_| u))
         };
         columns.push(DataColumn { name, unit });
     }
@@ -79,6 +91,8 @@ pub fn import_bom_csv(
     let mut total_qty = 0.0_f64;
     let mut total_cost = detected.cost_col.map(|_| 0.0_f64);
     let mut total_mass_kg = detected.mass_col.map(|_| 0.0_f64);
+    let mut total_power_w = detected.power_col.map(|_| 0.0_f64);
+    let mut total_current_a = detected.current_col.map(|_| 0.0_f64);
     let mut row_count = 0usize;
 
     for (row_idx, row) in data_rows.iter().enumerate() {
@@ -105,10 +119,10 @@ pub fn import_bom_csv(
         if let (Some(col), Some(acc)) = (detected.cost_col, total_cost.as_mut()) {
             let raw = row.get(col).map(String::as_str).unwrap_or("").trim();
             if !raw.is_empty() {
-                let unit_cost = parse_currency_or_number(raw).ok_or_else(|| {
+                let val = parse_currency_or_number(raw).ok_or_else(|| {
                     format!("BOM row {}: invalid cost '{}'", row_idx + 2, raw)
                 })?;
-                *acc += qty * unit_cost;
+                *acc += if detected.cost_is_extended { val } else { qty * val };
             }
         }
 
@@ -126,7 +140,55 @@ pub fn import_bom_csv(
                         raw
                     ));
                 }
-                *acc += qty * q.value;
+                *acc += if detected.mass_is_extended {
+                    q.value
+                } else {
+                    qty * q.value
+                };
+            }
+        }
+
+        if let (Some(col), Some(acc)) = (detected.power_col, total_power_w.as_mut()) {
+            let raw = row.get(col).map(String::as_str).unwrap_or("").trim();
+            if !raw.is_empty() {
+                let default_unit = detected.power_unit_hint.as_deref().unwrap_or("W");
+                let q = parse_quantity_str(raw, Some(default_unit)).map_err(|e| {
+                    format!("BOM row {}: invalid power '{}': {e}", row_idx + 2, raw)
+                })?;
+                if !q.dimension.same(Dimension::POWER) {
+                    return Err(format!(
+                        "BOM row {}: power '{}' does not have power dimension",
+                        row_idx + 2,
+                        raw
+                    ));
+                }
+                *acc += if detected.power_is_extended {
+                    q.value
+                } else {
+                    qty * q.value
+                };
+            }
+        }
+
+        if let (Some(col), Some(acc)) = (detected.current_col, total_current_a.as_mut()) {
+            let raw = row.get(col).map(String::as_str).unwrap_or("").trim();
+            if !raw.is_empty() {
+                let default_unit = detected.current_unit_hint.as_deref().unwrap_or("A");
+                let q = parse_quantity_str(raw, Some(default_unit)).map_err(|e| {
+                    format!("BOM row {}: invalid current '{}': {e}", row_idx + 2, raw)
+                })?;
+                if !q.dimension.same(Dimension::CURRENT) {
+                    return Err(format!(
+                        "BOM row {}: current '{}' does not have current dimension",
+                        row_idx + 2,
+                        raw
+                    ));
+                }
+                *acc += if detected.current_is_extended {
+                    q.value
+                } else {
+                    qty * q.value
+                };
             }
         }
     }
@@ -151,6 +213,30 @@ pub fn import_bom_csv(
             "total_mass".to_string(),
             SymbolMeta {
                 unit: Some("kg".to_string()),
+                rollup: Some(RollupKind::Sum),
+                ..SymbolMeta::default()
+            },
+        );
+    }
+
+    if let Some(power_w) = total_power_w {
+        lines.push(format!("total_power = {} W", format_clean_f64(power_w)));
+        symbols.insert(
+            "total_power".to_string(),
+            SymbolMeta {
+                unit: Some("W".to_string()),
+                rollup: Some(RollupKind::Sum),
+                ..SymbolMeta::default()
+            },
+        );
+    }
+
+    if let Some(current_a) = total_current_a {
+        lines.push(format!("total_current = {} A", format_clean_f64(current_a)));
+        symbols.insert(
+            "total_current".to_string(),
+            SymbolMeta {
+                unit: Some("A".to_string()),
                 rollup: Some(RollupKind::Sum),
                 ..SymbolMeta::default()
             },
@@ -239,6 +325,8 @@ pub fn import_bom_csv(
         total_qty,
         total_cost,
         total_mass_kg,
+        total_power_w,
+        total_current_a,
     })
 }
 
@@ -257,6 +345,14 @@ pub fn format_bom_import_report(report: &BomImportReport) -> String {
         let formatted = display(Quantity::new(mass_kg, Dimension::MASS), None);
         out.push_str(&format!("  total_mass: {formatted}\n"));
     }
+    if let Some(power_w) = report.total_power_w {
+        let formatted = display(Quantity::new(power_w, Dimension::POWER), None);
+        out.push_str(&format!("  total_power: {formatted}\n"));
+    }
+    if let Some(current_a) = report.total_current_a {
+        let formatted = display(Quantity::new(current_a, Dimension::CURRENT), None);
+        out.push_str(&format!("  total_current: {formatted}\n"));
+    }
     out
 }
 
@@ -265,14 +361,25 @@ struct DetectedBomColumns {
     key_col: Option<usize>,
     qty_col: Option<usize>,
     cost_col: Option<usize>,
+    cost_is_extended: bool,
     mass_col: Option<usize>,
     mass_unit_hint: Option<String>,
+    mass_is_extended: bool,
+    power_col: Option<usize>,
+    power_unit_hint: Option<String>,
+    power_is_extended: bool,
+    current_col: Option<usize>,
+    current_unit_hint: Option<String>,
+    current_is_extended: bool,
 }
 
 fn detect_bom_columns(headers: &[String]) -> DetectedBomColumns {
     let mut out = DetectedBomColumns::default();
     let mut key_priority = u8::MAX;
     let mut cost_priority = u8::MAX;
+    let mut mass_priority = u8::MAX;
+    let mut power_priority = u8::MAX;
+    let mut current_priority = u8::MAX;
 
     for (idx, raw_header) in headers.iter().enumerate() {
         let (base, unit_hint) = split_header_and_unit(raw_header);
@@ -298,38 +405,111 @@ fn detect_bom_columns(headers: &[String]) -> DetectedBomColumns {
             out.qty_col = Some(idx);
         }
 
-        // Unit cost column (prefer explicit unit price/cost over generic cost)
-        let cp = match norm.as_str() {
-            "unitprice" | "unitcost" | "unitpriceusd" | "unitcostusd" => 1,
-            "price" | "cost" | "priceusd" | "costusd" | "usd" => 2,
-            _ => u8::MAX,
+        // Cost column: distinguish unit cost (multiply by qty) vs extended/total cost (do NOT multiply by qty)
+        let (cp, is_ext_cost) = match norm.as_str() {
+            "unitprice" | "unitcost" | "unitpriceusd" | "unitcostusd" | "priceeach" | "costeach"
+            | "priceperunit" | "costperunit" => (1, false),
+            "price" | "cost" | "priceusd" | "costusd" | "usd" | "eur" | "priceeur" | "costeur" => {
+                (2, false)
+            }
+            "extended" | "extendedcost" | "extendedprice" | "extcost" | "extprice" | "ext"
+            | "subtotal" | "total" | "totalcost" | "totalprice" | "linecost" | "lineprice"
+            | "linetotal" | "amount" | "extendedusd" | "extcostusd" | "extpriceusd"
+            | "subtotalusd" | "totalusd" => (3, true),
+            _ => (u8::MAX, false),
         };
         if cp < cost_priority {
             cost_priority = cp;
             out.cost_col = Some(idx);
+            out.cost_is_extended = is_ext_cost;
         }
 
-        // Unit mass column (with optional unit suffix like mass_g, mass_kg, Mass (g))
-        if out.mass_col.is_none() {
-            let (is_mass, suffix_unit) = match norm.as_str() {
-                "mass" | "weight" | "unitmass" | "unitweight" => (true, None),
-                "massg" | "weightg" | "unitmassg" => (true, Some("g".to_string())),
-                "masskg" | "weightkg" | "unitmasskg" => (true, Some("kg".to_string())),
-                "massmg" | "weightmg" => (true, Some("mg".to_string())),
-                "masslb" | "weightlb" | "masslbs" | "weightlbs" => (true, Some("lb".to_string())),
-                "massoz" | "weightoz" => (true, Some("oz".to_string())),
-                _ => (false, None),
-            };
-            if is_mass {
-                out.mass_col = Some(idx);
-                out.mass_unit_hint = unit_hint
-                    .filter(|u| {
-                        parse_unit_expression(u)
-                            .map(|q| q.dimension.same(Dimension::MASS))
-                            .unwrap_or(false)
-                    })
-                    .or(suffix_unit);
+        // Mass column (unit vs extended/total, with optional unit suffix)
+        let (mp, mass_suffix, mass_ext) = match norm.as_str() {
+            "unitmass" | "unitweight" => (1, None, false),
+            "unitmassg" | "unitweightg" => (1, Some("g".to_string()), false),
+            "unitmasskg" | "unitweightkg" => (1, Some("kg".to_string()), false),
+            "mass" | "weight" => (2, None, false),
+            "massg" | "weightg" => (2, Some("g".to_string()), false),
+            "masskg" | "weightkg" => (2, Some("kg".to_string()), false),
+            "massmg" | "weightmg" => (2, Some("mg".to_string()), false),
+            "masslb" | "weightlb" | "masslbs" | "weightlbs" => (2, Some("lb".to_string()), false),
+            "massoz" | "weightoz" => (2, Some("oz".to_string()), false),
+            "totalmass" | "extmass" | "extendedmass" | "totalweight" => (3, None, true),
+            "totalmassg" | "extmassg" => (3, Some("g".to_string()), true),
+            "totalmasskg" | "extmasskg" => (3, Some("kg".to_string()), true),
+            _ => (u8::MAX, None, false),
+        };
+        if mp < mass_priority {
+            mass_priority = mp;
+            out.mass_col = Some(idx);
+            out.mass_is_extended = mass_ext;
+            out.mass_unit_hint = unit_hint
+                .as_ref()
+                .filter(|u| {
+                    parse_unit_expression(u)
+                        .map(|q| q.dimension.same(Dimension::MASS))
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .or(mass_suffix);
+        }
+
+        // Power column (unit vs extended/total)
+        let (pp, power_suffix, power_ext) = match norm.as_str() {
+            "unitpower" | "powerperunit" => (1, None, false),
+            "power" | "pdiss" | "powerdissipation" | "powerconsumption" | "wattage" | "watts"
+            | "tdp" | "p" => (2, None, false),
+            "powerw" | "pdissw" => (2, Some("W".to_string()), false),
+            "powermw" | "pdissmw" => (2, Some("mW".to_string()), false),
+            "powerkw" => (2, Some("kW".to_string()), false),
+            "totalpower" | "extpower" | "extendedpower" => (3, None, true),
+            "totalpowerw" | "extpowerw" => (3, Some("W".to_string()), true),
+            "totalpowermw" | "extpowermw" => (3, Some("mW".to_string()), true),
+            _ => (u8::MAX, None, false),
+        };
+        if pp < power_priority {
+            power_priority = pp;
+            out.power_col = Some(idx);
+            out.power_is_extended = power_ext;
+            out.power_unit_hint = unit_hint
+                .as_ref()
+                .filter(|u| {
+                    parse_unit_expression(u)
+                        .map(|q| q.dimension.same(Dimension::POWER))
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .or(power_suffix);
+        }
+
+        // Current column (unit vs extended/total)
+        let (ip, curr_suffix, curr_ext) = match norm.as_str() {
+            "unitcurrent" | "currentperunit" => (1, None, false),
+            "current" | "imax" | "idraw" | "supplycurrent" | "amps" | "amperage" | "i" => {
+                (2, None, false)
             }
+            "currenta" | "imaxa" | "idrawa" => (2, Some("A".to_string()), false),
+            "currentma" | "imaxma" | "idrawma" => (2, Some("mA".to_string()), false),
+            "currentua" | "idrawua" => (2, Some("uA".to_string()), false),
+            "totalcurrent" | "extcurrent" | "extendedcurrent" => (3, None, true),
+            "totalcurrenta" | "extcurrenta" => (3, Some("A".to_string()), true),
+            "totalcurrentma" | "extcurrentma" => (3, Some("mA".to_string()), true),
+            _ => (u8::MAX, None, false),
+        };
+        if ip < current_priority {
+            current_priority = ip;
+            out.current_col = Some(idx);
+            out.current_is_extended = curr_ext;
+            out.current_unit_hint = unit_hint
+                .as_ref()
+                .filter(|u| {
+                    parse_unit_expression(u)
+                        .map(|q| q.dimension.same(Dimension::CURRENT))
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .or(curr_suffix);
         }
     }
 
@@ -368,8 +548,17 @@ pub struct CadDriftReport {
 #[derive(Debug, Clone)]
 struct CadInputItem {
     name: String,
+    card_hint: Option<String>,
     symbol_hint: Option<String>,
     quantity: Quantity,
+    /// Present when the CAD input was a bare numeric field with no explicit unit and not a mass field,
+    /// allowing `match_cad_item_to_model` to adopt the target card symbol's unit (or dimensionless).
+    raw_unitless_value: Option<f64>,
+}
+
+/// Returns true if any matched entry in `report` exceeds `max_drift_pct`.
+pub fn cad_drift_exceeds_threshold(report: &CadDriftReport, max_drift_pct: f64) -> bool {
+    report.max_drift_pct > max_drift_pct
 }
 
 /// Compare a CAD mass/CG summary (CSV or JSON) against the workspace's evaluated rollups
@@ -408,11 +597,11 @@ pub fn import_cad_summary(
     let mut max_drift_pct = 0.0_f64;
 
     for item in items {
-        let cad_formatted = display(item.quantity, None);
-        if let Some((model_q, model_formatted)) =
+        if let Some((model_q, model_formatted, resolved_cad_q)) =
             match_cad_item_to_model(doc, &snap, &item)
         {
-            let delta = compute_delta_pct(model_q.value, item.quantity.value);
+            let cad_formatted = display(resolved_cad_q, None);
+            let delta = compute_delta_pct(model_q.value, resolved_cad_q.value);
             if delta.abs() > max_drift_pct {
                 max_drift_pct = delta.abs();
             }
@@ -424,6 +613,7 @@ pub fn import_cad_summary(
                 delta_pct: Some(delta),
             });
         } else {
+            let cad_formatted = display(item.quantity, None);
             entries.push(CadDriftEntry {
                 name: item.name,
                 matched: false,
@@ -471,6 +661,97 @@ fn compute_delta_pct(model_val: f64, cad_val: f64) -> f64 {
     }
 }
 
+fn field_indicates_mass(name: &str) -> bool {
+    let norm = normalize_key(name);
+    matches!(
+        norm.as_str(),
+        "mass" | "weight" | "cadmass" | "totalmass" | "unitmass" | "masskg" | "massg" | "masslb"
+    ) || norm.contains("mass")
+        || norm.contains("weight")
+}
+
+fn infer_unit_from_field_suffix(base: &str) -> Option<String> {
+    let norm = normalize_key(base);
+    match norm.as_str() {
+        "massg" | "weightg" | "totalmassg" => Some("g".to_string()),
+        "masskg" | "weightkg" | "totalmasskg" => Some("kg".to_string()),
+        "massmg" => Some("mg".to_string()),
+        "masslb" | "masslbs" => Some("lb".to_string()),
+        _ => {
+            let lower = base.trim().to_ascii_lowercase();
+            for (suffix, unit) in [
+                ("_mm", "mm"),
+                ("_cm", "cm"),
+                ("_m", "m"),
+                ("_in", "in"),
+                ("_kg", "kg"),
+                ("_g", "g"),
+                ("_mg", "mg"),
+                ("_lb", "lb"),
+                ("_w", "W"),
+                ("_kw", "kW"),
+                ("_mw", "mW"),
+            ] {
+                if lower.ends_with(suffix) && lower.len() > suffix.len() {
+                    return Some(unit.to_string());
+                }
+            }
+            None
+        }
+    }
+}
+
+fn is_cad_metric_header(base: &str, unit_hint: &Option<String>) -> bool {
+    if unit_hint
+        .as_deref()
+        .is_some_and(|u| parse_unit_expression(u).is_ok())
+    {
+        return true;
+    }
+    if infer_unit_from_field_suffix(base).is_some() {
+        return true;
+    }
+    let norm = normalize_key(base);
+    matches!(
+        norm.as_str(),
+        "mass"
+            | "weight"
+            | "value"
+            | "measured"
+            | "cadmass"
+            | "cg"
+            | "cgx"
+            | "cgy"
+            | "cgz"
+            | "comx"
+            | "comy"
+            | "comz"
+            | "x"
+            | "y"
+            | "z"
+            | "ixx"
+            | "iyy"
+            | "izz"
+            | "volume"
+            | "area"
+            | "length"
+            | "width"
+            | "height"
+            | "power"
+            | "current"
+    ) || norm.starts_with("cg")
+        || norm.starts_with("com")
+        || norm.contains("mass")
+        || norm.contains("weight")
+}
+
+struct CadCsvMetricCol {
+    idx: usize,
+    base: String,
+    norm: String,
+    unit_hint: Option<String>,
+}
+
 fn parse_cad_csv(text: &str) -> Result<Vec<CadInputItem>, String> {
     let records = parse_csv(text);
     if records.len() < 2 {
@@ -479,10 +760,9 @@ fn parse_cad_csv(text: &str) -> Result<Vec<CadInputItem>, String> {
 
     let headers = &records[0];
     let mut name_col: Option<usize> = None;
-    let mut val_col: Option<usize> = None;
     let mut unit_col: Option<usize> = None;
     let mut symbol_col: Option<usize> = None;
-    let mut val_unit_hint: Option<String> = None;
+    let mut metric_cols: Vec<CadCsvMetricCol> = Vec::new();
 
     for (idx, h) in headers.iter().enumerate() {
         let (base, unit_hint) = split_header_and_unit(h);
@@ -498,72 +778,149 @@ fn parse_cad_csv(text: &str) -> Result<Vec<CadInputItem>, String> {
             symbol_col = Some(idx);
         } else if unit_col.is_none() && matches!(norm.as_str(), "unit" | "units") {
             unit_col = Some(idx);
-        } else if val_col.is_none()
-            && matches!(
-                norm.as_str(),
-                "mass"
-                    | "weight"
-                    | "value"
-                    | "measured"
-                    | "cadmass"
-                    | "masskg"
-                    | "massg"
-                    | "cg"
-                    | "cgx"
-                    | "cgy"
-                    | "cgz"
-            )
-        {
-            val_col = Some(idx);
-            val_unit_hint = unit_hint.or_else(|| match norm.as_str() {
-                "massg" => Some("g".to_string()),
-                "masskg" => Some("kg".to_string()),
-                _ => None,
+        } else if is_cad_metric_header(&base, &unit_hint) {
+            let inferred = unit_hint.or_else(|| infer_unit_from_field_suffix(&base));
+            metric_cols.push(CadCsvMetricCol {
+                idx,
+                base,
+                norm,
+                unit_hint: inferred,
             });
         }
     }
 
     let name_idx = name_col.unwrap_or(0);
-    let val_idx = val_col.unwrap_or(1);
+    if metric_cols.is_empty() {
+        let fallback_idx = (0..headers.len())
+            .find(|&i| i != name_idx && Some(i) != symbol_col && Some(i) != unit_col)
+            .unwrap_or(1);
+        let (base, unit_hint) = headers
+            .get(fallback_idx)
+            .map(|h| split_header_and_unit(h))
+            .unwrap_or_else(|| ("value".to_string(), None));
+        let norm = normalize_key(&base);
+        let inferred = unit_hint.or_else(|| infer_unit_from_field_suffix(&base));
+        metric_cols.push(CadCsvMetricCol {
+            idx: fallback_idx,
+            base,
+            norm,
+            unit_hint: inferred,
+        });
+    }
 
+    let multi_col = metric_cols.len() > 1;
     let mut items = Vec::new();
     for (row_idx, row) in records[1..].iter().enumerate() {
         if row.iter().all(|c| c.trim().is_empty()) {
             continue;
         }
-        let name = row
+        let part_name = row
             .get(name_idx)
             .map(String::as_str)
             .unwrap_or("")
             .trim()
             .to_string();
-        if name.is_empty() {
+        if part_name.is_empty() {
             continue;
         }
-        let raw_val = row.get(val_idx).map(String::as_str).unwrap_or("").trim();
-        let row_unit = unit_col
-            .and_then(|u| row.get(u))
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .or(val_unit_hint.as_deref());
-        let quantity = parse_quantity_str(raw_val, row_unit)
-            .map_err(|e| format!("CAD CSV row {} ('{name}'): {e}", row_idx + 2))?;
-        let symbol_hint = symbol_col
+        let explicit_symbol_col = symbol_col
             .and_then(|s| row.get(s))
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let row_unit_col = unit_col
+            .and_then(|u| row.get(u))
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
 
-        items.push(CadInputItem {
-            name,
-            symbol_hint,
-            quantity,
-        });
+        for mc in &metric_cols {
+            let raw_val = row.get(mc.idx).map(String::as_str).unwrap_or("").trim();
+            if raw_val.is_empty() {
+                continue;
+            }
+            let default_unit = row_unit_col.or(mc.unit_hint.as_deref());
+            let (quantity, raw_unitless_value) =
+                parse_cad_string_or_unitless(raw_val, default_unit, &mc.base)
+                    .map_err(|e| format!("CAD CSV row {} ('{part_name}'): {e}", row_idx + 2))?;
+
+            let (item_name, card_hint, symbol_hint) = if multi_col {
+                (
+                    format!("{part_name}.{}", mc.base),
+                    Some(part_name.clone()),
+                    Some(mc.base.clone()),
+                )
+            } else {
+                let sym_hint = explicit_symbol_col.clone().or_else(|| {
+                    if matches!(
+                        mc.norm.as_str(),
+                        "mass" | "weight" | "value" | "measured" | "cadmass" | "masskg" | "massg"
+                    ) {
+                        None
+                    } else {
+                        Some(mc.base.clone())
+                    }
+                });
+                (part_name.clone(), None, sym_hint)
+            };
+
+            items.push(CadInputItem {
+                name: item_name,
+                card_hint,
+                symbol_hint,
+                quantity,
+                raw_unitless_value,
+            });
+        }
     }
 
     if items.is_empty() {
         return Err("CAD CSV contained no valid entries.".to_string());
     }
     Ok(items)
+}
+
+fn parse_cad_string_or_unitless(
+    raw: &str,
+    default_unit: Option<&str>,
+    field_name: &str,
+) -> Result<(Quantity, Option<f64>), String> {
+    let trimmed = raw.trim();
+    if let Some(u) = default_unit {
+        let q = parse_quantity_str(trimmed, Some(u))?;
+        return Ok((q, None));
+    }
+    // Check if the string carries an inline unit vs being a bare number
+    if let Some(bare) = parse_number(trimmed) {
+        if field_indicates_mass(field_name) {
+            return Ok((quantity_from_unit_expr(bare, "kg")?, None));
+        }
+        return Ok((Quantity::scalar(bare), Some(bare)));
+    }
+    let q = parse_quantity_str(trimmed, None)?;
+    Ok((q, None))
+}
+
+fn parse_cad_number_with_unit_policy(
+    n: f64,
+    explicit_unit: Option<&str>,
+    field_name: &str,
+    symbol_hint: Option<&str>,
+) -> Result<(Quantity, Option<f64>), String> {
+    if !n.is_finite() {
+        return Err("non-finite numeric value".to_string());
+    }
+    if let Some(u) = explicit_unit.filter(|s| !s.trim().is_empty()) {
+        return Ok((quantity_from_unit_expr(n, u)?, None));
+    }
+    if let Some(u) = infer_unit_from_field_suffix(field_name) {
+        return Ok((quantity_from_unit_expr(n, &u)?, None));
+    }
+    if field_indicates_mass(field_name)
+        || symbol_hint.is_some_and(field_indicates_mass)
+    {
+        return Ok((quantity_from_unit_expr(n, "kg")?, None));
+    }
+    // Never blindly default non-mass numeric fields to "kg"!
+    Ok((Quantity::scalar(n), Some(n)))
 }
 
 fn parse_cad_json(text: &str) -> Result<Vec<CadInputItem>, String> {
@@ -574,39 +931,48 @@ fn parse_cad_json(text: &str) -> Result<Vec<CadInputItem>, String> {
     match val {
         serde_json::Value::Array(arr) => {
             for (idx, elem) in arr.iter().enumerate() {
-                items.push(parse_cad_json_entry(elem, idx)?);
+                items.extend(parse_cad_json_entry(elem, idx)?);
             }
         }
         serde_json::Value::Object(map) => {
+            let explicit_unit = map
+                .get("unit")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             // Top-level scalar/string summary entries (e.g. `{ "total_mass": "6.8 kg", "parts": [...] }`)
             for (k, v) in &map {
                 let norm = normalize_key(k);
+                if matches!(norm.as_str(), "unit" | "units") {
+                    continue;
+                }
                 if matches!(norm.as_str(), "parts" | "cards" | "items" | "entries") {
                     if let Some(arr) = v.as_array() {
                         for (idx, elem) in arr.iter().enumerate() {
-                            items.push(parse_cad_json_entry(elem, idx)?);
+                            items.extend(parse_cad_json_entry(elem, idx)?);
                         }
                     }
                     continue;
                 }
                 if let Some(s) = v.as_str() {
-                    if let Ok(q) = parse_quantity_str(s, None) {
+                    if let Ok((q, unitless)) = parse_cad_string_or_unitless(s, explicit_unit, k) {
                         items.push(CadInputItem {
                             name: k.clone(),
+                            card_hint: None,
                             symbol_hint: Some(k.clone()),
                             quantity: q,
+                            raw_unitless_value: unitless,
                         });
                     }
                 } else if let Some(n) = v.as_f64() {
-                    let unit = map
-                        .get("unit")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("kg");
-                    let q = quantity_from_unit_expr(n, unit)?;
+                    let (q, unitless) =
+                        parse_cad_number_with_unit_policy(n, explicit_unit, k, Some(k))?;
                     items.push(CadInputItem {
                         name: k.clone(),
+                        card_hint: None,
                         symbol_hint: Some(k.clone()),
                         quantity: q,
+                        raw_unitless_value: unitless,
                     });
                 }
             }
@@ -622,7 +988,7 @@ fn parse_cad_json(text: &str) -> Result<Vec<CadInputItem>, String> {
     Ok(items)
 }
 
-fn parse_cad_json_entry(elem: &serde_json::Value, idx: usize) -> Result<CadInputItem, String> {
+fn parse_cad_json_entry(elem: &serde_json::Value, idx: usize) -> Result<Vec<CadInputItem>, String> {
     let obj = elem
         .as_object()
         .ok_or_else(|| format!("CAD JSON entry {idx} must be an object."))?;
@@ -649,94 +1015,220 @@ fn parse_cad_json_entry(elem: &serde_json::Value, idx: usize) -> Result<CadInput
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    let value_field = obj
-        .get("mass")
-        .or_else(|| obj.get("value"))
-        .or_else(|| obj.get("weight"))
-        .or_else(|| obj.get("measured"))
-        .ok_or_else(|| format!("CAD JSON entry '{name}' missing 'mass'/'value' field."))?;
+    // Collect metric fields (everything other than metadata keys)
+    let metric_fields: Vec<(&String, &serde_json::Value)> = obj
+        .iter()
+        .filter(|(k, _)| {
+            !matches!(
+                k.as_str(),
+                "card" | "part" | "name" | "component" | "symbol" | "unit"
+            )
+        })
+        .collect();
 
-    let quantity = match value_field {
-        serde_json::Value::String(s) => parse_quantity_str(s, unit_field)
-            .map_err(|e| format!("CAD JSON entry '{name}': {e}"))?,
-        serde_json::Value::Number(n) => {
-            let v = n
-                .as_f64()
-                .ok_or_else(|| format!("CAD JSON entry '{name}': non-finite numeric value."))?;
-            quantity_from_unit_expr(v, unit_field.unwrap_or("kg"))
-                .map_err(|e| format!("CAD JSON entry '{name}': {e}"))?
-        }
-        _ => {
-            return Err(format!(
-                "CAD JSON entry '{name}': 'mass'/'value' must be a string or number."
-            ))
+    if metric_fields.is_empty() {
+        return Err(format!(
+            "CAD JSON entry '{name}' missing 'mass'/'value' or metric field."
+        ));
+    }
+
+    let parse_field = |field_key: &str,
+                       val: &serde_json::Value,
+                       sym_h: Option<&str>|
+     -> Result<(Quantity, Option<f64>), String> {
+        match val {
+            serde_json::Value::String(s) => {
+                parse_cad_string_or_unitless(s, unit_field, field_key)
+                    .map_err(|e| format!("CAD JSON entry '{name}.{field_key}': {e}"))
+            }
+            serde_json::Value::Number(n) => {
+                let v = n.as_f64().ok_or_else(|| {
+                    format!("CAD JSON entry '{name}.{field_key}': non-finite numeric value.")
+                })?;
+                parse_cad_number_with_unit_policy(v, unit_field, field_key, sym_h)
+                    .map_err(|e| format!("CAD JSON entry '{name}.{field_key}': {e}"))
+            }
+            _ => Err(format!(
+                "CAD JSON entry '{name}.{field_key}': value must be a string or number."
+            )),
         }
     };
 
-    Ok(CadInputItem {
-        name,
-        symbol_hint,
-        quantity,
-    })
+    if metric_fields.len() == 1 {
+        let (field_key, value_field) = metric_fields[0];
+        let eff_sym = symbol_hint.clone().or_else(|| {
+            let norm = normalize_key(field_key);
+            if matches!(norm.as_str(), "mass" | "weight" | "value" | "measured") {
+                None
+            } else {
+                Some(field_key.clone())
+            }
+        });
+        let (quantity, raw_unitless_value) =
+            parse_field(field_key, value_field, eff_sym.as_deref())?;
+        return Ok(vec![CadInputItem {
+            name,
+            card_hint: None,
+            symbol_hint: eff_sym,
+            quantity,
+            raw_unitless_value,
+        }]);
+    }
+
+    let mut out = Vec::with_capacity(metric_fields.len());
+    for (field_key, value_field) in metric_fields {
+        if !matches!(
+            value_field,
+            serde_json::Value::Number(_) | serde_json::Value::String(_)
+        ) {
+            continue;
+        }
+        let (quantity, raw_unitless_value) =
+            parse_field(field_key, value_field, Some(field_key.as_str()))?;
+        out.push(CadInputItem {
+            name: format!("{name}.{field_key}"),
+            card_hint: Some(name.clone()),
+            symbol_hint: Some(field_key.clone()),
+            quantity,
+            raw_unitless_value,
+        });
+    }
+    if out.is_empty() {
+        return Err(format!(
+            "CAD JSON entry '{name}' contained no valid numeric or quantity fields."
+        ));
+    }
+    Ok(out)
+}
+
+fn resolve_cad_qty_against_target(
+    item: &CadInputItem,
+    target_unit: Option<&str>,
+    target_dim: Dimension,
+    target_abs: bool,
+) -> Option<Quantity> {
+    if let Some(raw_val) = item.raw_unitless_value {
+        if let Some(u) = target_unit.filter(|s| !s.trim().is_empty() && s.trim() != "1") {
+            if let Ok(q) = quantity_from_unit_expr(raw_val, u) {
+                if q.dimension.same(target_dim) {
+                    return Some(q);
+                }
+            }
+        }
+        if target_abs {
+            return Some(Quantity::from_celsius(raw_val));
+        }
+        return Some(Quantity::new(raw_val, target_dim));
+    }
+    if item.quantity.dimension.same(target_dim) {
+        Some(item.quantity)
+    } else {
+        None
+    }
 }
 
 fn match_cad_item_to_model(
     doc: &Document,
     snap: &manifold_protocol::EvaluatedSnapshot,
     item: &CadInputItem,
-) -> Option<(Quantity, String)> {
-    let target_norm = normalize_key(&item.name);
+) -> Option<(Quantity, String, Quantity)> {
+    let lookup_name = item.card_hint.as_deref().unwrap_or(&item.name);
+    let target_norm = normalize_key(lookup_name);
 
     // 1. Try matching a CompareMatrix system Rollup row (e.g. "Total mass" vs "total_mass")
-    for row in &snap.compare_matrix.rows {
-        if row.kind != CompareRowKind::Rollup {
-            continue;
-        }
-        let row_norm = normalize_key(&row.label);
-        let matches_label = row_norm == target_norm
-            || format!("total{row_norm}") == target_norm
-            || row_norm
-                .strip_prefix("total")
-                .is_some_and(|stripped| stripped == target_norm);
-        if !matches_label {
-            continue;
-        }
-        if let Some(cell) = row.cells.first() {
-            if let Some(si_val) = cell.value {
-                let row_dim = unit_dimension(&row.unit);
-                if row_dim.same(item.quantity.dimension) {
-                    return Some((
-                        Quantity::new(si_val, row_dim),
-                        cell.formatted.clone(),
-                    ));
+    if item.card_hint.is_none() {
+        for row in &snap.compare_matrix.rows {
+            if row.kind != CompareRowKind::Rollup {
+                continue;
+            }
+            let row_norm = normalize_key(&row.label);
+            let matches_label = row_norm == target_norm
+                || format!("total{row_norm}") == target_norm
+                || row_norm
+                    .strip_prefix("total")
+                    .is_some_and(|stripped| stripped == target_norm);
+            if !matches_label {
+                continue;
+            }
+            if let Some(cell) = row.cells.first() {
+                if let Some(si_val) = cell.value {
+                    let row_dim = unit_dimension(&row.unit);
+                    let row_abs = matches!(row.unit.trim(), "°C" | "degC" | "°F" | "degF");
+                    if let Some(cad_q) = resolve_cad_qty_against_target(
+                        item,
+                        Some(row.unit.as_str()),
+                        row_dim,
+                        row_abs,
+                    ) {
+                        return Some((
+                            Quantity::new(si_val, row_dim),
+                            cell.formatted.clone(),
+                            cad_q,
+                        ));
+                    }
                 }
             }
         }
     }
 
     // 2. Try matching a Card by exact ID, exact name (case-insensitive), or normalized name
-    let matched_card = doc.cards.get(&item.name).or_else(|| {
-        doc.cards
-            .values()
-            .find(|c| c.name.eq_ignore_ascii_case(&item.name))
-    }).or_else(|| {
-        doc.cards
-            .values()
-            .find(|c| normalize_key(&c.name) == target_norm || normalize_key(&c.id) == target_norm)
-    });
+    let matched_card = doc
+        .cards
+        .get(lookup_name)
+        .or_else(|| {
+            doc.cards
+                .values()
+                .find(|c| c.name.eq_ignore_ascii_case(lookup_name))
+        })
+        .or_else(|| {
+            doc.cards
+                .values()
+                .find(|c| normalize_key(&c.name) == target_norm || normalize_key(&c.id) == target_norm)
+        });
 
     if let Some(card) = matched_card {
         if let Some(card_eval) = snap.cards.get(&card.id) {
-            if let Some(found) =
-                pick_card_symbol_for_quantity(card, card_eval, item.quantity.dimension, item.symbol_hint.as_deref())
-            {
+            if let Some(found) = pick_card_symbol_for_cad_item(card, card_eval, item) {
                 return Some(found);
             }
         }
     }
 
+    // 2b. If no card matched and item has no card_hint, search all cards for a unique matching symbol name
+    if item.card_hint.is_none() {
+        let sym_target = item.symbol_hint.as_deref().unwrap_or(&item.name);
+        let sym_norm = normalize_key(sym_target);
+        let mut sym_matches = Vec::new();
+        for (cid, card) in &doc.cards {
+            if card.muted {
+                continue;
+            }
+            let Some(ce) = snap.cards.get(cid) else { continue };
+            for (sym_name, se) in &ce.symbols {
+                if sym_name.eq_ignore_ascii_case(sym_target) || normalize_key(sym_name) == sym_norm {
+                    if let Some((q, eval_unit)) = value_to_quantity_and_unit(&se.value) {
+                        let pref_u = card
+                            .model
+                            .as_ref()
+                            .and_then(|m| m.symbols.get(sym_name))
+                            .and_then(|meta| meta.unit.as_deref())
+                            .or(eval_unit);
+                        if let Some(cad_q) =
+                            resolve_cad_qty_against_target(item, pref_u, q.dimension, q.absolute)
+                        {
+                            sym_matches.push((q, se.formatted.clone(), cad_q));
+                        }
+                    }
+                }
+            }
+        }
+        if sym_matches.len() == 1 {
+            return sym_matches.into_iter().next();
+        }
+    }
+
     // 3. Fallback: if target starts with "total" and there is a unique rollup with matching dimension
-    if target_norm.starts_with("total") {
+    if item.card_hint.is_none() && target_norm.starts_with("total") {
         let mut dim_matches = Vec::new();
         for row in &snap.compare_matrix.rows {
             if row.kind != CompareRowKind::Rollup {
@@ -745,8 +1237,18 @@ fn match_cad_item_to_model(
             if let Some(cell) = row.cells.first() {
                 if let Some(si_val) = cell.value {
                     let row_dim = unit_dimension(&row.unit);
-                    if row_dim.same(item.quantity.dimension) {
-                        dim_matches.push((Quantity::new(si_val, row_dim), cell.formatted.clone()));
+                    let row_abs = matches!(row.unit.trim(), "°C" | "degC" | "°F" | "degF");
+                    if let Some(cad_q) = resolve_cad_qty_against_target(
+                        item,
+                        Some(row.unit.as_str()),
+                        row_dim,
+                        row_abs,
+                    ) {
+                        dim_matches.push((
+                            Quantity::new(si_val, row_dim),
+                            cell.formatted.clone(),
+                            cad_q,
+                        ));
                     }
                 }
             }
@@ -779,39 +1281,66 @@ fn match_cad_item_to_model(
             }
         }
         if let Some(total_q) = sum_acc {
-            return Some((total_q, display(total_q, None)));
+            return Some((total_q, display(total_q, None), item.quantity));
         }
     }
 
     None
 }
 
-fn pick_card_symbol_for_quantity(
+fn pick_card_symbol_for_cad_item(
     card: &Card,
     card_eval: &manifold_protocol::CardEval,
-    target_dim: Dimension,
-    symbol_hint: Option<&str>,
-) -> Option<(Quantity, String)> {
-    // Direct symbol hint match first
-    if let Some(hint) = symbol_hint {
-        if let Some(se) = card_eval.symbols.get(hint) {
-            if let Some(q) = value_to_quantity(&se.value) {
-                if q.dimension.same(target_dim) {
-                    return Some((q, se.formatted.clone()));
+    item: &CadInputItem,
+) -> Option<(Quantity, String, Quantity)> {
+    // Direct symbol hint match first (exact, case-insensitive, or normalized e.g. CG_X == cg_x)
+    if let Some(hint) = item.symbol_hint.as_deref() {
+        let hint_norm = normalize_key(hint);
+        let matched = card_eval.symbols.get_key_value(hint).or_else(|| {
+            card_eval
+                .symbols
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(hint) || normalize_key(k) == hint_norm)
+        });
+        if let Some((sym_name, se)) = matched {
+            if let Some((q, eval_unit)) = value_to_quantity_and_unit(&se.value) {
+                let pref_u = card
+                    .model
+                    .as_ref()
+                    .and_then(|m| m.symbols.get(sym_name))
+                    .and_then(|meta| meta.unit.as_deref())
+                    .or(eval_unit);
+                if let Some(cad_q) =
+                    resolve_cad_qty_against_target(item, pref_u, q.dimension, q.absolute)
+                {
+                    return Some((q, se.formatted.clone(), cad_q));
                 }
             }
+        }
+        // If an explicit symbol hint was provided (e.g. CG_Z) and didn't match on this card,
+        // don't fall back to an unrelated symbol on the card!
+        if item.card_hint.is_some() {
+            return None;
         }
     }
 
     // Prefer symbols on this card with matching dimension & explicit rollup metadata
-    let mut fallback: Option<(Quantity, String)> = None;
+    let mut fallback: Option<(Quantity, String, Quantity)> = None;
     for (sym_name, se) in &card_eval.symbols {
-        let Some(q) = value_to_quantity(&se.value) else {
+        let Some((q, eval_unit)) = value_to_quantity_and_unit(&se.value) else {
             continue;
         };
-        if !q.dimension.same(target_dim) {
+        let pref_u = card
+            .model
+            .as_ref()
+            .and_then(|m| m.symbols.get(sym_name))
+            .and_then(|meta| meta.unit.as_deref())
+            .or(eval_unit);
+        let Some(cad_q) =
+            resolve_cad_qty_against_target(item, pref_u, q.dimension, q.absolute)
+        else {
             continue;
-        }
+        };
         let has_rollup = card
             .model
             .as_ref()
@@ -819,39 +1348,49 @@ fn pick_card_symbol_for_quantity(
             .and_then(|meta| meta.rollup)
             .is_some();
         if has_rollup {
-            return Some((q, se.formatted.clone()));
+            return Some((q, se.formatted.clone(), cad_q));
         }
         if fallback.is_none() {
-            fallback = Some((q, se.formatted.clone()));
+            fallback = Some((q, se.formatted.clone(), cad_q));
         }
     }
 
     fallback
 }
 
-fn value_to_quantity(val: &Value) -> Option<Quantity> {
+fn value_to_quantity_and_unit(val: &Value) -> Option<(Quantity, Option<&str>)> {
     match val {
         Value::Scalar {
             value,
             unit,
             absolute,
-        } => Some(Quantity {
-            value: *value,
-            dimension: unit_dimension(unit),
-            absolute: *absolute,
-        }),
+        } => Some((
+            Quantity {
+                value: *value,
+                dimension: unit_dimension(unit),
+                absolute: *absolute,
+            },
+            Some(unit.as_str()),
+        )),
         Value::Ensemble {
             nominal,
             unit,
             absolute,
             ..
-        } => Some(Quantity {
-            value: *nominal,
-            dimension: unit_dimension(unit),
-            absolute: *absolute,
-        }),
+        } => Some((
+            Quantity {
+                value: *nominal,
+                dimension: unit_dimension(unit),
+                absolute: *absolute,
+            },
+            Some(unit.as_str()),
+        )),
         _ => None,
     }
+}
+
+fn value_to_quantity(val: &Value) -> Option<Quantity> {
+    value_to_quantity_and_unit(val).map(|(q, _)| q)
 }
 
 fn unit_dimension(unit: &str) -> Dimension {
@@ -1128,7 +1667,38 @@ fn topo_order_cards(
 // Shared parsing & layout helpers
 // ---------------------------------------------------------------------------
 
+fn detect_csv_delimiter(text: &str) -> char {
+    let first_line = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    let mut in_quotes = false;
+    let mut commas = 0usize;
+    let mut semis = 0usize;
+    let mut tabs = 0usize;
+    for ch in first_line.chars() {
+        if ch == '"' {
+            in_quotes = !in_quotes;
+        } else if !in_quotes {
+            match ch {
+                ',' => commas += 1,
+                ';' => semis += 1,
+                '\t' => tabs += 1,
+                _ => {}
+            }
+        }
+    }
+    if tabs > 0 && tabs >= commas && tabs >= semis {
+        '\t'
+    } else if semis > 0 && semis >= commas {
+        ';'
+    } else {
+        ','
+    }
+}
+
 fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    let delim = detect_csv_delimiter(text);
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut field = String::new();
@@ -1147,27 +1717,21 @@ fn parse_csv(text: &str) -> Vec<Vec<String>> {
             } else {
                 field.push(ch);
             }
-        } else {
-            match ch {
-                '"' if field.is_empty() => {
-                    in_quotes = true;
-                }
-                ',' => {
-                    row.push(std::mem::take(&mut field));
-                }
-                '\r' => {
-                    if chars.peek() == Some(&'\n') {
-                        chars.next();
-                    }
-                    row.push(std::mem::take(&mut field));
-                    rows.push(std::mem::take(&mut row));
-                }
-                '\n' => {
-                    row.push(std::mem::take(&mut field));
-                    rows.push(std::mem::take(&mut row));
-                }
-                other => field.push(other),
+        } else if ch == '"' && field.is_empty() {
+            in_quotes = true;
+        } else if ch == delim {
+            row.push(std::mem::take(&mut field));
+        } else if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
             }
+            row.push(std::mem::take(&mut field));
+            rows.push(std::mem::take(&mut row));
+        } else if ch == '\n' {
+            row.push(std::mem::take(&mut field));
+            rows.push(std::mem::take(&mut row));
+        } else {
+            field.push(ch);
         }
     }
 
@@ -1206,20 +1770,71 @@ fn normalize_key(s: &str) -> String {
         .collect()
 }
 
+/// Normalize US (`1,234.56`) and unambiguous European (`1.234,56`, `1,25`, `0,125`) decimal strings.
+fn normalize_number_str(raw: &str) -> String {
+    let trimmed = raw.trim();
+    // Split optional scientific notation exponent so we only normalize mantissa
+    let (mantissa, exponent) = match trimmed.find(['e', 'E']) {
+        Some(pos) => (&trimmed[..pos], &trimmed[pos..]),
+        None => (trimmed, ""),
+    };
+
+    let has_comma = mantissa.contains(',');
+    let has_dot = mantissa.contains('.');
+
+    let norm_mantissa = match (has_comma, has_dot) {
+        (false, _) => mantissa.to_string(),
+        (true, true) => {
+            let last_comma = mantissa.rfind(',').unwrap();
+            let last_dot = mantissa.rfind('.').unwrap();
+            if last_comma > last_dot {
+                // European: 1.234,56
+                mantissa.replace('.', "").replace(',', ".")
+            } else {
+                // US: 1,234.56
+                mantissa.replace(',', "")
+            }
+        }
+        (true, false) => {
+            if mantissa.matches(',').count() > 1 {
+                // Multiple commas -> thousands separators (e.g. 1,234,567)
+                mantissa.replace(',', "")
+            } else {
+                let (int_raw, frac_part) = mantissa.split_once(',').unwrap();
+                let int_digits = int_raw.trim_start_matches(['+', '-']);
+                // Unambiguous European decimal comma when:
+                // - fractional part length != 3 (e.g. 1,25 or 0,5 or 3,1415), OR
+                // - integer part is "0" / empty (e.g. 0,125), OR
+                // - integer part has > 3 digits (e.g. 1234,500)
+                let is_euro_decimal = !frac_part.is_empty()
+                    && frac_part.chars().all(|c| c.is_ascii_digit())
+                    && (frac_part.len() != 3 || int_digits.is_empty() || int_digits == "0" || int_digits.len() > 3);
+                if is_euro_decimal {
+                    mantissa.replace(',', ".")
+                } else {
+                    mantissa.replace(',', "")
+                }
+            }
+        }
+    };
+
+    format!("{norm_mantissa}{exponent}")
+}
+
 fn parse_number(raw: &str) -> Option<f64> {
-    let cleaned = raw.trim().replace(',', "");
+    let cleaned = normalize_number_str(raw);
     cleaned.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 fn parse_currency_or_number(raw: &str) -> Option<f64> {
-    let stripped = raw
-        .trim()
-        .trim_start_matches(['$', '€', '£', '¥'])
-        .trim()
-        .trim_end_matches("USD")
-        .trim_end_matches("usd")
-        .trim();
-    parse_number(stripped)
+    let mut s = raw.trim();
+    s = s.trim_start_matches(['$', '€', '£', '¥']).trim();
+    for suffix in ["USD", "usd", "EUR", "eur", "GBP", "gbp", "€", "$", "£"] {
+        if let Some(stripped) = s.strip_suffix(suffix) {
+            s = stripped.trim();
+        }
+    }
+    parse_number(s)
 }
 
 fn parse_quantity_str(raw: &str, default_unit: Option<&str>) -> Result<Quantity, String> {
@@ -1228,22 +1843,24 @@ fn parse_quantity_str(raw: &str, default_unit: Option<&str>) -> Result<Quantity,
         return Err("empty quantity".to_string());
     }
 
-    // Split leading numeric literal (optional sign, digits, decimal, exponent) from trailing unit
+    // Split leading numeric literal (optional sign, digits, decimal/thousands separators, exponent) from trailing unit
     let bytes = trimmed.as_bytes();
     let mut i = 0;
     if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
         i += 1;
     }
     let mut saw_digit = false;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        saw_digit = true;
-        i += 1;
-    }
-    if i < bytes.len() && bytes[i] == b'.' {
-        i += 1;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
             saw_digit = true;
             i += 1;
+        } else if (bytes[i] == b'.' || bytes[i] == b',')
+            && i + 1 < bytes.len()
+            && bytes[i + 1].is_ascii_digit()
+        {
+            i += 1;
+        } else {
+            break;
         }
     }
     if saw_digit && i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
@@ -1265,7 +1882,8 @@ fn parse_quantity_str(raw: &str, default_unit: Option<&str>) -> Result<Quantity,
         return Err(format!("could not parse numeric value in '{trimmed}'"));
     }
 
-    let num: f64 = trimmed[..i]
+    let num_str = normalize_number_str(&trimmed[..i]);
+    let num: f64 = num_str
         .parse()
         .map_err(|_| format!("invalid number '{}'", &trimmed[..i]))?;
     let unit_part = trimmed[i..].trim();
@@ -1782,5 +2400,86 @@ mod tests {
             panic!("expected scalar y on stamped Load card");
         };
         assert!((y_w - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bom_import_handles_semicolon_tsv_euro_decimals_extended_cost_power_and_current() {
+        // Semicolon-delimited European BOM with Ext_Cost (must NOT be multiplied by qty again!),
+        // Power (mW), Current (mA), and European decimal commas
+        let mut eng = GraphEngine::new("bom-euro-test");
+        let semi_csv = concat!(
+            "Reference;Qty;Ext_Cost;Mass (g);Power (mW);Current (mA)\n",
+            "\"R1, R2\";4;\"€2,40\";\"0,5\";250;10\n",
+            "U1;1;\"€12,50\";\"4,25\";\"1,5 W\";500\n"
+        );
+        let report = import_bom_csv(&mut eng, semi_csv, "Euro Board").unwrap();
+        assert_eq!(report.rows, 2);
+        assert!((report.total_qty - 5.0).abs() < 1e-9);
+        // Ext_Cost already includes qty: 2.40 + 12.50 = 14.90 (NOT 4*2.40 + 12.50 = 22.10!)
+        assert!((report.total_cost.unwrap() - 14.90).abs() < 1e-9, "got {:?}", report.total_cost);
+        // Mass: 4 * 0.5 g + 1 * 4.25 g = 6.25 g = 0.00625 kg
+        assert!((report.total_mass_kg.unwrap() - 0.00625).abs() < 1e-9);
+        // Power: 4 * 250 mW + 1 * 1.5 W = 1.0 + 1.5 = 2.5 W
+        assert!((report.total_power_w.unwrap() - 2.5).abs() < 1e-9);
+        // Current: 4 * 10 mA + 1 * 500 mA = 540 mA = 0.54 A
+        assert!((report.total_current_a.unwrap() - 0.54).abs() < 1e-9);
+
+        // TSV BOM with Subtotal column (also extended cost)
+        let tsv = "Part\tQuantity\tSubtotal\tPower_W\nLED1\t3\t6.00\t0.5\nMCU\t1\t9.50\t1.2\n";
+        let report_tsv = import_bom_csv(&mut eng, tsv, "TSV Board").unwrap();
+        assert!((report_tsv.total_cost.unwrap() - 15.50).abs() < 1e-9);
+        assert!((report_tsv.total_power_w.unwrap() - 2.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cad_import_respects_non_mass_units_multi_col_csv_and_drift_threshold() {
+        let mut eng = GraphEngine::new("cad-multi-test");
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: None,
+            commands: vec![Command::AddCard {
+                alias: None,
+                card: make_equation_card(
+                    "c-batt",
+                    "Battery Pack",
+                    0.0,
+                    0.0,
+                    vec![
+                        "mass = 4.0 kg",
+                        "cg_x = 0.10 m",
+                        "cg_y = 0.05 m",
+                        "cg_z = 0.20 m",
+                    ],
+                    BTreeMap::new(),
+                ),
+            }],
+        })
+        .unwrap();
+
+        // 1. CAD JSON numeric field without explicit unit on non-mass symbol must NOT default to "kg"!
+        let json_unitless = r#"[
+            { "card": "Battery Pack", "symbol": "cg_x", "value": 0.11 },
+            { "card": "Ghost", "symbol": "ratio", "value": 2.5 }
+        ]"#;
+        let rep_json = import_cad_summary(&eng, json_unitless, CadFormat::Json).unwrap();
+        assert_eq!(rep_json.entries.len(), 2);
+        assert!(rep_json.entries[0].matched, "cg_x should match meters, not kg: {rep_json:?}");
+        assert!((rep_json.entries[0].delta_pct.unwrap() - 10.0).abs() < 1e-6);
+        assert!(!rep_json.entries[0].cad_formatted.contains("kg"));
+        assert!(!rep_json.entries[1].matched);
+        assert!(!rep_json.entries[1].cad_formatted.contains("kg"));
+
+        // 2. Multi-column CAD CSV (Mass + CG_X + CG_Y + CG_Z on same row)
+        let multi_csv = concat!(
+            "Part,Material,Mass (kg),CG_X (mm),CG_Y (mm),CG_Z (mm)\n",
+            "Battery Pack,Al 6061,4.2,100,55,200\n"
+        );
+        let rep_csv = import_cad_summary(&eng, multi_csv, CadFormat::Csv).unwrap();
+        assert_eq!(rep_csv.entries.len(), 4, "expected 4 metric entries: {rep_csv:?}");
+        assert!(rep_csv.entries.iter().all(|e| e.matched));
+        // Mass: 4.2 vs 4.0 = +5%, CG_X: 100mm vs 0.10m = 0%, CG_Y: 55mm vs 0.05m = +10%, CG_Z: 200mm vs 0.20m = 0%
+        assert!((rep_csv.max_drift_pct - 10.0).abs() < 1e-6);
+        assert!(cad_drift_exceeds_threshold(&rep_csv, 5.0));
+        assert!(!cad_drift_exceeds_threshold(&rep_csv, 10.5));
     }
 }

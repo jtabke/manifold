@@ -3,10 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use manifold_protocol::{
-    CaseStatus, Command, CommandBatch, Document, LinkAnchor, LinkKind, ModelLayer, ProposalDiff,
-    Rect, RevId, SemanticChange, TabFidelity,
+    Card, CaseStatus, Command, CommandBatch, Document, Link, LinkAnchor, LinkKind, ModelLayer,
+    ProposalDiff, Rect, RevId, SemanticChange, Tab, TabFidelity, ViewKind, VisualLayer,
 };
-use manifold_units::parse_unit_expression;
+use manifold_units::{is_known_unit, parse_unit_expression};
 
 use crate::{ApplyResult, GraphError};
 
@@ -32,7 +32,7 @@ pub fn execute_batch(
             Command::AddCard { card, alias } => {
                 let mut c = card.clone();
                 if c.id.trim().is_empty() {
-                    c.id = gen_id("c", next_seq, |id| doc.cards.contains_key(id));
+                    c.id = gen_id("c", next_seq, |id| card_id_taken(&doc, id));
                 }
                 if doc.cards.contains_key(&c.id) {
                     return Err(GraphError::DuplicateCard(c.id));
@@ -68,7 +68,6 @@ pub fn execute_batch(
                     };
                     validate_rect(&id, next_rect)?;
                     card.bounds = next_rect;
-                    card.revision = next_rev;
                     geometry_changed = true;
                 }
             }
@@ -82,6 +81,7 @@ pub fn execute_batch(
                     .cards
                     .get_mut(&id)
                     .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let mut content_changed = false;
                 if let Some(name) = &patch.name {
                     card.name = name.clone();
                 }
@@ -97,7 +97,18 @@ pub fn execute_batch(
                     geometry_changed = true;
                 }
                 if let Some(visual_patch) = &patch.visual {
-                    card.visual = visual_patch.clone();
+                    if card.visual != *visual_patch {
+                        let is_visual_asset = |v: &Option<VisualLayer>| {
+                            matches!(
+                                v,
+                                Some(VisualLayer::Media { .. } | VisualLayer::Crop { .. })
+                            )
+                        };
+                        if is_visual_asset(&card.visual) || is_visual_asset(visual_patch) {
+                            content_changed = true;
+                        }
+                        card.visual = visual_patch.clone();
+                    }
                 }
                 if let Some(model_patch) = &patch.model {
                     let mut next_model = model_patch.clone();
@@ -105,12 +116,20 @@ pub fn execute_batch(
                         resolve_model_aliases(m, &aliases)?;
                         validate_model(&id, m)?;
                     }
+                    if card.model != next_model {
+                        content_changed = true;
+                    }
                     card.model = next_model;
                 }
                 if let Some(data_patch) = &patch.data {
+                    if card.data != *data_patch {
+                        content_changed = true;
+                    }
                     card.data = data_patch.clone();
                 }
-                card.revision = next_rev;
+                if content_changed {
+                    card.revision = next_rev;
+                }
             }
             Command::DeleteCards { card_ids } => {
                 let mut to_remove = HashSet::new();
@@ -124,13 +143,15 @@ pub fn execute_batch(
                 for id in &to_remove {
                     doc.cards.remove(id);
                 }
-                // Unparent children of deleted cards
+                // Unparent children, detach dangling TabFidelity::Linked pointers & Crop refs
                 for card in doc.cards.values_mut() {
                     if let Some(pid) = &card.parent_id {
                         if to_remove.contains(pid) {
                             card.parent_id = None;
-                            card.revision = next_rev;
                         }
+                    }
+                    if detach_deleted_card_refs(card, &to_remove) {
+                        card.revision = next_rev;
                     }
                 }
                 // Auto-clean incident links
@@ -143,6 +164,22 @@ pub fn execute_batch(
                     case.tab_selections.retain(|cid, _| !to_remove.contains(cid));
                     case.muted_cards.retain(|cid| !to_remove.contains(cid));
                     case.active_counts.retain(|cid, _| !to_remove.contains(cid));
+                    case.overrides.retain(|k, _| {
+                        k.split_once('.')
+                            .is_none_or(|(cid, _)| !to_remove.contains(cid))
+                    });
+                    for added_card in &mut case.added_cards {
+                        if let Some(pid) = &added_card.parent_id {
+                            if to_remove.contains(pid) {
+                                added_card.parent_id = None;
+                            }
+                        }
+                        detach_deleted_card_refs(added_card, &to_remove);
+                    }
+                    case.added_links.retain(|link| {
+                        !to_remove.contains(link.from.card_id())
+                            && !to_remove.contains(link.to.card_id())
+                    });
                 }
                 geometry_changed = true;
             }
@@ -299,7 +336,6 @@ pub fn execute_batch(
                     .get_mut(&id)
                     .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
                 card.tags = tags.clone();
-                card.revision = next_rev;
             }
             Command::SetPlanes { card_id, planes } => {
                 let id = resolve_alias(card_id, &aliases)?;
@@ -308,7 +344,6 @@ pub fn execute_batch(
                     .get_mut(&id)
                     .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
                 card.planes = *planes;
-                card.revision = next_rev;
             }
             Command::SetCount {
                 card_id,
@@ -341,7 +376,7 @@ pub fn execute_batch(
             Command::AddLink { link, alias } => {
                 let mut l = link.clone();
                 if l.id.trim().is_empty() {
-                    l.id = gen_id("l", next_seq, |cand| doc.links.contains_key(cand));
+                    l.id = gen_id("l", next_seq, |cand| link_id_taken(&doc, cand));
                 }
                 if doc.links.contains_key(&l.id) {
                     return Err(GraphError::DuplicateLink(l.id));
@@ -393,14 +428,22 @@ pub fn execute_batch(
             }
             Command::UpsertCase { case } => {
                 let mut c = case.clone();
-                for (sym, expr) in &c.overrides {
+                let mut resolved_overrides = BTreeMap::new();
+                for (sym, expr) in c.overrides {
                     if expr.contains(['=', '<', '>', '≤', '≥']) {
                         return Err(GraphError::InvalidCase(format!(
                             "Case override for {sym} must be a value expression without relation operators."
                         )));
                     }
+                    let resolved_key = if let Some((cid, s)) = sym.split_once('.') {
+                        format!("{}.{s}", resolve_alias(cid, &aliases)?)
+                    } else {
+                        sym
+                    };
+                    resolved_overrides.insert(resolved_key, expr);
                 }
-                // Resolve aliases in tab_selections, muted_cards, active_counts
+                c.overrides = resolved_overrides;
+                // Resolve aliases in tab_selections, muted_cards, active_counts, added_links
                 let mut resolved_tabs = BTreeMap::new();
                 for (cid, tid) in c.tab_selections {
                     resolved_tabs.insert(resolve_alias(&cid, &aliases)?, tid);
@@ -416,6 +459,11 @@ pub fn execute_batch(
                     resolved_counts.insert(resolve_alias(&cid, &aliases)?, cnt);
                 }
                 c.active_counts = resolved_counts;
+                for added_link in &mut c.added_links {
+                    resolve_anchor_alias(&mut added_link.from, &aliases)?;
+                    resolve_anchor_alias(&mut added_link.to, &aliases)?;
+                }
+                c.added_links = dedup_links(c.added_links);
 
                 if let Some(existing) = doc.cases.iter_mut().find(|x| x.id == c.id) {
                     *existing = c;
@@ -462,12 +510,69 @@ pub fn execute_batch(
                 }
                 for added_card in &case.added_cards {
                     let mut c = added_card.clone();
+                    if c.id.trim().is_empty() {
+                        c.id = gen_id("c", next_seq, |id| card_id_taken(&doc, id));
+                    }
                     c.revision = next_rev;
                     doc.cards.insert(c.id.clone(), c);
                     geometry_changed = true;
                 }
                 for added_link in &case.added_links {
-                    doc.links.insert(added_link.id.clone(), added_link.clone());
+                    let mut l = added_link.clone();
+                    if !doc.cards.contains_key(l.from.card_id())
+                        || !doc.cards.contains_key(l.to.card_id())
+                    {
+                        continue;
+                    }
+                    let already_exists = doc.links.values().any(|existing| {
+                        existing.from == l.from
+                            && existing.to == l.to
+                            && existing.kind == l.kind
+                    });
+                    if already_exists {
+                        continue;
+                    }
+                    if l.id.trim().is_empty() || doc.links.contains_key(&l.id) {
+                        l.id = gen_id("l", next_seq, |cand| link_id_taken(&doc, cand));
+                    }
+                    doc.links.insert(l.id.clone(), l);
+                }
+                // Persist Case.overrides into target cards' active tab equations:
+                // Pass 1: global overrides (`"<sym>"`), applied to cards referencing or assigning `<sym>`.
+                for (key, expr) in &case.overrides {
+                    if key.contains('.') {
+                        continue;
+                    }
+                    for card in doc.cards.values_mut() {
+                        let Some(model) = &mut card.model else {
+                            continue;
+                        };
+                        let Some(tab) = active_tab_mut(model) else {
+                            continue;
+                        };
+                        let touches_sym = tab
+                            .lines
+                            .iter()
+                            .any(|line| line_mentions_ident(line, key));
+                        if touches_sym {
+                            apply_override_to_lines(&mut tab.lines, key, expr);
+                            card.revision = next_rev;
+                        }
+                    }
+                }
+                // Pass 2: card-scoped overrides (`"<card_id>.<sym>"`), taking precedence over global ones.
+                for (key, expr) in &case.overrides {
+                    let Some((cid, sym)) = key.split_once('.') else {
+                        continue;
+                    };
+                    if let Some(card) = doc.cards.get_mut(cid) {
+                        if let Some(model) = &mut card.model {
+                            if let Some(tab) = active_tab_mut(model) {
+                                apply_override_to_lines(&mut tab.lines, sym, expr);
+                                card.revision = next_rev;
+                            }
+                        }
+                    }
                 }
                 if let Some(existing) = doc.cases.iter_mut().find(|c| c.id == *case_id) {
                     existing.status = CaseStatus::Adopted;
@@ -496,7 +601,6 @@ pub fn execute_batch(
                     .get_mut(&id)
                     .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
                 card.markup.extend(strokes.iter().cloned());
-                card.revision = next_rev;
             }
             Command::ClearMarkup { card_id } => {
                 let id = resolve_alias(card_id, &aliases)?;
@@ -505,7 +609,6 @@ pub fn execute_batch(
                     .get_mut(&id)
                     .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
                 card.markup.clear();
-                card.revision = next_rev;
             }
             Command::SetCardData { card_id, data } => {
                 let id = resolve_alias(card_id, &aliases)?;
@@ -526,6 +629,216 @@ pub fn execute_batch(
                 card.data = data.clone();
                 card.revision = next_rev;
             }
+            Command::SetIterative { card_id, iterative } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
+                    card_id: id.clone(),
+                    reason: "Card has no model layer.".to_string(),
+                })?;
+                model.iterative = *iterative;
+                card.revision = next_rev;
+            }
+            Command::RenameSymbol {
+                card_id,
+                old_name,
+                new_name,
+            } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let old_sym = old_name.trim();
+                let new_sym = new_name.trim();
+                if !is_valid_ident(old_sym) {
+                    return Err(GraphError::InvalidModel {
+                        card_id: id,
+                        reason: format!("Invalid source symbol name '{old_name}'."),
+                    });
+                }
+                if !is_valid_ident(new_sym) {
+                    return Err(GraphError::InvalidModel {
+                        card_id: id,
+                        reason: format!("Invalid target symbol name '{new_name}'."),
+                    });
+                }
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                let model = card.model.as_mut().ok_or_else(|| GraphError::InvalidModel {
+                    card_id: id.clone(),
+                    reason: "Card has no model layer.".to_string(),
+                })?;
+                if old_sym != new_sym {
+                    let collides = model.tabs.iter().any(|tab| {
+                        tab.lines.iter().any(|line| {
+                            let (code, _) = split_code_and_comment(line);
+                            match_assignment(code).is_some_and(|(_, lhs, _, _)| lhs == new_sym)
+                        })
+                    });
+                    if collides {
+                        return Err(GraphError::InvalidModel {
+                            card_id: id,
+                            reason: format!(
+                                "Symbol '{new_sym}' is already defined on this card."
+                            ),
+                        });
+                    }
+                    for tab in &mut model.tabs {
+                        for line in &mut tab.lines {
+                            *line = rename_symbol_in_line(line, old_sym, new_sym);
+                        }
+                    }
+                    if let Some(meta) = model.symbols.remove(old_sym) {
+                        model.symbols.insert(new_sym.to_string(), meta);
+                    }
+                    card.revision = next_rev;
+
+                    // Cascade to LinkAnchor::Symbol on document links & case added_links
+                    for link in doc.links.values_mut() {
+                        rename_symbol_in_link(link, &id, old_sym, new_sym);
+                    }
+                    let old_scoped = format!("{id}.{old_sym}");
+                    let new_scoped = format!("{id}.{new_sym}");
+                    for case in &mut doc.cases {
+                        if let Some(expr) = case.overrides.remove(&old_scoped) {
+                            case.overrides.insert(new_scoped.clone(), expr);
+                        }
+                        for link in &mut case.added_links {
+                            rename_symbol_in_link(link, &id, old_sym, new_sym);
+                        }
+                        for added_card in &mut case.added_cards {
+                            rename_symbol_in_view(
+                                added_card,
+                                &id,
+                                old_sym,
+                                new_sym,
+                                &old_scoped,
+                                &new_scoped,
+                            );
+                        }
+                    }
+                    // Cascade to VisualLayer::View (FeasibleMap2D / Plot) across all cards
+                    for other_card in doc.cards.values_mut() {
+                        rename_symbol_in_view(
+                            other_card,
+                            &id,
+                            old_sym,
+                            new_sym,
+                            &old_scoped,
+                            &new_scoped,
+                        );
+                    }
+                }
+            }
+            Command::UpdateLink {
+                link_id,
+                kind,
+                from,
+                to,
+                bus_op,
+                pinned_revision,
+            } => {
+                let id = resolve_alias(link_id, &aliases)?;
+                let mut updated = doc
+                    .links
+                    .get(&id)
+                    .cloned()
+                    .ok_or_else(|| GraphError::LinkNotFound(id.clone()))?;
+                if let Some(new_from) = from {
+                    let mut anchor = new_from.clone();
+                    resolve_anchor_alias(&mut anchor, &aliases)?;
+                    if !doc.cards.contains_key(anchor.card_id()) {
+                        return Err(GraphError::CardNotFound(anchor.card_id().to_string()));
+                    }
+                    updated.from = anchor;
+                }
+                if let Some(new_to) = to {
+                    let mut anchor = new_to.clone();
+                    resolve_anchor_alias(&mut anchor, &aliases)?;
+                    if !doc.cards.contains_key(anchor.card_id()) {
+                        return Err(GraphError::CardNotFound(anchor.card_id().to_string()));
+                    }
+                    updated.to = anchor;
+                }
+                if let Some(new_kind) = kind {
+                    let mut k = new_kind.clone();
+                    if let LinkKind::Provenance {
+                        ref mut pinned_revision,
+                        ..
+                    } = k
+                    {
+                        if *pinned_revision == 0 {
+                            *pinned_revision = doc.cards[updated.from.card_id()].revision;
+                        }
+                    }
+                    updated.kind = k;
+                }
+                if matches!(updated.kind, LinkKind::Flow { .. })
+                    && updated.from.card_id() == updated.to.card_id()
+                {
+                    return Err(GraphError::InvalidLink(
+                        "Self-loop flow link on the same card is not allowed.".to_string(),
+                    ));
+                }
+                if let Some(opt_rev) = pinned_revision {
+                    match &mut updated.kind {
+                        LinkKind::Provenance {
+                            pinned_revision: pr,
+                            ..
+                        } => {
+                            *pr = match opt_rev {
+                                Some(r) if *r > 0 => *r,
+                                _ => doc.cards[updated.from.card_id()].revision,
+                            };
+                        }
+                        LinkKind::Flow { .. } => {
+                            return Err(GraphError::InvalidLink(
+                                "Cannot set pinned_revision on a Flow link.".to_string(),
+                            ));
+                        }
+                    }
+                }
+                if let Some(op) = bus_op {
+                    match &updated.to {
+                        LinkAnchor::Symbol { card_id, symbol } => {
+                            let target_card = doc
+                                .cards
+                                .get_mut(card_id)
+                                .ok_or_else(|| GraphError::CardNotFound(card_id.clone()))?;
+                            let model = target_card.model.as_mut().ok_or_else(|| {
+                                GraphError::InvalidModel {
+                                    card_id: card_id.clone(),
+                                    reason: "Target card has no model layer.".to_string(),
+                                }
+                            })?;
+                            model.symbols.entry(symbol.clone()).or_default().bus_op = Some(*op);
+                            target_card.revision = next_rev;
+                        }
+                        _ => {
+                            return Err(GraphError::InvalidLink(
+                                "Cannot set bus_op on a link whose target is not a Symbol anchor."
+                                    .to_string(),
+                            ));
+                        }
+                    }
+                }
+                doc.links.insert(id, updated);
+            }
+            Command::RenameDocument { id } => {
+                let trimmed = id.trim();
+                if trimmed.is_empty()
+                    || trimmed.len() > 256
+                    || trimmed.chars().any(char::is_control)
+                {
+                    return Err(GraphError::InvalidDocument(
+                        "Document id must be non-empty (<= 256 chars) with no control characters."
+                            .to_string(),
+                    ));
+                }
+                doc.id = trimmed.to_string();
+            }
         }
     }
 
@@ -542,6 +855,15 @@ pub fn execute_batch(
     ))
 }
 
+fn active_tab_mut(model: &mut ModelLayer) -> Option<&mut Tab> {
+    let idx = model
+        .tabs
+        .iter()
+        .position(|t| t.id == model.active_tab)
+        .unwrap_or(0);
+    model.tabs.get_mut(idx)
+}
+
 fn gen_id<F>(prefix: &str, seq: &mut u64, exists: F) -> String
 where
     F: Fn(&str) -> bool,
@@ -552,6 +874,446 @@ where
         if !exists(&cand) {
             return cand;
         }
+    }
+}
+
+fn card_id_taken(doc: &Document, id: &str) -> bool {
+    doc.cards.contains_key(id)
+        || doc
+            .cases
+            .iter()
+            .any(|case| case.added_cards.iter().any(|c| c.id == id))
+}
+
+fn link_id_taken(doc: &Document, id: &str) -> bool {
+    doc.links.contains_key(id)
+        || doc
+            .cases
+            .iter()
+            .any(|case| case.added_links.iter().any(|l| l.id == id))
+}
+
+fn dedup_links(links: Vec<Link>) -> Vec<Link> {
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut out: Vec<Link> = Vec::with_capacity(links.len());
+    for link in links {
+        if !link.id.is_empty() && !seen_ids.insert(link.id.clone()) {
+            continue;
+        }
+        let dup_endpoint = out.iter().any(|existing| {
+            existing.from == link.from && existing.to == link.to && existing.kind == link.kind
+        });
+        if dup_endpoint {
+            continue;
+        }
+        out.push(link);
+    }
+    out
+}
+
+fn detach_deleted_card_refs(card: &mut Card, deleted: &HashSet<String>) -> bool {
+    let mut changed = false;
+    if let Some(VisualLayer::Crop { source_card, .. }) = &card.visual {
+        if deleted.contains(source_card) {
+            card.visual = None;
+            changed = true;
+        }
+    }
+    if let Some(model) = &mut card.model {
+        for tab in &mut model.tabs {
+            if matches!(&tab.fidelity, TabFidelity::Linked { card_id } if deleted.contains(card_id))
+            {
+                tab.fidelity = TabFidelity::Equations;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+fn is_ident_start(c: char) -> bool {
+    c.is_alphabetic() || c == '_' || matches!(c, 'µ' | 'μ' | 'Ω' | 'Ω')
+}
+
+fn is_ident_continue(c: char) -> bool {
+    c.is_alphabetic() || c.is_ascii_digit() || c == '_' || matches!(c, 'µ' | 'μ' | 'Ω' | 'Ω')
+}
+
+fn is_valid_ident(s: &str) -> bool {
+    if matches!(s, "" | "__proto__" | "constructor" | "prototype") {
+        return false;
+    }
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if is_ident_start(c) => chars.all(is_ident_continue),
+        _ => false,
+    }
+}
+
+fn split_code_and_comment(line: &str) -> (&str, &str) {
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    let mut iter = line.char_indices().peekable();
+    while let Some((idx, ch)) = iter.next() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => in_quote = Some(ch),
+            '#' => return (&line[..idx], &line[idx..]),
+            '/' if iter.peek().is_some_and(|&(_, next)| next == '/') => {
+                return (&line[..idx], &line[idx..]);
+            }
+            _ => {}
+        }
+    }
+    (line, "")
+}
+
+/// Parses an assignment line (`<indent><lhs> (=|:=) <rhs>`), rejecting inequalities (`<=`, `>=`, `==`, `!=`)
+/// and function definitions (`fn f(x) = ...`).
+fn match_assignment(code: &str) -> Option<(&str, &str, &str, &str)> {
+    let trimmed = code.trim_start();
+    let indent_len = code.len() - trimmed.len();
+    let indent = &code[..indent_len];
+
+    let mut chars = trimmed.char_indices();
+    let (_, first) = chars.next()?;
+    if !is_ident_start(first) {
+        return None;
+    }
+    let mut lhs_end = first.len_utf8();
+    for (idx, ch) in chars {
+        if is_ident_continue(ch) {
+            lhs_end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let lhs = &trimmed[..lhs_end];
+    let after_lhs = trimmed[lhs_end..].trim_start();
+    if lhs == "fn" && after_lhs.chars().next().is_some_and(is_ident_start) {
+        return None;
+    }
+    if let Some(rhs) = after_lhs.strip_prefix(":=") {
+        Some((indent, lhs, ":=", rhs))
+    } else if let Some(rhs) = after_lhs.strip_prefix('=') {
+        if rhs.starts_with('=') {
+            None
+        } else {
+            Some((indent, lhs, "=", rhs))
+        }
+    } else {
+        None
+    }
+}
+
+fn apply_override_to_lines(lines: &mut Vec<String>, sym: &str, expr: &str) {
+    let trimmed_expr = expr.trim();
+    for line in lines.iter_mut() {
+        let (code, comment) = split_code_and_comment(line);
+        if let Some((indent, lhs, op, _rhs)) = match_assignment(code) {
+            if lhs == sym {
+                let comment_trimmed = comment.trim_start();
+                *line = if comment_trimmed.is_empty() {
+                    format!("{indent}{lhs} {op} {trimmed_expr}")
+                } else {
+                    format!("{indent}{lhs} {op} {trimmed_expr} {comment_trimmed}")
+                };
+                return;
+            }
+        }
+    }
+    lines.push(format!("{sym} = {trimmed_expr}"));
+}
+
+fn line_mentions_ident(line: &str, target: &str) -> bool {
+    let (code, _) = split_code_and_comment(line);
+    if let Some((_, lhs, _, rhs)) = match_assignment(code) {
+        if lhs == target {
+            return true;
+        }
+        return expr_mentions_ident(rhs, target);
+    }
+    expr_mentions_ident(code, target)
+}
+
+fn expr_mentions_ident(expr: &str, target: &str) -> bool {
+    let sentinel = "\u{0000}";
+    rename_ident_in_expr(expr, target, sentinel) != expr
+}
+
+fn rename_ident_in_expr(expr: &str, old_name: &str, new_name: &str) -> String {
+    let mut out = String::with_capacity(expr.len());
+    let mut i = 0;
+    let len = expr.len();
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    let mut after_number = false;
+    let mut in_unit_expr = false;
+    let mut unit_paren_depth: usize = 0;
+    let mut preceded_by_dot = false;
+
+    while i < len {
+        let ch = expr[i..].chars().next().unwrap();
+        let ch_len = ch.len_utf8();
+
+        if let Some(q) = in_quote {
+            out.push(ch);
+            i += ch_len;
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+
+        if ch == '"' || ch == '\'' {
+            in_quote = Some(ch);
+            after_number = false;
+            in_unit_expr = false;
+            unit_paren_depth = 0;
+            preceded_by_dot = false;
+            out.push(ch);
+            i += ch_len;
+            continue;
+        }
+
+        // Numeric literal: digits or `.digit`
+        let next_is_digit = expr[i + ch_len..]
+            .chars()
+            .next()
+            .is_some_and(|n| n.is_ascii_digit());
+        if ch.is_ascii_digit() || (ch == '.' && next_is_digit) {
+            let start = i;
+            i += ch_len;
+            while i < len {
+                let c = expr[i..].chars().next().unwrap();
+                if c.is_ascii_digit() || c == '.' {
+                    i += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            // Optional scientific notation exponent
+            if i < len && matches!(expr.as_bytes()[i], b'e' | b'E') {
+                let mut exp_i = i + 1;
+                if exp_i < len && matches!(expr.as_bytes()[exp_i], b'+' | b'-') {
+                    exp_i += 1;
+                }
+                let digits_start = exp_i;
+                while exp_i < len && expr.as_bytes()[exp_i].is_ascii_digit() {
+                    exp_i += 1;
+                }
+                if exp_i > digits_start {
+                    i = exp_i;
+                }
+            }
+            out.push_str(&expr[start..i]);
+            if !in_unit_expr {
+                after_number = true;
+            }
+            preceded_by_dot = false;
+            continue;
+        }
+
+        // Identifier
+        if is_ident_start(ch) {
+            let start = i;
+            i += ch_len;
+            while i < len {
+                let c = expr[i..].chars().next().unwrap();
+                if is_ident_continue(c) {
+                    i += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let ident = &expr[start..i];
+            let is_call = expr[i..].trim_start().starts_with('(');
+            let is_unit_pos =
+                (after_number || in_unit_expr) && !is_call && !preceded_by_dot && is_known_unit(ident);
+            if is_unit_pos {
+                out.push_str(ident);
+                after_number = false;
+                in_unit_expr = true;
+                preceded_by_dot = false;
+                continue;
+            }
+            after_number = false;
+            in_unit_expr = false;
+            unit_paren_depth = 0;
+            if ident == old_name && !is_call && !preceded_by_dot {
+                out.push_str(new_name);
+            } else {
+                out.push_str(ident);
+            }
+            preceded_by_dot = false;
+            continue;
+        }
+
+        out.push(ch);
+        i += ch_len;
+
+        if ch.is_whitespace() {
+            continue;
+        }
+        match ch {
+            '°' if after_number => {
+                after_number = false;
+                in_unit_expr = true;
+                preceded_by_dot = false;
+            }
+            '/' | '^' | '·' if in_unit_expr => {
+                preceded_by_dot = false;
+            }
+            '*' if in_unit_expr && unit_paren_depth > 0 => {
+                preceded_by_dot = false;
+            }
+            '(' if in_unit_expr => {
+                unit_paren_depth += 1;
+                preceded_by_dot = false;
+            }
+            ')' if in_unit_expr && unit_paren_depth > 0 => {
+                unit_paren_depth -= 1;
+                preceded_by_dot = false;
+            }
+            '.' => {
+                after_number = false;
+                in_unit_expr = false;
+                unit_paren_depth = 0;
+                preceded_by_dot = true;
+            }
+            _ => {
+                after_number = false;
+                in_unit_expr = false;
+                unit_paren_depth = 0;
+                preceded_by_dot = false;
+            }
+        }
+    }
+    out
+}
+
+fn rename_symbol_in_line(line: &str, old_name: &str, new_name: &str) -> String {
+    let (code, comment) = split_code_and_comment(line);
+    if code.trim().is_empty() {
+        return line.to_string();
+    }
+    let trimmed = code.trim_start();
+    if trimmed.starts_with("fn ") || trimmed.starts_with("fn\t") {
+        if let Some(lparen) = code.find('(') {
+            if let Some(rparen_rel) = code[lparen + 1..].find(')') {
+                let rparen = lparen + 1 + rparen_rel;
+                let params = &code[lparen + 1..rparen];
+                if params.split(',').any(|p| p.trim() == old_name) {
+                    return line.to_string();
+                }
+                let after_rparen = &code[rparen + 1..];
+                if let Some(eq_rel) = after_rparen.find('=') {
+                    let body_start = rparen + 1 + eq_rel + 1;
+                    let new_body = rename_ident_in_expr(&code[body_start..], old_name, new_name);
+                    return format!("{}{}{}", &code[..body_start], new_body, comment);
+                }
+            }
+        }
+        return line.to_string();
+    }
+    if let Some((indent, lhs, op, _rhs)) = match_assignment(code) {
+        let lhs_start = indent.len();
+        let lhs_end = lhs_start + lhs.len();
+        let after_lhs = &code[lhs_end..];
+        let ws_before_op = after_lhs.len() - after_lhs.trim_start().len();
+        let rhs_start = lhs_end + ws_before_op + op.len();
+        let new_lhs = if lhs == old_name { new_name } else { lhs };
+        let new_rhs = rename_ident_in_expr(&code[rhs_start..], old_name, new_name);
+        return format!(
+            "{}{}{}{}{}",
+            &code[..lhs_start],
+            new_lhs,
+            &code[lhs_end..rhs_start],
+            new_rhs,
+            comment
+        );
+    }
+    format!("{}{}", rename_ident_in_expr(code, old_name, new_name), comment)
+}
+
+fn rename_symbol_in_link(link: &mut Link, card_id: &str, old_name: &str, new_name: &str) {
+    if let LinkAnchor::Symbol {
+        card_id: cid,
+        symbol,
+    } = &mut link.from
+    {
+        if cid == card_id && symbol == old_name {
+            *symbol = new_name.to_string();
+        }
+    }
+    if let LinkAnchor::Symbol {
+        card_id: cid,
+        symbol,
+    } = &mut link.to
+    {
+        if cid == card_id && symbol == old_name {
+            *symbol = new_name.to_string();
+        }
+    }
+}
+
+fn rename_symbol_in_view(
+    card: &mut Card,
+    target_card_id: &str,
+    old_name: &str,
+    new_name: &str,
+    old_scoped: &str,
+    new_scoped: &str,
+) {
+    let is_same_card = card.id == target_card_id;
+    let Some(VisualLayer::View { view_kind }) = &mut card.visual else {
+        return;
+    };
+    match view_kind {
+        ViewKind::FeasibleMap2D {
+            x_card,
+            x_symbol,
+            y_card,
+            y_symbol,
+        } => {
+            if x_card == target_card_id && x_symbol == old_name {
+                *x_symbol = new_name.to_string();
+            }
+            if y_card == target_card_id && y_symbol == old_name {
+                *y_symbol = new_name.to_string();
+            }
+        }
+        ViewKind::Plot {
+            x_symbol,
+            y_symbols,
+        } => {
+            if x_symbol == old_scoped {
+                *x_symbol = new_scoped.to_string();
+            } else if is_same_card && x_symbol == old_name {
+                *x_symbol = new_name.to_string();
+            }
+            for y in y_symbols.iter_mut() {
+                if y == old_scoped {
+                    *y = new_scoped.to_string();
+                } else if is_same_card && y == old_name {
+                    *y = new_name.to_string();
+                }
+            }
+        }
+        ViewKind::Blueprint2D | ViewKind::CompareMatrix => {}
     }
 }
 

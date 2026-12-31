@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read, Write};
 
-use manifold_protocol::{AssetHash, Card, Document, Provenance, VisualLayer};
+use manifold_protocol::{
+    AssetHash, Card, Document, Link, LinkAnchor, Provenance, SketchMark, VisualLayer,
+};
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
@@ -13,7 +15,7 @@ use crate::commands::{validate_model, validate_rect};
 use crate::{sha256_hex, GraphError};
 
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
-const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 4096;
@@ -154,16 +156,162 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, GraphError> {
 
 fn collect_card_assets<'a>(card: &'a Card, out: &mut HashSet<&'a str>) {
     if let Some(VisualLayer::Media { asset, .. }) = &card.visual {
-        out.insert(asset.as_str());
+        if !asset.is_empty() {
+            out.insert(asset.as_str());
+        }
     }
     if let Some(data) = &card.data {
-        out.insert(data.asset.as_str());
+        if !data.asset.is_empty() {
+            out.insert(data.asset.as_str());
+        }
     }
     if let Some(model) = &card.model {
         for meta in model.symbols.values() {
             if let Some(Provenance::Measured { asset }) = &meta.provenance {
-                out.insert(asset.as_str());
+                if !asset.is_empty() {
+                    out.insert(asset.as_str());
+                }
             }
+        }
+    }
+}
+
+fn round_coord(v: f64) -> f64 {
+    if !v.is_finite() {
+        return v;
+    }
+    let r = (v * 100.0).round() / 100.0;
+    if r == 0.0 {
+        0.0
+    } else {
+        r
+    }
+}
+
+fn round_norm(v: f64) -> f64 {
+    if !v.is_finite() {
+        return v;
+    }
+    let r = (v * 1_000_000.0).round() / 1_000_000.0;
+    if r == 0.0 {
+        0.0
+    } else {
+        r
+    }
+}
+
+fn round_pos_norm(v: f64) -> f64 {
+    let r = round_norm(v);
+    if v > 0.0 && r == 0.0 {
+        v
+    } else {
+        r
+    }
+}
+
+fn canonicalize_card_coords(card: &mut Card) {
+    card.bounds.x = round_coord(card.bounds.x);
+    card.bounds.y = round_coord(card.bounds.y);
+    card.bounds.width = round_coord(card.bounds.width);
+    card.bounds.height = round_coord(card.bounds.height);
+    for stroke in &mut card.markup {
+        stroke.width = round_coord(stroke.width);
+        for pt in &mut stroke.points {
+            pt.u = round_norm(pt.u);
+            pt.v = round_norm(pt.v);
+        }
+    }
+    match &mut card.visual {
+        Some(VisualLayer::Crop { rect, .. }) => {
+            rect[0] = round_norm(rect[0]);
+            rect[1] = round_norm(rect[1]);
+            rect[2] = round_pos_norm(rect[2]);
+            rect[3] = round_pos_norm(rect[3]);
+        }
+        Some(VisualLayer::Sketch { marks }) => {
+            for mark in marks {
+                match mark {
+                    SketchMark::Pen { width, points, .. } => {
+                        *width = round_coord(*width);
+                        for pt in points {
+                            pt.u = round_norm(pt.u);
+                            pt.v = round_norm(pt.v);
+                        }
+                    }
+                    SketchMark::Rect {
+                        width, u, v, w, h, ..
+                    } => {
+                        *width = round_coord(*width);
+                        *u = round_norm(*u);
+                        *v = round_norm(*v);
+                        *w = round_norm(*w);
+                        *h = round_norm(*h);
+                    }
+                    SketchMark::Circle {
+                        width, cu, cv, r, ..
+                    } => {
+                        *width = round_coord(*width);
+                        *cu = round_norm(*cu);
+                        *cv = round_norm(*cv);
+                        *r = round_norm(*r);
+                    }
+                    SketchMark::Line {
+                        width,
+                        u1,
+                        v1,
+                        u2,
+                        v2,
+                        ..
+                    } => {
+                        *width = round_coord(*width);
+                        *u1 = round_norm(*u1);
+                        *v1 = round_norm(*v1);
+                        *u2 = round_norm(*u2);
+                        *v2 = round_norm(*v2);
+                    }
+                    SketchMark::Text { u, v, .. } => {
+                        *u = round_norm(*u);
+                        *v = round_norm(*v);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn canonicalize_link_coords(link: &mut Link) {
+    for wp in &mut link.waypoints {
+        wp.x = round_coord(wp.x);
+        wp.y = round_coord(wp.y);
+    }
+    if let LinkAnchor::Region { rect, .. } = &mut link.from {
+        rect[0] = round_norm(rect[0]);
+        rect[1] = round_norm(rect[1]);
+        rect[2] = round_pos_norm(rect[2]);
+        rect[3] = round_pos_norm(rect[3]);
+    }
+    if let LinkAnchor::Region { rect, .. } = &mut link.to {
+        rect[0] = round_norm(rect[0]);
+        rect[1] = round_norm(rect[1]);
+        rect[2] = round_pos_norm(rect[2]);
+        rect[3] = round_pos_norm(rect[3]);
+    }
+}
+
+fn canonicalize_doc_coords(doc: &mut Document) {
+    for card in doc.cards.values_mut() {
+        canonicalize_card_coords(card);
+    }
+    for link in doc.links.values_mut() {
+        canonicalize_link_coords(link);
+    }
+    for case in &mut doc.cases {
+        for card in &mut case.added_cards {
+            canonicalize_card_coords(card);
+        }
+        for link in &mut case.added_links {
+            canonicalize_link_coords(link);
         }
     }
 }
@@ -403,6 +551,7 @@ pub fn write_canonical_json(
     serialized_doc
         .assets
         .retain(|hash, _| referenced_assets.contains(hash.as_str()));
+    canonicalize_doc_coords(&mut serialized_doc);
 
     let mut encoded_assets = BTreeMap::new();
     for (hash, bytes) in assets {
@@ -501,7 +650,7 @@ fn validate_card_assets(
         }
     }
     if let Some(data) = &card.data {
-        if !assets.contains_key(&data.asset) {
+        if !data.asset.is_empty() && !assets.contains_key(&data.asset) {
             return Err(GraphError::Archive(format!(
                 "Card '{}' references missing data asset '{}'.",
                 card.id, data.asset

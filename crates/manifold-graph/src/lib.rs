@@ -48,6 +48,8 @@ pub enum GraphError {
     UnknownAlias(String),
     #[error("Invalid rectangle on card {card_id}: coordinates must be finite with non-negative dimensions.")]
     InvalidRect { card_id: String },
+    #[error("Invalid document operation: {0}")]
+    InvalidDocument(String),
     #[error("Archive error: {0}")]
     Archive(String),
 }
@@ -63,6 +65,7 @@ pub struct ApplyResult {
 
 #[derive(Debug, Clone)]
 struct SharedSnapshot {
+    id: DocId,
     cards: BTreeMap<CardId, Arc<Card>>,
     links: BTreeMap<LinkId, Arc<Link>>,
     cases: Vec<Case>,
@@ -98,6 +101,7 @@ impl SharedSnapshot {
             })
             .collect();
         Self {
+            id: doc.id.clone(),
             cards,
             links,
             cases: doc.cases.clone(),
@@ -107,9 +111,9 @@ impl SharedSnapshot {
         }
     }
 
-    fn to_doc(&self, id: DocId, revision: RevId) -> Document {
+    fn to_doc(&self, revision: RevId) -> Document {
         Document {
-            id,
+            id: self.id.clone(),
             revision,
             cards: self
                 .cards
@@ -267,8 +271,7 @@ impl GraphEngine {
         };
         let rev = self.next_revision;
         self.next_revision += 1;
-        let doc_id = self.document.id.clone();
-        self.document = prev_shared.to_doc(doc_id, rev);
+        self.document = prev_shared.to_doc(rev);
         let current_shared = std::mem::replace(&mut self.current_shared, prev_shared);
         self.redo_stack.push(current_shared);
         true
@@ -280,8 +283,7 @@ impl GraphEngine {
         };
         let rev = self.next_revision;
         self.next_revision += 1;
-        let doc_id = self.document.id.clone();
-        self.document = next_shared.to_doc(doc_id, rev);
+        self.document = next_shared.to_doc(rev);
         let current_shared = std::mem::replace(&mut self.current_shared, next_shared);
         self.undo_stack.push(current_shared);
         true
@@ -373,7 +375,19 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 fn max_numeric_id_suffix(doc: &Document) -> u64 {
     let mut max_id = 0u64;
-    for id in doc.cards.keys().chain(doc.links.keys()) {
+    let extra_ids = doc.cases.iter().flat_map(|case| {
+        case.added_cards
+            .iter()
+            .map(|c| c.id.as_str())
+            .chain(case.added_links.iter().map(|l| l.id.as_str()))
+    });
+    for id in doc
+        .cards
+        .keys()
+        .chain(doc.links.keys())
+        .map(String::as_str)
+        .chain(extra_ids)
+    {
         if let Some((_, suffix)) = id.rsplit_once('-') {
             if let Ok(n) = suffix.parse::<u64>() {
                 max_id = max_id.max(n);
@@ -614,5 +628,657 @@ mod tests {
         // 5. Reject unsupported format & empty input
         assert!(read_canonical_json(b"").is_err());
         assert!(read_canonical_json(br#"{"format":"wrong","version":2,"document":{}}"#).is_err());
+    }
+
+    #[test]
+    fn inline_csv_empty_data_asset_roundtrips_and_canonical_json_rounds_noisy_coords() {
+        use manifold_protocol::{DataColumn, DataLayer};
+
+        let mut engine = GraphEngine::new("csv-doc");
+        let mut csv_card = make_card("c-bom", "BOM Catalog", vec!["m = 1 kg"]);
+        csv_card.bounds = Rect {
+            x: 142.00000000000003,
+            y: -0.0,
+            width: 280.123456,
+            height: 160.999,
+        };
+        csv_card.data = Some(DataLayer {
+            asset: String::new(),
+            columns: vec![
+                DataColumn {
+                    name: "part".into(),
+                    unit: None,
+                },
+                DataColumn {
+                    name: "mass".into(),
+                    unit: Some("kg".into()),
+                },
+            ],
+            inline_csv: Some("part,mass\nA-1,1.25\nB-2,2.50\n".into()),
+            key_column: Some("part".into()),
+        });
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Add inline CSV card".into()),
+                commands: vec![Command::AddCard {
+                    card: csv_card,
+                    alias: None,
+                }],
+            })
+            .unwrap();
+
+        // Both ZIP archive and canonical JSON must save & reload cleanly with empty data.asset
+        let zip_bytes = engine.save_archive().unwrap();
+        let reopened_zip = GraphEngine::load_archive(&zip_bytes).unwrap();
+        assert_eq!(
+            reopened_zip.document().cards["c-bom"]
+                .data
+                .as_ref()
+                .and_then(|d| d.inline_csv.as_deref()),
+            Some("part,mass\nA-1,1.25\nB-2,2.50\n")
+        );
+
+        let json_str = engine.save_canonical_json().unwrap();
+        let reopened_json = GraphEngine::load_canonical_json(json_str.as_bytes()).unwrap();
+        let rb = reopened_json.document().cards["c-bom"].bounds;
+        assert_eq!(rb.x, 142.0);
+        assert_eq!(rb.y, 0.0);
+        assert!(!rb.y.is_sign_negative());
+        assert_eq!(rb.width, 280.12);
+        assert_eq!(rb.height, 161.0);
+
+        // Non-empty missing data.asset must STILL fail validation!
+        let mut bad_doc = engine.document().clone();
+        bad_doc.cards.get_mut("c-bom").unwrap().data.as_mut().unwrap().asset =
+            "deadbeef0000".into();
+        let bad_json = write_canonical_json(&bad_doc, engine.assets()).unwrap();
+        assert!(read_canonical_json(bad_json.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn adopt_case_persists_scoped_and_global_overrides_into_nominal_equations() {
+        let mut engine = GraphEngine::new("adopt-test");
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Add cards".into()),
+                commands: vec![
+                    Command::AddCard {
+                        card: make_card(
+                            "pwr",
+                            "Power",
+                            vec![
+                                "P_out = 10 kW # baseline",
+                                "T_amb := 25 °C // room",
+                                "P_out <= 30 kW",
+                            ],
+                        ),
+                        alias: None,
+                    },
+                    Command::AddCard {
+                        card: make_card(
+                            "sink",
+                            "Thermal Sink",
+                            vec!["T_j = T_amb + 40 K", "T_j <= 125 °C"],
+                        ),
+                        alias: None,
+                    },
+                    Command::AddCard {
+                        card: make_card("other", "Unrelated", vec!["mass = 5 kg"]),
+                        alias: None,
+                    },
+                ],
+            })
+            .unwrap();
+
+        let case = Case {
+            id: "hot-upgrade".into(),
+            name: "Hot Upgrade".into(),
+            status: CaseStatus::Proposed,
+            author: Some("agent".into()),
+            kind: CaseKind::Overlay,
+            overrides: BTreeMap::from([
+                ("T_amb".into(), "58 °C".into()),
+                ("pwr.P_out".into(), "18 kW".into()),
+                ("pwr.eta".into(), "0.94".into()),
+            ]),
+            tab_selections: BTreeMap::new(),
+            muted_cards: Vec::new(),
+            active_counts: BTreeMap::new(),
+            added_cards: Vec::new(),
+            added_links: Vec::new(),
+        };
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Stage case".into()),
+                commands: vec![Command::UpsertCase { case }],
+            })
+            .unwrap();
+
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Adopt case".into()),
+                commands: vec![Command::AdoptCase {
+                    case_id: "hot-upgrade".into(),
+                }],
+            })
+            .unwrap();
+
+        // Scoped override replaced literal RHS preserving trailing `#` comment,
+        // global override updated `:=` preserving `//` comment, and missing `eta` was appended.
+        let pwr_lines = &engine.document().cards["pwr"].model.as_ref().unwrap().tabs[0].lines;
+        assert_eq!(
+            pwr_lines,
+            &vec![
+                "P_out = 18 kW # baseline".to_string(),
+                "T_amb := 58 °C // room".to_string(),
+                "P_out <= 30 kW".to_string(),
+                "eta = 0.94".to_string(),
+            ]
+        );
+        // Sink referenced T_amb without assigning it -> global override appended `T_amb = 58 °C`.
+        let sink_lines = &engine.document().cards["sink"].model.as_ref().unwrap().tabs[0].lines;
+        assert_eq!(
+            sink_lines,
+            &vec![
+                "T_j = T_amb + 40 K".to_string(),
+                "T_j <= 125 °C".to_string(),
+                "T_amb = 58 °C".to_string(),
+            ]
+        );
+        // Unrelated card was NOT polluted by global T_amb override.
+        let other_lines = &engine.document().cards["other"].model.as_ref().unwrap().tabs[0].lines;
+        assert_eq!(other_lines, &vec!["mass = 5 kg".to_string()]);
+        assert_eq!(
+            engine.document().cases.iter().find(|c| c.id == "hot-upgrade").unwrap().status,
+            CaseStatus::Adopted
+        );
+    }
+
+    #[test]
+    fn visual_and_layout_edits_preserve_card_revision_while_content_edits_bump_it() {
+        use manifold_protocol::{CardPatch, MarkupPoint, MarkupStroke, PlaneState};
+
+        let mut engine = GraphEngine::new("rev-hygiene");
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Add source & consumer with provenance".into()),
+                commands: vec![
+                    Command::AddCard {
+                        card: make_card("src", "Datasheet", vec!["P_max = 10 kW"]),
+                        alias: None,
+                    },
+                    Command::AddCard {
+                        card: make_card("dst", "Model", vec!["P = 8 kW"]),
+                        alias: None,
+                    },
+                    Command::AddLink {
+                        link: Link {
+                            id: "prov-1".into(),
+                            from: LinkAnchor::Card {
+                                card_id: "src".into(),
+                            },
+                            to: LinkAnchor::Card {
+                                card_id: "dst".into(),
+                            },
+                            kind: LinkKind::Provenance {
+                                pinned_revision: 0,
+                                intent: "datasheet".into(),
+                            },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                ],
+            })
+            .unwrap();
+
+        let pinned_rev = engine.document().cards["src"].revision;
+        assert_eq!(pinned_rev, 1);
+
+        // Layout & cosmetic operations must bump doc.revision but preserve card.revision!
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Move, retag, planes, markup, rename card".into()),
+                commands: vec![
+                    Command::MoveCards {
+                        moves: vec![CardMove {
+                            card_id: "src".into(),
+                            x: 320.0,
+                            y: 240.0,
+                            width: None,
+                            height: None,
+                        }],
+                    },
+                    Command::SetTags {
+                        card_id: "src".into(),
+                        tags: vec!["thermal".into()],
+                    },
+                    Command::SetPlanes {
+                        card_id: "src".into(),
+                        planes: [
+                            PlaneState { visible: true, opacity: 0.5 },
+                            PlaneState { visible: false, opacity: 1.0 },
+                            PlaneState { visible: true, opacity: 1.0 },
+                        ],
+                    },
+                    Command::AttachMarkup {
+                        card_id: "src".into(),
+                        strokes: vec![MarkupStroke {
+                            id: "s1".into(),
+                            color: "#ff0".into(),
+                            width: 2.0,
+                            points: vec![
+                                MarkupPoint { u: 0.1, v: 0.1 },
+                                MarkupPoint { u: 0.5, v: 0.5 },
+                            ],
+                        }],
+                    },
+                    Command::ClearMarkup {
+                        card_id: "src".into(),
+                    },
+                    Command::UpdateCard {
+                        card_id: "src".into(),
+                        patch: CardPatch {
+                            name: Some("Datasheet Rev A".into()),
+                            parent_id: None,
+                            bounds: None,
+                            visual: None,
+                            model: None,
+                            data: None,
+                        },
+                    },
+                ],
+            })
+            .unwrap();
+
+        assert_eq!(engine.revision(), 2);
+        assert_eq!(
+            engine.document().cards["src"].revision, pinned_rev,
+            "Layout/cosmetic operations must NOT bump card.revision"
+        );
+
+        // Content mutation DOES bump card.revision
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Edit equation".into()),
+                commands: vec![Command::PatchTabLines {
+                    card_id: "src".into(),
+                    tab_id: "default".into(),
+                    lines: vec!["P_max = 12 kW".into()],
+                }],
+            })
+            .unwrap();
+        assert!(engine.document().cards["src"].revision > pinned_rev);
+    }
+
+    #[test]
+    fn new_commands_set_iterative_rename_symbol_update_link_rename_document() {
+        use manifold_protocol::{RollupKind, SymbolMeta, ViewKind, VisualLayer};
+
+        let mut engine = GraphEngine::new("orig-doc");
+        let mut map_card = make_card("view-map", "Feasible Map", vec![]);
+        map_card.model = None;
+        map_card.visual = Some(VisualLayer::View {
+            view_kind: ViewKind::FeasibleMap2D {
+                x_card: "pwr".into(),
+                x_symbol: "C".into(),
+                y_card: "sink".into(),
+                y_symbol: "R_th".into(),
+            },
+        });
+        let mut plot_card = make_card("view-plot", "Plot", vec![]);
+        plot_card.model = None;
+        plot_card.visual = Some(VisualLayer::View {
+            view_kind: ViewKind::Plot {
+                x_symbol: "pwr.C".into(),
+                y_symbols: vec!["pwr.C".into(), "sink.T_j".into()],
+            },
+        });
+
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Setup workspace".into()),
+                commands: vec![
+                    Command::AddCard {
+                        card: make_card(
+                            "pwr",
+                            "Power",
+                            vec![
+                                "C = 100 uF # capacitance C",
+                                "T_amb = 25 °C",
+                                "E = 0.5 * C * (12 V)^2",
+                                "C <= 500 uF",
+                            ],
+                        ),
+                        alias: None,
+                    },
+                    Command::AddCard {
+                        card: make_card("sink", "Sink", vec!["C_in = 10 uF", "R_th = 1 K/W"]),
+                        alias: None,
+                    },
+                    Command::AddCard {
+                        card: map_card,
+                        alias: None,
+                    },
+                    Command::AddCard {
+                        card: plot_card,
+                        alias: None,
+                    },
+                    Command::SetSymbolMeta {
+                        card_id: "pwr".into(),
+                        symbol: "C".into(),
+                        meta: SymbolMeta {
+                            unit: Some("uF".into()),
+                            ..SymbolMeta::default()
+                        },
+                    },
+                    Command::AddLink {
+                        link: Link {
+                            id: "l-flow".into(),
+                            from: LinkAnchor::Symbol {
+                                card_id: "pwr".into(),
+                                symbol: "C".into(),
+                            },
+                            to: LinkAnchor::Symbol {
+                                card_id: "sink".into(),
+                                symbol: "C_in".into(),
+                            },
+                            kind: LinkKind::Flow { label: None },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                    Command::AddLink {
+                        link: Link {
+                            id: "l-prov".into(),
+                            from: LinkAnchor::Card {
+                                card_id: "pwr".into(),
+                            },
+                            to: LinkAnchor::Card {
+                                card_id: "sink".into(),
+                            },
+                            kind: LinkKind::Provenance {
+                                pinned_revision: 1,
+                                intent: "spec".into(),
+                            },
+                            muted: false,
+                            waypoints: vec![],
+                        },
+                        alias: None,
+                    },
+                    Command::UpsertCase {
+                        case: Case {
+                            id: "alt".into(),
+                            name: "Alt".into(),
+                            status: CaseStatus::Draft,
+                            author: None,
+                            kind: CaseKind::Overlay,
+                            overrides: BTreeMap::from([("pwr.C".into(), "220 uF".into())]),
+                            tab_selections: BTreeMap::new(),
+                            muted_cards: vec![],
+                            active_counts: BTreeMap::new(),
+                            added_cards: vec![],
+                            added_links: vec![],
+                        },
+                    },
+                ],
+            })
+            .unwrap();
+
+        // 1. SetIterative
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Enable iterative".into()),
+                commands: vec![Command::SetIterative {
+                    card_id: "pwr".into(),
+                    iterative: true,
+                }],
+            })
+            .unwrap();
+        assert!(engine.document().cards["pwr"].model.as_ref().unwrap().iterative);
+
+        // 2. RenameSymbol `C` -> `C_bus`: preserves `25 °C` unit and `# capacitance C` comment,
+        //    cascades to SymbolMeta, LinkAnchor::Symbol, Case.overrides, FeasibleMap2D, and Plot!
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Rename C to C_bus".into()),
+                commands: vec![Command::RenameSymbol {
+                    card_id: "pwr".into(),
+                    old_name: "C".into(),
+                    new_name: "C_bus".into(),
+                }],
+            })
+            .unwrap();
+        let pwr = &engine.document().cards["pwr"];
+        let pwr_model = pwr.model.as_ref().unwrap();
+        assert_eq!(
+            pwr_model.tabs[0].lines,
+            vec![
+                "C_bus = 100 uF # capacitance C",
+                "T_amb = 25 °C",
+                "E = 0.5 * C_bus * (12 V)^2",
+                "C_bus <= 500 uF",
+            ]
+        );
+        assert!(!pwr_model.symbols.contains_key("C"));
+        assert_eq!(pwr_model.symbols["C_bus"].unit.as_deref(), Some("uF"));
+        assert_eq!(
+            engine.document().links["l-flow"].from,
+            LinkAnchor::Symbol {
+                card_id: "pwr".into(),
+                symbol: "C_bus".into(),
+            }
+        );
+        let alt_case = engine.document().cases.iter().find(|c| c.id == "alt").unwrap();
+        assert!(!alt_case.overrides.contains_key("pwr.C"));
+        assert_eq!(
+            alt_case.overrides.get("pwr.C_bus").map(String::as_str),
+            Some("220 uF")
+        );
+        assert_eq!(
+            engine.document().cards["view-map"].visual,
+            Some(VisualLayer::View {
+                view_kind: ViewKind::FeasibleMap2D {
+                    x_card: "pwr".into(),
+                    x_symbol: "C_bus".into(),
+                    y_card: "sink".into(),
+                    y_symbol: "R_th".into(),
+                },
+            })
+        );
+        assert_eq!(
+            engine.document().cards["view-plot"].visual,
+            Some(VisualLayer::View {
+                view_kind: ViewKind::Plot {
+                    x_symbol: "pwr.C_bus".into(),
+                    y_symbols: vec!["pwr.C_bus".into(), "sink.T_j".into()],
+                },
+            })
+        );
+
+        // 3. UpdateLink: 1-step Provenance re-pin via JSON `"pinnedRevision": null` + bus_op on Flow link
+        let current_pwr_rev = engine.document().cards["pwr"].revision;
+        assert!(current_pwr_rev > 1);
+        let repin_cmd: Command = serde_json::from_str(
+            r#"{"op":"updateLink","linkId":"l-prov","pinnedRevision":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            repin_cmd,
+            Command::UpdateLink {
+                link_id: "l-prov".into(),
+                kind: None,
+                from: None,
+                to: None,
+                bus_op: None,
+                pinned_revision: Some(None),
+            }
+        );
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Re-pin provenance & set flow busOp".into()),
+                commands: vec![
+                    repin_cmd,
+                    Command::UpdateLink {
+                        link_id: "l-flow".into(),
+                        kind: Some(LinkKind::Flow {
+                            label: Some("cap".into()),
+                        }),
+                        from: None,
+                        to: None,
+                        bus_op: Some(RollupKind::Max),
+                        pinned_revision: None,
+                    },
+                ],
+            })
+            .unwrap();
+        assert_eq!(
+            engine.document().links["l-prov"].kind,
+            LinkKind::Provenance {
+                pinned_revision: current_pwr_rev,
+                intent: "spec".into(),
+            }
+        );
+        assert_eq!(
+            engine.document().cards["sink"]
+                .model
+                .as_ref()
+                .unwrap()
+                .symbols["C_in"]
+                .bus_op,
+            Some(RollupKind::Max)
+        );
+
+        // 4. RenameDocument (with Undo/Redo and invalid empty rejection)
+        assert!(engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: None,
+                commands: vec![Command::RenameDocument { id: "   ".into() }],
+            })
+            .is_err());
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Rename doc".into()),
+                commands: vec![Command::RenameDocument {
+                    id: "  lunar-outpost-v2  ".into(),
+                }],
+            })
+            .unwrap();
+        assert_eq!(engine.document().id, "lunar-outpost-v2");
+        assert!(engine.undo());
+        assert_eq!(engine.document().id, "orig-doc");
+        assert!(engine.redo());
+        assert_eq!(engine.document().id, "lunar-outpost-v2");
+    }
+
+    #[test]
+    fn delete_cards_detaches_linked_tabs_and_case_added_links_dedup_is_safe() {
+        let mut engine = GraphEngine::new("delete-linked");
+        let mut consumer = make_card("dst", "Consumer", vec!["x = 1"]);
+        consumer.model.as_mut().unwrap().tabs.push(Tab {
+            id: "linked".into(),
+            name: "Linked".into(),
+            fidelity: TabFidelity::Linked {
+                card_id: "src".into(),
+            },
+            lines: vec!["x = 2".into()],
+            note: None,
+        });
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: 0,
+                summary: Some("Add linked cards".into()),
+                commands: vec![
+                    Command::AddCard {
+                        card: make_card("src", "Source", vec!["x = 10"]),
+                        alias: None,
+                    },
+                    Command::AddCard {
+                        card: consumer,
+                        alias: None,
+                    },
+                ],
+            })
+            .unwrap();
+
+        // Deleting `src` must detach `dst`'s TabFidelity::Linked pointer -> TabFidelity::Equations
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Delete src".into()),
+                commands: vec![Command::DeleteCards {
+                    card_ids: vec!["src".into()],
+                }],
+            })
+            .unwrap();
+        let linked_tab = &engine.document().cards["dst"].model.as_ref().unwrap().tabs[1];
+        assert_eq!(linked_tab.fidelity, TabFidelity::Equations);
+
+        // Case.added_links dedup in UpsertCase + AdoptCase
+        let dup_link = Link {
+            id: "al-1".into(),
+            from: LinkAnchor::Card { card_id: "dst".into() },
+            to: LinkAnchor::Card { card_id: "extra".into() },
+            kind: LinkKind::Flow { label: None },
+            muted: false,
+            waypoints: vec![],
+        };
+        let dup_link_diff_id = Link {
+            id: "al-2".into(),
+            ..dup_link.clone()
+        };
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Upsert case with duplicate added_links".into()),
+                commands: vec![Command::UpsertCase {
+                    case: Case {
+                        id: "branch".into(),
+                        name: "Branch".into(),
+                        status: CaseStatus::Draft,
+                        author: None,
+                        kind: CaseKind::Overlay,
+                        overrides: BTreeMap::new(),
+                        tab_selections: BTreeMap::new(),
+                        muted_cards: vec![],
+                        active_counts: BTreeMap::new(),
+                        added_cards: vec![make_card("extra", "Extra", vec!["y = 2"])],
+                        added_links: vec![dup_link.clone(), dup_link, dup_link_diff_id],
+                    },
+                }],
+            })
+            .unwrap();
+        let branch = engine.document().cases.iter().find(|c| c.id == "branch").unwrap();
+        assert_eq!(branch.added_links.len(), 1);
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: Some("Adopt branch twice".into()),
+                commands: vec![
+                    Command::AdoptCase {
+                        case_id: "branch".into(),
+                    },
+                    Command::AdoptCase {
+                        case_id: "branch".into(),
+                    },
+                ],
+            })
+            .unwrap();
+        assert_eq!(engine.document().links.len(), 1);
     }
 }

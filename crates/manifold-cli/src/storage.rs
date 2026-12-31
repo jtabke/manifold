@@ -12,6 +12,13 @@ use manifold_graph::GraphEngine;
 const MAX_ARCHIVE_FILE_BYTES: u64 = 256 * 1024 * 1024;
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// Returns true when `path` uses a `.json` extension (e.g. `.manifold.json` or `.json`).
+pub fn is_json_workspace_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+}
+
 /// Crash-safe atomic file write: write to sibling temp file, `sync_all`, then `rename`.
 pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path
@@ -44,13 +51,14 @@ pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     write_res
 }
 
-/// Load an existing `.manifold` archive with explicit existence, type, and size checks.
-pub fn load_existing(path: &Path) -> Result<GraphEngine, String> {
+/// Transparently load either a `.manifold` ZIP archive or a canonical `.json` workspace
+/// (auto-detected by `.json` extension or leading `{`), with explicit existence, type, and size checks.
+pub fn load_workspace(path: &Path) -> Result<GraphEngine, String> {
     let meta = fs::metadata(path)
         .map_err(|e| format!("Cannot open workspace '{}': {e}", path.display()))?;
     if meta.is_dir() {
         return Err(format!(
-            "Workspace path '{}' is a directory, expected a .manifold file.",
+            "Workspace path '{}' is a directory, expected a .manifold or .json file.",
             path.display()
         ));
     }
@@ -69,7 +77,23 @@ pub fn load_existing(path: &Path) -> Result<GraphEngine, String> {
     }
     let bytes =
         fs::read(path).map_err(|e| format!("Failed reading '{}': {e}", path.display()))?;
-    GraphEngine::load_archive(&bytes).map_err(|e| e.to_string())
+    if is_json_workspace_path(path) || manifold_graph::is_canonical_json_bytes(&bytes) {
+        GraphEngine::load_canonical_json(&bytes).map_err(|e| e.to_string())
+    } else {
+        GraphEngine::load_archive(&bytes).map_err(|e| e.to_string())
+    }
+}
+
+/// Atomically persist a workspace as canonical JSON when `path` ends with `.json`,
+/// otherwise as a `.manifold` v2 ZIP archive.
+pub fn save_workspace(eng: &GraphEngine, path: &Path) -> Result<(), String> {
+    if is_json_workspace_path(path) {
+        let json = eng.save_canonical_json().map_err(|e| e.to_string())?;
+        write_file_atomic(path, json.as_bytes())
+    } else {
+        let bytes = eng.save_archive().map_err(|e| e.to_string())?;
+        write_file_atomic(path, &bytes)
+    }
 }
 
 /// Return `(modified_time, byte_len)` for lightweight external-change detection.
@@ -157,4 +181,73 @@ pub fn local_http_request(
         .ok_or_else(|| format!("Malformed HTTP status line: {header_str}"))?;
     let resp_body = raw[split + 4..].to_vec();
     Ok((status, resp_body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use manifold_protocol::{
+        default_planes, Card, Command, CommandBatch, ModelLayer, Rect, Tab, TabFidelity,
+    };
+
+    #[test]
+    fn save_workspace_and_load_workspace_preserve_manifold_json_across_mutations() {
+        let tmp = std::env::temp_dir().join(format!(
+            "manifold-storage-json-{}.manifold.json",
+            std::process::id()
+        ));
+        let mut eng = GraphEngine::new("json-preserve");
+        save_workspace(&eng, &tmp).expect("initial save");
+        let raw0 = fs::read_to_string(&tmp).expect("read initial json");
+        assert!(raw0.trim_start().starts_with('{'), "expected canonical JSON, got: {raw0}");
+
+        eng.apply_batch(&CommandBatch {
+            expected_revision: 0,
+            summary: Some("Add card".into()),
+            commands: vec![Command::AddCard {
+                alias: None,
+                card: Card {
+                    id: "c1".into(),
+                    parent_id: None,
+                    name: "Stage 1".into(),
+                    revision: 0,
+                    bounds: Rect { x: 0.0, y: 0.0, width: 220.0, height: 120.0 },
+                    planes: default_planes(),
+                    tags: vec![],
+                    muted: false,
+                    count: 1.0,
+                    active_count: None,
+                    visual: None,
+                    model: Some(ModelLayer {
+                        tabs: vec![Tab {
+                            id: "default".into(),
+                            name: "Default".into(),
+                            fidelity: TabFidelity::Equations,
+                            lines: vec!["x = 42 N".into()],
+                            note: None,
+                        }],
+                        active_tab: "default".into(),
+                        symbols: BTreeMap::new(),
+                        iterative: false,
+                    }),
+                    data: None,
+                    markup: vec![],
+                    metadata: BTreeMap::new(),
+                },
+            }],
+        })
+        .expect("apply batch");
+        save_workspace(&eng, &tmp).expect("save after mutation");
+
+        let raw1 = fs::read(&tmp).expect("read raw bytes");
+        assert!(!raw1.starts_with(b"PK\x03\x04"), "must NOT overwrite .manifold.json with ZIP bytes");
+        assert!(manifold_graph::is_canonical_json_bytes(&raw1));
+
+        let reloaded = load_workspace(&tmp).expect("reload .manifold.json");
+        assert_eq!(reloaded.revision(), 1);
+        assert!(reloaded.document().cards.contains_key("c1"));
+
+        let _ = fs::remove_file(&tmp);
+    }
 }
