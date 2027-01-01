@@ -11,7 +11,7 @@ import { ACTIONS, addCsvCard, addFeasibleMapCard, addOutputCard, addSankeyCard, 
 import { openCardContextMenu, openCrystallizeMenu, showContextMenu } from "./contextMenu.ts";
 import { ICON_BP, ICON_CARD, ICON_CHEVRON, ICON_EDIT, ICON_MAP, ICON_ORG, ICON_PAUSE, ICON_PLAY, ICON_RADAR, ICON_SANKEY, ICON_SEQ, ICON_TABLE } from "./icons.ts";
 import { openCardInspector, openCaseInspector } from "./inspector.ts";
-import { openWorkspaceView, toggleWorkspacePreset } from "./workspace.ts";
+import { openWorkspaceView, setWorkspacePreset, toggleWorkspacePreset } from "./workspace.ts";
 
 export interface HudController {
   renderHud: () => void; renderOutliner: () => void;
@@ -723,6 +723,8 @@ export function initHud(state: AppState): HudController {
     planePillsEl.querySelectorAll<HTMLButtonElement>("button[data-plane]").forEach((b) => b.classList.toggle("active", state.globalPlanes[Number(b.dataset.plane)]));
     $("btn-view-visual").classList.toggle("active", state.visualMode);
     $("btn-view-math").classList.toggle("active", !state.visualMode);
+    $("btn-mode-focus").classList.toggle("active", !state.conceptBoardMode);
+    $("btn-mode-board").classList.toggle("active", state.conceptBoardMode);
     btnMargins.classList.toggle("active", LENSES[state.lensIdx] === "margin");
     toolDock.querySelectorAll<HTMLButtonElement>("button[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === state.activeTool));
     const inkOn = state.activeTool === "ink" || state.inkMode;
@@ -864,6 +866,8 @@ export function initHud(state: AppState): HudController {
     ["btn-menu-review", () => { state.closeAllPopovers(); ACTIONS.find((a) => a.id === "toggle-presentation")?.run(state, controller); }],
     ["btn-view-visual", () => { state.visualMode = true; state.expandedMathCards.clear(); renderHud(); state.scheduleDraw(); }],
     ["btn-view-math", () => { state.visualMode = false; renderHud(); state.scheduleDraw(); }],
+    ["btn-mode-focus", () => { if (state.conceptBoardMode) { state.conceptBoardMode = false; renderHud(); state.fitCameraToCards(); } }],
+    ["btn-mode-board", () => { state.conceptBoardMode = true; setWorkspacePreset("canvas"); state.refresh(); state.fitCameraToCards(); }],
     ["empty-living-seed", () => {
       const res = state.commit([
         { op: "addCard", alias: "seed_src", card: makeCard("", "Supply", { x: 80, y: 200, width: 274, height: 140 }, ["capacity = 100 ± 5 W", "efficiency = 0.85", "P_out = capacity * efficiency"], { tags: ["stage-1"] }) },

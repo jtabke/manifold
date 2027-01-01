@@ -35,7 +35,7 @@ type DragMode =
 const CURSOR_BY_KIND: Partial<Record<string, string>> = {
   scrub: "ew-resize", plot: "ew-resize", map2d: "crosshair", map3d: "grab", mapAxes: "pointer", outHandle: "crosshair", inHandle: "crosshair", resize: "nwse-resize",
   tab: "pointer", addTab: "pointer", addLine: "pointer", gate: "pointer", count: "pointer", link: "pointer", csvBadge: "pointer",
-  runPlugin: "pointer", sankeyUnit: "pointer", valueXray: "pointer", errorRow: "pointer", extrude: "pointer", toggleFx: "pointer", unitPip: "pointer",
+  runPlugin: "pointer", sankeyUnit: "pointer", valueXray: "pointer", errorRow: "pointer", extrude: "pointer", toggleFx: "pointer", unitPip: "pointer", artboardFocus: "pointer", artboardFork: "pointer",
 };
 
 export function initInteractions(state: AppState, hud: HudController): void {
@@ -447,6 +447,19 @@ export function initInteractions(state: AppState, hud: HudController): void {
       }
       state.showToast(`${card.name}: ${next}/${card.count}× units online`);
       return true;
+    }
+    if (r.kind === "artboardFork") {
+      const src = state.doc.cases.find((c) => c.id === r.cardId);
+      const id = `concept-${state.doc.cases.length + 1}`, name = `Concept ${state.doc.cases.length + 1}`;
+      const base = src ? { ...JSON.parse(JSON.stringify(src)), id, name, status: "draft" as const } : { id, name, status: "draft" as const, kind: { kind: "overlay" as const }, overrides: {}, tabSelections: {}, mutedCards: [], activeCounts: {}, addedCards: [], addedLinks: [] };
+      state.commit([{ op: "upsertCase", case: base }, { op: "setActiveCases", caseIds: [id] }], `Fork ${name}`);
+      state.fitCameraToCards(); state.showToast(`Forked ${name} on the canvas`); return true;
+    }
+    if (r.kind === "artboardFocus") {
+      state.conceptBoardMode = false;
+      if (state.snap.activeCases[0] !== r.cardId) state.commit([{ op: "setActiveCases", caseIds: [r.cardId] }]);
+      else { hud.renderHud(); state.scheduleDraw(); }
+      state.fitCameraToCards(); return true;
     }
     if (r.kind === "toggleFx") {
       if (state.expandedMathCards.has(r.cardId)) state.expandedMathCards.delete(r.cardId);

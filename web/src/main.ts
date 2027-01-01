@@ -79,7 +79,13 @@ async function boot(): Promise<void> {
           }
         }
       } else if (state.snap.totalGates === 0) state.knobEnvelopes.clear();
-      state.syncMediaImages(); state.syncViewCards(); state.recomputeCardPlots(); hud.renderHud();
+      state.syncMediaImages(); state.syncViewCards(); state.recomputeCardPlots();
+      state.conceptSnapshots.clear();
+      if (state.conceptBoardMode && state.doc.cases.length > 1) {
+        const curId = state.snap.activeCases[0];
+        for (const k of state.doc.cases) state.conceptSnapshots.set(k.id, k.id === curId ? state.snap : state.engine.evaluateActive([k.id]));
+      }
+      hud.renderHud();
       workspace?.sync();
       state.scheduleDraw();
     },

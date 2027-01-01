@@ -40,14 +40,11 @@
         </div>
 
         <div class="hud-group" id="ws-bar">
-          <div id="ws-presets" class="seg-group" title="Optional Workspace Presets — split or rearrange any pane freely">
-            <button data-ws="canvas" class="seg-btn active">Canvas</button>
-            <button data-ws="designs" class="seg-btn">Designs</button>
-            <button data-ws="trade" class="seg-btn">Trade</button>
-            <button data-ws="stress" class="seg-btn">Stress</button>
-            <button data-ws="review" class="seg-btn">Review</button>
+          <div id="ws-presets" class="seg-group" title="Toggle between editing one Concept or seeing all Concept Artboards side-by-side on the infinite canvas">
+            <button id="btn-mode-focus" class="seg-btn active">Focus</button>
+            <button id="btn-mode-board" class="seg-btn">All Concepts</button>
           </div>
-          <button id="btn-ws-split" class="hud-btn icon-btn" title="Split Workspace Side-by-Side (Dual View)">
+          <button id="btn-ws-split" class="hud-btn icon-btn" title="Open optional side lens (Budget, Pareto, 2D Slice, Stress, Shelf)">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.5V13.5" stroke="currentColor" stroke-width="1.4"/></svg>
           </button>
         </div>

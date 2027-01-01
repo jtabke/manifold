@@ -103,7 +103,7 @@ export interface AppState {
   gateFlipRipples: Map<string, { startMs: number; pass: boolean }>; shadowPrices: Map<string, number> | null;
   failingLevers: Map<string, "up" | "down">; knobEnvelopes: Map<string, KnobEnvelope>; previewMutedCards: Set<string> | null; impact: ImpactGraph | null; activeTag: string | null;
   globalPlanes: [boolean, boolean, boolean]; theme: ThemeId; activeTool: ToolMode; showMinimap: boolean;
-  visualMode: boolean; expandedMathCards: Set<string>;
+  visualMode: boolean; expandedMathCards: Set<string>; conceptBoardMode: boolean; conceptSnapshots: Map<string, EvaluatedSnapshot>;
   outlinerTab: "tree" | "cases"; proposalIndex: number; cachedCaseStatusRev: number;
   cachedCaseStatus: Map<string, { passing: number; total: number }>; lensIdx: number; inkMode: boolean;
   inkTool: InkTool; inkColor: string; inkWidth: number; draftInk: DraftInkState | null;
@@ -374,7 +374,7 @@ export function createAppState(
     hoveredCardId: null, hoveredSubsystemTag: null, hoveredBundleKey: null,
     gateFlipRipples: new Map(), shadowPrices: null, failingLevers: new Map(), knobEnvelopes: new Map(), previewMutedCards: null, impact: null, activeTag: null,
     globalPlanes: [true, true, true], theme: loadSavedThemeId(), activeTool: "select",
-    showMinimap: false, visualMode: true, expandedMathCards: new Set(), outlinerTab: "tree", proposalIndex: 0,
+    showMinimap: false, visualMode: true, expandedMathCards: new Set(), conceptBoardMode: false, conceptSnapshots: new Map(), outlinerTab: "tree", proposalIndex: 0,
     cachedCaseStatusRev: -1, cachedCaseStatus: new Map(),
     lensIdx: 0, inkMode: false, inkTool: "pen", inkColor: "#ef4444", inkWidth: 2.4, draftInk: null, blinkActive: false, hoverPreviewCase: null,
     plotEnabledCards: new Set(), cardPlots: new Map(), plotCursorX: new Map(),
@@ -463,6 +463,17 @@ export function createAppState(
     fitCameraToCards(ids, instant = false) {
       const cards = ids?.length ? ids.map((id) => state.doc.cards[id]).filter(Boolean) : Object.values(state.doc.cards);
       let target: Camera = { x: 40, y: 30, zoom: 1 };
+      if (state.conceptBoardMode && state.doc.cases.length > 1 && cards.length > 0 && !ids?.length) {
+        const { minX, minY, maxX, maxY } = cardsBounds(cards);
+        const bw = Math.max(760, maxX - minX + 80), bh = Math.max(520, maxY - minY + 124), gap = 72;
+        const n = state.doc.cases.length, cols = Math.min(2, n), rows = Math.ceil(n / cols);
+        const totW = cols * bw + (cols - 1) * gap, totH = rows * bh + (rows - 1) * gap;
+        const availW = Math.max(320, state.canvas.clientWidth), availH = Math.max(240, state.canvas.clientHeight);
+        const zoom = Math.min(0.9, Math.max(0.1, Math.min((availW - 96) / totW, (availH - 136) / totH)));
+        target = { zoom, x: availW / 2 - (totW / 2) * zoom, y: availH / 2 - (totH / 2) * zoom };
+        state.glideCameraTo(target, instant ? 0 : 220);
+        return;
+      }
       if (cards.length > 0) {
         const { minX, minY, maxX, maxY } = cardsBounds(cards);
         const propBar = document.getElementById("proposal-bar");

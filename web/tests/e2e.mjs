@@ -45,19 +45,28 @@ try {
   await page.goto(url, { waitUntil: "networkidle" });
   await page.waitForFunction(() => Boolean(window.__MANIFOLD__));
 
-  // 0. Default startup: eVTOL Quadrotor Sizing Studio (3/3 gates + pinned 3D Feasibility Volume & 2D Map)
+  // 0. Default startup: eVTOL Quadrotor Sizing Studio (3/3 gates + Whiteboard Sketch + Spatial Concept Artboards)
   await page.waitForFunction(
     () => document.getElementById("status-gates")?.textContent === "3/3 gates",
   );
   const evtolInfo = await page.evaluate(() => {
     const doc = window.__MANIFOLD__.engine.document();
-    const kinds = Object.values(doc.cards).map((c) => c.visual?.type === "view" ? c.visual.viewKind.kind : "model");
+    const kinds = Object.values(doc.cards).map((c) => c.visual?.type ?? "model");
     const vol3d = window.__MANIFOLD__.engine.feasibleMap3D({ xCardId: "battery", xSymbol: "E_bat", yCardId: "airframe", ySymbol: "m_payload", zCardId: "airframe", zSymbol: "P_hover", resolution: 7 });
-    return { id: doc.id, kinds, res3d: vol3d.resolution, len3d: vol3d.passingGates.length };
+    return { id: doc.id, kinds, res3d: vol3d.resolution, len3d: vol3d.passingGates.length, cases: doc.cases.length };
   });
   assert.equal(evtolInfo.id, "evtol-quadrotor");
-  assert.ok(evtolInfo.kinds.includes("feasibleMap3D") && evtolInfo.kinds.includes("feasibleMap2D"), `Expected pinned 3D & 2D cards, got ${JSON.stringify(evtolInfo.kinds)}`);
+  assert.ok(evtolInfo.kinds.includes("sketch") && evtolInfo.kinds.includes("model"), `Expected whiteboard sketch & subsystem model cards, got ${JSON.stringify(evtolInfo.kinds)}`);
   assert.equal(evtolInfo.len3d, 343, `Expected 7^3=343 3D feasibility cells, got ${evtolInfo.len3d}`);
+  assert.ok(evtolInfo.cases >= 4, `Expected >=4 competing concepts, got ${evtolInfo.cases}`);
+
+  // 0b. Spatial Concept Artboards toggle on the single infinite Canvas (All Concepts <-> Focus)
+  await page.click("#btn-mode-board");
+  const boardOn = await page.evaluate(() => document.getElementById("btn-mode-board")?.classList.contains("active"));
+  assert.equal(boardOn, true, "All Concepts button should activate Spatial Concept Artboards");
+  await page.click("#btn-mode-focus");
+  const focusOn = await page.evaluate(() => document.getElementById("btn-mode-focus")?.classList.contains("active"));
+  assert.equal(focusOn, true, "Focus button should return to single-concept Canvas");
 
   // Switch to Lunar Base preset for the remaining regression suite
   await page.click("#btn-menu");
@@ -212,7 +221,7 @@ try {
   await page.waitForSelector(".ws-trade-scrub .ws-slider");
 
   // 10b. Stress Lab split pane: ranked stress corners + Guaranteed Bounds prover
-  await page.click('[data-ws="stress"]');
+  await page.evaluate(() => window.__MANIFOLD__.setWorkspace("stress"));
   await page.waitForSelector(".ws-stress-head");
   const stressCount = await page.locator(".ws-pane .pareto-card").count();
   assert.ok(stressCount >= 2, `Expected >= 2 ranked stress scenarios in Stress Lab, got ${stressCount}`);
@@ -220,7 +229,7 @@ try {
   await page.waitForSelector('button:has-text("Cert .json")');
 
   // Return to Canvas preset
-  await page.click('[data-ws="canvas"]');
+  await page.evaluate(() => window.__MANIFOLD__.setWorkspace("canvas"));
   await page.waitForFunction(
     () => document.getElementById("status-gates")?.textContent === "2/2 gates",
   );

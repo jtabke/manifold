@@ -9,8 +9,8 @@ import type { HudController } from "./hud.ts";
 import { ICON_CLOSE, ICON_HELP, ICON_LOCK, ICON_SPLIT_H, ICON_SPLIT_V } from "./icons.ts";
 import { renderShelfBody } from "./shelf.ts";
 
-export type PaneView = "canvas" | "designs" | "budget" | "shelf" | "knobs" | "map3d" | "map2d" | "pareto" | "tornado" | "stress" | "compare" | "calibrate";
-export type WorkspacePreset = "canvas" | "designs" | "trade" | "stress" | "review";
+export type PaneView = "canvas" | "budget" | "shelf" | "knobs" | "map3d" | "map2d" | "pareto" | "tornado" | "stress" | "compare" | "calibrate";
+export type WorkspacePreset = "canvas" | "trade" | "stress" | "review";
 export interface PaneNode {
   kind: "pane"; id: string; view: PaneView;
   camera?: Camera; visualMode?: boolean; lensIdx?: number; yaw?: number; pitch?: number; axisOffset?: number;
@@ -30,6 +30,7 @@ export interface WorkspaceController {
 let activeWorkspace: WorkspaceController | null = null;
 let benchLoader: ((targets: CalibrateTarget[], autoFit?: boolean) => void) | null = null;
 export const openWorkspaceView = (view: PaneView): void => { activeWorkspace?.openView(view); };
+export const setWorkspacePreset = (preset: WorkspacePreset): void => { activeWorkspace?.setPreset(preset); };
 export const toggleWorkspacePreset = (preset: WorkspacePreset): void => { activeWorkspace?.togglePreset(preset); };
 export const loadBenchTargets = (targets: CalibrateTarget[], autoFit = true): void => { benchLoader?.(targets, autoFit); };
 
@@ -55,13 +56,12 @@ export function parseBenchCsv(text: string, doc: Document): CalibrateTarget[] | 
 }
 
 const VIEW_LABELS: ReadonlyArray<[PaneView, string]> = [
-  ["canvas", "Canvas"], ["designs", "All Designs"], ["budget", "Budget Sizing"], ["shelf", "Block Shelf"], ["knobs", "Knob Deck"],
+  ["canvas", "Canvas"], ["budget", "Budget Sizing"], ["shelf", "Block Shelf"], ["knobs", "Knob Deck"],
   ["map2d", "2D Slice"], ["pareto", "Pareto"], ["map3d", "3D Volume"], ["tornado", "3σ Tornado"],
   ["stress", "Stress Lab"], ["compare", "Compare"], ["calibrate", "Calibrate"],
 ];
 const VIEW_HELP: Record<PaneView, string> = {
-  canvas: "Infinite spatial whiteboard. Sketch the problem with I (Pen, Shapes, Text), map subsystems, scrub faders, or split for independent Visual/Math cameras.",
-  designs: "All competing system architectures rendered live side-by-side at a glance. Click Focus to zoom into any design, or Fork to branch a new architecture variant.",
+  canvas: "Infinite spatial whiteboard. Sketch the problem with I (Pen, Shapes, Text), map subsystems, scrub faders, switch to All Concepts for side-by-side artboards, or split for independent Visual/Math cameras.",
   budget: "Proportional physical sizing breakdown across subsystems (labeled by active technology tab) and competing Concepts. Click Metric ↻ to cycle shared dimensions.",
   shelf: "Click or drag any domain-agnostic physics block or live solution-space card onto the canvas. Matching symbols auto-wire automatically.",
   knobs: "Live fader bank of every unlocked input parameter grouped by subsystem. Red/green ribbons show 1D feasible ranges. Click ↓/↑ to set Minimize/Maximize preference, or lock to mark Sacred.",
@@ -80,7 +80,6 @@ const mkSplit = (dir: "h" | "v", ratio: number, a: LayoutNode, b: LayoutNode): S
 
 const PRESETS: Record<WorkspacePreset, () => LayoutNode> = {
   canvas: () => mkPane("canvas"),
-  designs: () => mkPane("designs"),
   trade: () => mkSplit("h", 0.56, mkPane("canvas"), mkSplit("v", 0.48, mkPane("budget"), mkPane("pareto"))),
   stress: () => mkSplit("h", 0.56, mkPane("canvas", { lensIdx: 1 }), mkSplit("v", 0.56, mkPane("stress"), mkPane("tornado"))),
   review: () => mkSplit("v", 0.54, mkPane("canvas"), mkPane("compare")),
@@ -106,7 +105,6 @@ function removeNodeById(n: LayoutNode, id: string): LayoutNode | null {
 const WS_STORAGE_KEY = "manifold.ws.v1";
 export function initWorkspace(state: AppState, hud: HudController): WorkspaceController {
   const rootEl = document.getElementById("workspace-root")!;
-  const presetBar = document.getElementById("ws-presets")!;
   const btnSplit = document.getElementById("btn-ws-split") as HTMLButtonElement | null;
   let activePreset: WorkspacePreset = "canvas";
   let tree: LayoutNode = PRESETS.canvas();
@@ -115,7 +113,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     if (saved && saved.preset in PRESETS && saved.tree?.kind) { activePreset = saved.preset; tree = saved.tree; }
   } catch { /* ignore */ }
   const saveWs = () => { try { localStorage.setItem(WS_STORAGE_KEY, JSON.stringify({ preset: activePreset, tree })); } catch { /* ignore */ } };
-  let secondaryCanvases: Array<{ node: PaneNode; canvas: HTMLCanvasElement; caseId?: string }> = [];
+  let secondaryCanvases: Array<{ node: PaneNode; canvas: HTMLCanvasElement }> = [];
   let visualPaneDrawers: Array<() => void> = [];
   let lastSyncedSnap: AppState["snap"] | null = null;
   let cachedRev = -1, cachedCases = "";
@@ -353,43 +351,6 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     state.showToast(`Forked ${name} — swap subsystem tabs or tune parameters to diverge`);
   }
 
-  function renderDesignsBody(body: HTMLElement, node: PaneNode): void {
-    body.className = "ws-body ws-scroll"; body.innerHTML = "";
-    const cases = state.doc.cases.length ? state.doc.cases : [makeCase("nominal", "Current Design")];
-    const activeId = state.snap.activeCases[0] ?? cases[0]?.id, metrics = discoverBudgetMetrics();
-    const metric = metrics.length ? metrics[(node.axisOffset ?? 0) % metrics.length] : null;
-    const hdr = el("div", "ws-budget-hdr"); hdr.style.padding = "8px 10px 2px";
-    hdr.innerHTML = `<span><b>All System Designs</b> · ${cases.length} live concept${cases.length === 1 ? "" : "s"} side-by-side</span>`;
-    const bFork = el("button", "hud-btn primary-btn", "+ Fork Design");
-    bFork.onclick = () => forkConcept(cases.find((c) => c.id === activeId));
-    hdr.appendChild(bFork); body.appendChild(hdr);
-
-    const grid = el("div", "ws-designs-grid");
-    const snaps = cases.map((k) => ({ k, sn: k.id === activeId ? state.snap : state.engine.evaluateActive([k.id]) }));
-    const maxTotal = metric ? Math.max(1e-12, ...snaps.map(({ k, sn }) => buildBudgetBar(sn, k, metric[0], metric[1].unit, 1).total)) : 1;
-    for (const { k, sn } of snaps) {
-      const tile = el("div", `ws-design-tile${k.id === activeId ? " active" : ""}`), head = el("div", "ws-design-head");
-      const ok = sn.passingGates >= sn.totalGates;
-      head.innerHTML = `<b class="ws-concept-name">${escapeHtml(k.name)}</b><span class="pareto-gates ${ok ? "pass" : "fail"}">${sn.passingGates}/${sn.totalGates}</span>`;
-      const bFocus = el("button", "ws-head-btn", "Focus"), bDup = el("button", "ws-head-btn", "Fork");
-      bFocus.onclick = () => { if (k.id !== activeId) state.commit([{ op: "setActiveCases", caseIds: [k.id] }]); ctrl.setPreset("canvas"); };
-      bDup.onclick = () => forkConcept(k);
-      head.append(bFocus, bDup);
-      const cv = el("canvas", "ws-design-cv") as HTMLCanvasElement;
-      cv.title = "Click to open this design on the full Canvas";
-      cv.onclick = () => { if (k.id !== activeId) state.commit([{ op: "setActiveCases", caseIds: [k.id] }]); ctrl.setPreset("canvas"); };
-      secondaryCanvases.push({ node, canvas: cv, caseId: k.id });
-      const foot = el("div", "ws-design-foot");
-      if (metric) {
-        const { bar, total } = buildBudgetBar(sn, k, metric[0], metric[1].unit, maxTotal);
-        const row = el("div", "ws-knob-top"); row.innerHTML = `<span class="status-muted">${escapeHtml(metric[0])}</span><span class="ws-knob-val">${escapeHtml(fmtValUnit(total, metric[1].unit))}</span>`;
-        foot.append(row, bar);
-      }
-      tile.append(head, cv, foot); grid.appendChild(tile);
-    }
-    body.appendChild(grid);
-  }
-
   function renderBudgetBody(body: HTMLElement, node: PaneNode): void {
     body.className = "ws-body ws-scroll"; body.innerHTML = "";
     const cases = state.doc.cases.length ? state.doc.cases : [makeCase("nominal", "Current")];
@@ -561,7 +522,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     head.appendChild(sel);
 
     const mid = el("div", "ws-head-mid");
-    if (node.view === "map3d" || node.view === "map2d" || node.view === "budget" || node.view === "designs") { const bAx = el("button", "ws-head-btn", node.view === "budget" || node.view === "designs" ? "Metric ↻" : "Axes ↻"); bAx.onclick = () => { node.axisOffset = (node.axisOffset ?? 0) + 1; playGameTone("tick"); rebuild(); }; mid.appendChild(bAx); }
+    if (node.view === "map3d" || node.view === "map2d" || node.view === "budget") { const bAx = el("button", "ws-head-btn", node.view === "budget" ? "Metric ↻" : "Axes ↻"); bAx.onclick = () => { node.axisOffset = (node.axisOffset ?? 0) + 1; playGameTone("tick"); rebuild(); }; mid.appendChild(bAx); }
     else if (node.view === "canvas" && primaryCanvasMounted) {
       const bMode = el("button", "ws-head-btn", node.visualMode === false ? "Math" : "Visual"), bLens = el("button", "ws-head-btn", (node.lensIdx ?? 0) === 1 ? "Margin" : "Clean");
       bMode.onclick = () => { node.visualMode = node.visualMode === false; bMode.textContent = node.visualMode ? "Visual" : "Math"; state.scheduleDraw(); };
@@ -593,8 +554,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       cv.onpointerup = () => { pan = false; };
       cv.onwheel = (e) => { e.preventDefault(); if (!node.camera) return; const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, nz = clamp(node.camera.zoom * Math.exp(-e.deltaY * 0.0015), 0.14, 2.5); node.camera.x = mx - ((mx - node.camera.x) / node.camera.zoom) * nz; node.camera.y = my - ((my - node.camera.y) / node.camera.zoom) * nz; node.camera.zoom = nz; state.scheduleDraw(); };
       secondaryCanvases.push({ node, canvas: cv });
-    } else if (node.view === "designs") renderDesignsBody(body, node);
-    else if (node.view === "budget") renderBudgetBody(body, node);
+    } else if (node.view === "budget") renderBudgetBody(body, node);
     else if (node.view === "shelf") renderShelfBody(body, state, hud);
     else if (node.view === "knobs") renderKnobsBody(body);
     else if (node.view === "stress") renderStressBody(body);
@@ -617,14 +577,10 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     rootEl.appendChild(buildDom(tree, total));
     if (!primaryCanvasMounted) { state.canvas.classList.add("hidden"); rootEl.appendChild(state.canvas); }
     else state.canvas.classList.remove("hidden");
-    presetBar.querySelectorAll<HTMLButtonElement>("[data-ws]").forEach((b) => b.classList.toggle("active", b.dataset.ws === activePreset));
     saveWs(); hud.renderHud();
     requestAnimationFrame(() => { if (primaryCanvasMounted) state.fitCameraToCards(undefined, true); state.scheduleDraw(); });
   }
 
-  presetBar.querySelectorAll<HTMLButtonElement>("[data-ws]").forEach((b) => {
-    b.onclick = () => { activePreset = b.dataset.ws as WorkspacePreset; tree = PRESETS[activePreset](); playGameTone("tick"); rebuild(); };
-  });
   if (btnSplit) btnSplit.onclick = () => { tree = splitNodeById(tree, firstPane(tree).id, "h"); playGameTone("tick"); rebuild(); };
 
   const ctrl: WorkspaceController = {
@@ -641,21 +597,11 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     drawSecondaryCanvases(base) {
       if (lastSyncedSnap !== state.snap) { lastSyncedSnap = state.snap; for (const fn of visualPaneDrawers) fn(); }
       const dpr = window.devicePixelRatio || 1;
-      for (const { node, canvas: cv, caseId } of secondaryCanvases) {
+      for (const { node, canvas: cv } of secondaryCanvases) {
         const w = cv.clientWidth, h = cv.clientHeight; if (w < 10 || h < 10) continue;
         if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
         const ctx = cv.getContext("2d")!; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (caseId) {
-          const cards = Object.values(state.doc.cards).filter((c) => !c.muted);
-          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-          for (const c of cards) { minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + Math.max(120, c.bounds.height)); }
-          const zoom = cards.length ? clamp(Math.min((w - 24) / Math.max(1, maxX - minX), (h - 24) / Math.max(1, maxY - minY)), 0.14, 0.72) : 0.4;
-          const cam: Camera = { zoom, x: w / 2 - ((minX + maxX) / 2) * zoom, y: h / 2 - ((minY + maxY) / 2) * zoom };
-          const sn = caseId === state.snap.activeCases[0] ? state.snap : state.engine.evaluateActive([caseId]);
-          renderCanvas(ctx, w, h, { ...base, snap: sn, baselineSnap: null, camera: cam, visualMode: true, lens: "schematic", selectedCardIds: new Set(), hoveredCardId: null });
-        } else {
-          renderCanvas(ctx, w, h, { ...base, camera: node.camera ?? state.camera, visualMode: node.visualMode ?? false, lens: (node.lensIdx ?? 0) === 1 ? "margin" : "schematic" });
-        }
+        renderCanvas(ctx, w, h, { ...base, camera: node.camera ?? state.camera, visualMode: node.visualMode ?? false, lens: (node.lensIdx ?? 0) === 1 ? "margin" : "schematic" });
       }
     },
     getPreset: () => activePreset,

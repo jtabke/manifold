@@ -25,7 +25,7 @@
           },
           {
             "id": "pack-ssb",
-            "name": "Solid-State 280 Wh/kg",
+            "name": "Solid-State",
             "fidelity": { "kind": "equations" },
             "lines": [
               "E_bat = 520 ± 15 Wh",
@@ -36,7 +36,7 @@
           },
           {
             "id": "pack-hybrid",
-            "name": "Gas-Hybrid 950 Wh/kg",
+            "name": "Gas-Hybrid",
             "fidelity": { "kind": "equations" },
             "lines": [
               "E_bat = 900 ± 20 Wh",
@@ -170,58 +170,6 @@
           "endurance": { "unit": "min", "scaleBy": "none", "lock": "tunable" }
         },
         "iterative": false
-      },
-      "markup": [],
-      "metadata": {}
-    }
-  },
-  {
-    "op": "addCard",
-    "card": {
-      "id": "map3d_main",
-      "name": "3D Feasible Volume (E_bat × Payload × Power)",
-      "revision": 0,
-      "bounds": { "x": 790, "y": 75, "width": 330, "height": 265 },
-      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
-      "tags": ["view"],
-      "muted": false,
-      "count": 1,
-      "visual": {
-        "type": "view",
-        "viewKind": {
-          "kind": "feasibleMap3D",
-          "xCard": "battery",
-          "xSymbol": "E_bat",
-          "yCard": "airframe",
-          "ySymbol": "m_payload",
-          "zCard": "airframe",
-          "zSymbol": "P_hover"
-        }
-      },
-      "markup": [],
-      "metadata": {}
-    }
-  },
-  {
-    "op": "addCard",
-    "card": {
-      "id": "map2d_main",
-      "name": "2D Slice (E_bat × Payload)",
-      "revision": 0,
-      "bounds": { "x": 790, "y": 370, "width": 330, "height": 245 },
-      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
-      "tags": ["view"],
-      "muted": false,
-      "count": 1,
-      "visual": {
-        "type": "view",
-        "viewKind": {
-          "kind": "feasibleMap2D",
-          "xCard": "battery",
-          "xSymbol": "E_bat",
-          "yCard": "airframe",
-          "ySymbol": "m_payload"
-        }
       },
       "markup": [],
       "metadata": {}
