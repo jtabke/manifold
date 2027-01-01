@@ -41,6 +41,11 @@ html, body, #app { margin: 0; padding: 0; width: 100%; height: 100%; overflow: h
 .ws-shelf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-top: 6px; }
 .ws-shelf-card { appearance: none; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 8px 9px; border-radius: 7px; border: 1px solid var(--border-subtle); background: var(--bg); color: var(--ink); cursor: pointer; }
 .ws-shelf-card:hover { border-color: var(--accent); background: var(--surface-elev); } .ws-shelf-card b { font-size: 11px; font-weight: 600; } .ws-shelf-card span { font-size: 10px; color: var(--muted); font-family: var(--font-mono); }
+.ws-budget-hdr { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--ink-sec); padding: 2px 2px 6px; }
+.ws-budget-concept { padding: 7px 8px; border-radius: 7px; border: 1px solid var(--border-subtle); background: var(--bg); margin-bottom: 6px; cursor: pointer; display: flex; flex-direction: column; gap: 5px; }
+.ws-budget-concept.active { border-color: var(--accent); background: var(--surface-elev); } .ws-concept-name { font-size: 11px; color: var(--ink); flex: 1; }
+.ws-budget-bar { display: flex; height: 22px; border-radius: 5px; overflow: hidden; gap: 1.5px; background: var(--surface-solid); }
+.ws-budget-seg { display: flex; align-items: center; justify-content: center; font: 600 9.5px var(--font-mono); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; text-shadow: 0 1px 2px rgba(0,0,0,0.45); }
 .ws-scroll { overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .ws-knob-group { display: flex; flex-direction: column; gap: 6px; background: var(--surface-solid); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 7px 9px; }
 .ws-knob-hdr { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }

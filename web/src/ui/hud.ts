@@ -850,7 +850,8 @@ export function initHud(state: AppState): HudController {
   for (const [btnId, popId] of [["btn-menu", "file-menu"], ["btn-menu-help", "help-popover"], ["btn-case-more", "case-popover"], ["btn-filter", "tag-popover"], ["btn-help", "help-popover"]] as const) {
     $(btnId).onclick = () => state.togglePopover($(popId));
   }
-  $("btn-cmd").onclick = $("empty-new-card").onclick = openPalette;
+  $("btn-cmd").onclick = openPalette;
+  $("empty-sketch-problem").onclick = () => { state.activeTool = "ink"; state.inkMode = true; $("empty-state").classList.add("hidden"); renderHud(); state.showToast("Draw your problem or vehicle on the canvas · select any sketch to Crystallize into physics", 3800); };
   for (const [id, fn] of [
     ["btn-new", () => { void resetWorkspace(`blank-${Date.now()}`, undefined, "Blank canvas ready — pick or drag a block from the Shelf"); }],
     ["empty-open-shelf", () => openWorkspaceView("shelf")],

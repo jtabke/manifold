@@ -33,6 +33,17 @@
               "e_spec = 280 Wh/kg",
               "mass = E_bat / e_spec"
             ]
+          },
+          {
+            "id": "pack-hybrid",
+            "name": "Gas-Hybrid 950 Wh/kg",
+            "fidelity": { "kind": "equations" },
+            "lines": [
+              "E_bat = 900 ± 20 Wh",
+              "eta_pack = 0.36",
+              "e_spec = 950 Wh/kg",
+              "mass = E_bat / e_spec + 0.85 kg"
+            ]
           }
         ],
         "activeTab": "pack-21700",
@@ -224,8 +235,38 @@
   { "op": "addLink", "link": { "id": "l-mprop", "from": { "anchor": "symbol", "cardId": "prop", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_total" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
   { "op": "addLink", "link": { "id": "l-mframe", "from": { "anchor": "symbol", "cardId": "airframe", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_total" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
   {
+    "op": "addCard",
+    "card": {
+      "id": "mission_sketch",
+      "name": "Mission Profile Sketch",
+      "revision": 0,
+      "bounds": { "x": 410, "y": 40, "width": 310, "height": 112 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["mission"],
+      "muted": false,
+      "count": 1,
+      "visual": {
+        "type": "sketch",
+        "marks": [
+          { "shape": "text", "u": 0.04, "v": 0.08, "text": "MISSION: VTOL LIFT & CRUISE (≥28 min · ≤8.5 kg)", "color": "#8b98a9" },
+          { "shape": "line", "u1": 0.06, "v1": 0.82, "u2": 0.94, "v2": 0.82, "color": "#475569", "width": 1.2 },
+          { "shape": "pen", "color": "#38bdf8", "width": 2.2, "points": [{ "u": 0.10, "v": 0.80 }, { "u": 0.14, "v": 0.36 }, { "u": 0.50, "v": 0.34 }, { "u": 0.86, "v": 0.36 }, { "u": 0.90, "v": 0.80 }] },
+          { "shape": "text", "u": 0.06, "v": 0.86, "text": "HOVER", "color": "#38bdf8" },
+          { "shape": "text", "u": 0.40, "v": 0.20, "text": "CRUISE + PAYLOAD", "color": "#22c55e" },
+          { "shape": "text", "u": 0.80, "v": 0.86, "text": "LAND", "color": "#38bdf8" }
+        ]
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
     "op": "upsertCase",
-    "case": { "id": "nominal", "name": "Nominal Cruise", "status": "adopted", "kind": { "kind": "overlay" }, "overrides": {}, "tabSelections": {}, "mutedCards": [], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
+    "case": { "id": "nominal", "name": "Electric Quad", "status": "adopted", "kind": { "kind": "overlay" }, "overrides": {}, "tabSelections": {}, "mutedCards": [], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
+  },
+  {
+    "op": "upsertCase",
+    "case": { "id": "gas-hybrid", "name": "Gas-Hybrid Concept", "status": "draft", "kind": { "kind": "overlay" }, "overrides": { "airframe.m_payload": "3.0 kg" }, "tabSelections": { "battery": "pack-hybrid", "prop": "prop-18" }, "mutedCards": [], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
   },
   {
     "op": "upsertCase",

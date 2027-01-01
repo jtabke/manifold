@@ -3,13 +3,13 @@ import { activeCaseStack, activeTabOf, convertValueToUnit, downloadBlob, el, esc
 import { clamp, fmtDisplayValUnit, fmtValUnit, LITERAL_SCRUB_RE, parseQtyText, parseScrubLiteral, patchAssignmentLine } from "../viewport/mathFormat.ts";
 import { playGameTone } from "../viewport/overlays.ts";
 import { renderCanvas, type Camera, type RenderState } from "../viewport/renderer.ts";
-import { getTheme } from "../viewport/theme.ts";
+import { getTheme, subsystemAccent } from "../viewport/theme.ts";
 import { MAP2D_PAD, drawMap2DCanvas, drawMap2DCrosshair, drawMap2DProposal, drawMap3DVolume, drawParetoViewCard, drawTornadoViewCard, map2DOverlay, pickMap3DVoxel } from "../viewport/viewCards.ts";
 import type { HudController } from "./hud.ts";
 import { ICON_CLOSE, ICON_HELP, ICON_LOCK, ICON_SPLIT_H, ICON_SPLIT_V } from "./icons.ts";
 import { renderShelfBody } from "./shelf.ts";
 
-export type PaneView = "canvas" | "shelf" | "knobs" | "map3d" | "map2d" | "pareto" | "tornado" | "stress" | "compare" | "calibrate";
+export type PaneView = "canvas" | "budget" | "shelf" | "knobs" | "map3d" | "map2d" | "pareto" | "tornado" | "stress" | "compare" | "calibrate";
 export type WorkspacePreset = "canvas" | "trade" | "stress" | "review";
 export interface PaneNode {
   kind: "pane"; id: string; view: PaneView;
@@ -55,12 +55,14 @@ export function parseBenchCsv(text: string, doc: Document): CalibrateTarget[] | 
 }
 
 const VIEW_LABELS: ReadonlyArray<[PaneView, string]> = [
-  ["canvas", "Canvas"], ["shelf", "Block Shelf"], ["knobs", "Knob Deck"], ["map3d", "3D Volume"], ["map2d", "2D Slice"],
-  ["pareto", "Pareto"], ["tornado", "3σ Tornado"], ["stress", "Stress Lab"], ["compare", "Compare"], ["calibrate", "Calibrate"],
+  ["canvas", "Canvas"], ["budget", "Budget Sizing"], ["shelf", "Block Shelf"], ["knobs", "Knob Deck"],
+  ["map2d", "2D Slice"], ["pareto", "Pareto"], ["map3d", "3D Volume"], ["tornado", "3σ Tornado"],
+  ["stress", "Stress Lab"], ["compare", "Compare"], ["calibrate", "Calibrate"],
 ];
 const VIEW_HELP: Record<PaneView, string> = {
-  canvas: "Infinite spatial workbench. Double-click to add cards, drag wire handles to couple symbols, scrub faders, or press I to draw freehand. Split for independent Visual/Math cameras.",
-  shelf: "Click any domain-agnostic physics block or live solution-space card to spawn it onto the canvas. When a card is selected, matching symbols auto-wire automatically.",
+  canvas: "Infinite spatial workbench. Sketch the problem with I, drop reference diagrams, map subsystems, scrub faders, or split for independent Visual/Math cameras.",
+  budget: "Proportional physical sizing breakdown across subsystems and competing Concepts (Cases). Click Metric ↻ to cycle shared dimensions; hover a Concept to preview or click to switch.",
+  shelf: "Click or drag any domain-agnostic physics block or live solution-space card onto the canvas. Matching symbols auto-wire automatically.",
   knobs: "Live fader bank of every unlocked input parameter grouped by subsystem. Red/green ribbons show 1D feasible ranges. Click ↓/↑ to set Minimize/Maximize preference, or lock to mark Sacred.",
   map3d: "True 3-input (X, Y, Z) feasible design volume. Drag to orbit, click any green/amber voxel to snap parameters there, or click Axes ↻ to switch inputs.",
   map2d: "Interactive 2D feasibility contour slice with 0% constraint walls. Drag anywhere on the map to morph the system live at 60fps, or click Axes ↻ to cycle axes.",
@@ -77,7 +79,7 @@ const mkSplit = (dir: "h" | "v", ratio: number, a: LayoutNode, b: LayoutNode): S
 
 const PRESETS: Record<WorkspacePreset, () => LayoutNode> = {
   canvas: () => mkPane("canvas"),
-  trade: () => mkSplit("h", 0.27, mkPane("knobs"), mkSplit("v", 0.54, mkPane("map3d"), mkSplit("h", 0.52, mkPane("map2d"), mkPane("pareto")))),
+  trade: () => mkSplit("h", 0.56, mkPane("canvas"), mkSplit("v", 0.44, mkPane("budget"), mkSplit("h", 0.5, mkPane("map2d"), mkPane("pareto")))),
   stress: () => mkSplit("h", 0.56, mkPane("canvas", { lensIdx: 1 }), mkSplit("v", 0.56, mkPane("stress"), mkPane("tornado"))),
   review: () => mkSplit("v", 0.54, mkPane("canvas"), mkPane("compare")),
 };
@@ -210,13 +212,20 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       const rows = tab.lines.map((line, lineIndex) => ({ line, lineIndex, lit: parseScrubLiteral(line) })).filter((r) => Boolean(r.lit));
       if (!rows.length) continue;
       const grp = el("div", "ws-knob-group"), hdrRow = el("div", "ws-knob-top");
+      grp.onmouseenter = () => { state.hoveredCardId = card.id; state.scheduleDraw(); };
+      grp.onmouseleave = () => { if (state.hoveredCardId === card.id) { state.hoveredCardId = null; state.scheduleDraw(); } };
       hdrRow.appendChild(el("div", "ws-knob-hdr", card.name));
+      const hActs = el("div", "pill-row");
       if (card.count > 1) {
-        const mWrap = el("div", "pill-row"), bDn = el("button", "ws-opt-btn", "−"), bUp = el("button", "ws-opt-btn", "+");
+        const bDn = el("button", "ws-opt-btn", "−"), bUp = el("button", "ws-opt-btn", "+");
         bDn.onclick = () => { if (card.count > 1) state.commit([{ op: "setCount", cardId: card.id, count: card.count - 1 }], `Count ${card.name} → ${card.count - 1}×`); };
         bUp.onclick = () => state.commit([{ op: "setCount", cardId: card.id, count: card.count + 1 }], `Count ${card.name} → ${card.count + 1}×`);
-        mWrap.append(bDn, el("span", "ws-knob-val", `${card.count}×`), bUp); hdrRow.appendChild(mWrap);
+        hActs.append(bDn, el("span", "ws-knob-val", `${card.count}×`), bUp);
       }
+      const bAddP = el("button", "ws-opt-btn", "+");
+      bAddP.title = `Add a new parameter to ${card.name}`;
+      bAddP.onclick = () => { const raw = window.prompt(`Add parameter to ${card.name} (e.g. k = 10 W):`); if (raw?.trim()) state.commit([{ op: "patchTabLines", cardId: card.id, tabId: tab.id, lines: [...tab.lines, raw.trim().replaceAll("+-", "±")] }], `Add param to ${card.name}`); };
+      hActs.appendChild(bAddP); hdrRow.appendChild(hActs);
       grp.appendChild(hdrRow);
       for (const { line, lineIndex, lit } of rows) {
         if (!lit) continue; total++;
@@ -290,6 +299,65 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       btn.onmouseleave = () => { if (state.baselineSnap) { state.snap = state.baselineSnap; state.baselineSnap = null; state.scheduleDraw(); } };
       btn.onclick = () => { const id = uniqueCaseId(state.doc, "stress"); state.commit([{ op: "upsertCase", case: { ...makeCase(id, `Stress: ${s.label}`, s.overrides), activeCounts: s.activeCounts, mutedCards: s.mutedCards } }, { op: "setActiveCases", caseIds: [id] }], `Adopt stress corner: ${s.label}`); state.showToast(`Adopted Case: Stress: ${s.label}`); };
       body.appendChild(btn);
+    }
+  }
+
+  function renderBudgetBody(body: HTMLElement, node: PaneNode): void {
+    body.className = "ws-body ws-scroll"; body.innerHTML = "";
+    const cases = state.doc.cases.length ? state.doc.cases : [{ id: "nominal", name: "Current", status: "adopted" as const, kind: { kind: "overlay" as const }, overrides: {}, tabSelections: {}, mutedCards: [], activeCounts: {}, addedCards: [], addedLinks: [] }];
+    const activeId = state.snap.activeCases[0] ?? cases[0]?.id;
+    // Discover all shared physical dimensions dynamically (preferring rollup-tagged symbols)
+    const symCounts = new Map<string, { count: number; rollup: boolean; unit: string }>();
+    for (const c of Object.values(state.doc.cards)) {
+      if (!c.model || c.muted || c.visual?.type === "view") continue;
+      for (const [sym, se] of Object.entries(state.snap.cards[c.id]?.symbols ?? {})) {
+        const v = se.value; if (v.kind !== "scalar" && v.kind !== "ensemble") continue;
+        const val = v.kind === "scalar" ? v.value : v.nominal; if (!Number.isFinite(val) || val <= 0 || !v.unit || v.unit === "1") continue;
+        const cur = symCounts.get(sym) ?? { count: 0, rollup: false, unit: v.unit };
+        cur.count++; if (c.model.symbols[sym]?.rollup) cur.rollup = true;
+        symCounts.set(sym, cur);
+      }
+    }
+    const metrics = Array.from(symCounts.entries()).sort((a, b) => Number(b[1].rollup) - Number(a[1].rollup) || b[1].count - a[1].count || a[0].localeCompare(b[0]));
+    if (!metrics.length) { body.innerHTML = `<div class="explore-empty">Add cards with dimensioned quantities to see proportional physical sizing across subsystems.</div>`; return; }
+    const [metricSym, metricInfo] = metrics[(node.axisOffset ?? 0) % metrics.length];
+    const conceptRows = cases.map((k) => {
+      const sn = k.id === activeId ? state.snap : state.engine.evaluateActive([k.id]);
+      const segs: Array<{ cardId: string; name: string; tags: string[]; val: number; fmt: string }> = [];
+      for (const c of Object.values(state.doc.cards)) {
+        if (!c.model || c.muted || k.mutedCards.includes(c.id) || c.visual?.type === "view") continue;
+        const se = sn.cards[c.id]?.symbols[metricSym]; if (!se) continue;
+        const v = se.value; if (v.kind !== "scalar" && v.kind !== "ensemble") continue;
+        const raw = v.kind === "scalar" ? v.value : v.nominal; if (!Number.isFinite(raw) || raw <= 0 || v.unit !== metricInfo.unit) continue;
+        const mult = c.model.symbols[metricSym]?.scaleBy === "installedCount" ? c.count : c.model.symbols[metricSym]?.scaleBy === "activeCount" ? (k.activeCounts[c.id] ?? c.activeCount ?? c.count) : 1;
+        segs.push({ cardId: c.id, name: c.name, tags: c.tags, val: raw * mult, fmt: se.formatted });
+      }
+      segs.sort((a, b) => b.val - a.val);
+      return { k, sn, segs, total: segs.reduce((s, x) => s + x.val, 0) };
+    });
+    const maxTotal = Math.max(1e-12, ...conceptRows.map((r) => r.total));
+    const hdr = el("div", "ws-budget-hdr");
+    hdr.innerHTML = `<span>Proportional <b>${escapeHtml(metricSym)}</b> Breakdown (${escapeHtml(metricInfo.unit)})</span><span class="status-muted">${cases.length} concept${cases.length === 1 ? "" : "s"}</span>`;
+    body.appendChild(hdr);
+    for (const row of conceptRows) {
+      const card = el("div", `ws-budget-concept${row.k.id === activeId ? " active" : ""}`);
+      const ok = row.sn.passingGates >= row.sn.totalGates;
+      card.innerHTML = `<div class="ws-knob-top"><b class="ws-concept-name">${escapeHtml(row.k.name)}</b><span class="ws-knob-val">${escapeHtml(fmtValUnit(row.total, metricInfo.unit))}</span><span class="pareto-gates ${ok ? "pass" : "fail"}">${row.sn.passingGates}/${row.sn.totalGates}</span></div>`;
+      const bar = el("div", "ws-budget-bar");
+      for (const seg of row.segs) {
+        const wPct = (seg.val / maxTotal) * 100;
+        const piece = el("div", "ws-budget-seg");
+        piece.style.width = `${Math.max(2, wPct).toFixed(1)}%`;
+        piece.style.background = subsystemAccent(seg.tags);
+        piece.title = `${seg.name}: ${fmtValUnit(seg.val, metricInfo.unit)} (${Math.round((seg.val / Math.max(1e-12, row.total)) * 100)}%)`;
+        if (wPct >= 14) piece.textContent = `${seg.name.split(" ")[0]} ${Math.round((seg.val / Math.max(1e-12, row.total)) * 100)}%`;
+        piece.onmouseenter = (e) => { e.stopPropagation(); state.hoveredCardId = seg.cardId; state.scheduleDraw(); };
+        piece.onmouseleave = () => { if (state.hoveredCardId === seg.cardId) { state.hoveredCardId = null; state.scheduleDraw(); } };
+        bar.appendChild(piece);
+      }
+      card.appendChild(bar);
+      card.onclick = () => { if (row.k.id !== activeId) state.commit([{ op: "setActiveCases", caseIds: [row.k.id] }], `Switch to ${row.k.name}`); };
+      body.appendChild(card);
     }
   }
 
@@ -442,7 +510,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     head.appendChild(sel);
 
     const mid = el("div", "ws-head-mid");
-    if (node.view === "map3d" || node.view === "map2d") { const bAx = el("button", "ws-head-btn", "Axes ↻"); bAx.onclick = () => { node.axisOffset = (node.axisOffset ?? 0) + 1; playGameTone("tick"); rebuild(); }; mid.appendChild(bAx); }
+    if (node.view === "map3d" || node.view === "map2d" || node.view === "budget") { const bAx = el("button", "ws-head-btn", node.view === "budget" ? "Metric ↻" : "Axes ↻"); bAx.onclick = () => { node.axisOffset = (node.axisOffset ?? 0) + 1; playGameTone("tick"); rebuild(); }; mid.appendChild(bAx); }
     else if (node.view === "canvas" && primaryCanvasMounted) {
       const bMode = el("button", "ws-head-btn", node.visualMode === false ? "Math" : "Visual"), bLens = el("button", "ws-head-btn", (node.lensIdx ?? 0) === 1 ? "Margin" : "Clean");
       bMode.onclick = () => { node.visualMode = node.visualMode === false; bMode.textContent = node.visualMode ? "Visual" : "Math"; state.scheduleDraw(); };
@@ -474,7 +542,8 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       cv.onpointerup = () => { pan = false; };
       cv.onwheel = (e) => { e.preventDefault(); if (!node.camera) return; const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, nz = clamp(node.camera.zoom * Math.exp(-e.deltaY * 0.0015), 0.14, 2.5); node.camera.x = mx - ((mx - node.camera.x) / node.camera.zoom) * nz; node.camera.y = my - ((my - node.camera.y) / node.camera.zoom) * nz; node.camera.zoom = nz; state.scheduleDraw(); };
       secondaryCanvases.push({ node, canvas: cv });
-    } else if (node.view === "shelf") renderShelfBody(body, state, hud);
+    } else if (node.view === "budget") renderBudgetBody(body, node);
+    else if (node.view === "shelf") renderShelfBody(body, state, hud);
     else if (node.view === "knobs") renderKnobsBody(body);
     else if (node.view === "stress") renderStressBody(body);
     else if (node.view === "compare") renderCompareBody(body);
