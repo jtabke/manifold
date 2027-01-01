@@ -788,18 +788,13 @@ function drawCard(
   ctx.fillText(truncateToWidth(ctx, displayTitle, Math.max(40, countX - titleLeftX - 8)), titleLeftX, y + 17);
   c.hitRegions.push({ kind: "title", cardId: card.id, rect: { x: x + 8, y: y + 4, width: countX - x - 12, height: 26 } });
   drawDivider(ctx, x, y + 34, w, t.divider);
+  let rSym = "", rollupShare: number | null = null;
   if (instMode && card.model && ce) {
-    let rSym = "", rVal = 0, rUnit = "", rTot = 0;
+    let rVal = 0, rUnit = "", rTot = 0;
     for (const [s, m] of Object.entries(card.model.symbols)) if (m.rollup) { const v = ce.symbols[s]?.value; const n = v?.kind === "scalar" ? v.value : v?.kind === "ensemble" ? v.nominal : 0; if (Number.isFinite(n) && n > 0 && v && "unit" in v && v.unit && v.unit !== "1") { rSym = s; rVal = n; rUnit = v.unit; break; } }
     if (rSym) {
       for (const oc of Object.values(state.doc.cards)) { if (!oc.model || oc.muted || state.snap.cards[oc.id]?.status.state === "muted") continue; const v = state.snap.cards[oc.id]?.symbols[rSym]?.value; const n = v?.kind === "scalar" ? v.value : v?.kind === "ensemble" ? v.nominal : 0; if (Number.isFinite(n) && n > 0 && v && "unit" in v && v.unit === rUnit) rTot += n; }
-      if (rTot > rVal * 1.01) {
-        const share = Math.min(1, rVal / rTot), fillColor = subsystemAccent(card.tags);
-        ctx.save(); roundRect(ctx, x + 1, y + 34, w - 2, h - 35, R - 1); ctx.clip();
-        ctx.globalAlpha = 0.085; ctx.fillStyle = fillColor; ctx.fillRect(x + 1, y + 34, (w - 2) * share, h - 35);
-        ctx.globalAlpha = 0.92; ctx.fillRect(x + 1, y + 32, Math.max(6, (w - 2) * share), 2.8);
-        ctx.restore();
-      }
+      if (rTot > rVal * 1.01) rollupShare = Math.min(1, rVal / rTot);
     }
   }
 
@@ -837,41 +832,31 @@ function drawCard(
 
     if (activeTabObj) {
       if (instMode && ce) {
-        // Jarvis Hero Instrument Bay: Glowing Radial Arc Gauge + Primary Readout + Unit Array
         const derivedLine = [...activeTabObj.lines].reverse().find((l) => { const s = parseAssignSym(l); return s && !parseScrubLiteral(l) && ce.symbols[s]; });
         const heroSym = (derivedLine ? parseAssignSym(derivedLine) : null) ?? parseAssignSym(activeTabObj.lines[0] ?? "") ?? Object.keys(ce.symbols)[0];
         const heroEval = heroSym ? ce.symbols[heroSym] : undefined;
+        const hasGauge = worstMargin !== null || card.count > 1 || rollupShare !== null;
         const cx = x + 31, cy = curY + 23, gr = 16.5, startA = Math.PI * 0.78, sweepA = Math.PI * 1.44;
-        const arcFrac = worstMargin !== null ? Math.max(0.08, Math.min(1, (worstMargin + 40) / 140)) : card.count > 1 ? Math.max(0.08, c.effectiveActiveCount / card.count) : 0.72;
-        const arcCol = hasFail ? t.failFg : worstMargin !== null && worstMargin < 15 ? t.amberFg : hasPass ? t.passFg : t.accent;
         ctx.save(); ctx.lineCap = "round";
-        for (let k = 0; k <= 8; k++) {
-          const a = startA + (k / 8) * sweepA, r1 = gr + 2.6, r2 = gr + (k % 2 === 0 ? 5.0 : 3.8);
-          ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
-          ctx.strokeStyle = t.inkSubtle; ctx.globalAlpha = 0.45; ctx.lineWidth = 0.9; ctx.stroke();
+        if (hasGauge) {
+          const arcFrac = worstMargin !== null ? Math.max(0.08, Math.min(1, (worstMargin + 40) / 140)) : card.count > 1 ? Math.max(0.08, c.effectiveActiveCount / card.count) : Math.max(0.06, rollupShare ?? 0);
+          const arcCol = hasFail ? t.failFg : worstMargin !== null && worstMargin < 15 ? t.amberFg : hasPass ? t.passFg : card.count > 1 && isDegradedCount ? t.amberFg : rollupShare !== null && worstMargin === null && card.count <= 1 ? subsystemAccent(card.tags) : t.accent;
+          ctx.beginPath(); ctx.arc(cx, cy, gr, startA, startA + sweepA); ctx.strokeStyle = t.gaugeTrack; ctx.lineWidth = 3.4; ctx.stroke();
+          const endA = startA + sweepA * arcFrac;
+          ctx.beginPath(); ctx.arc(cx, cy, gr, startA, endA);
+          ctx.strokeStyle = arcCol; ctx.lineWidth = 3.4; if (dark) { ctx.shadowColor = arcCol; ctx.shadowBlur = 8; } ctx.stroke();
+          ctx.shadowBlur = 0; ctx.font = FONT_MONO_BOLD; ctx.fillStyle = arcCol; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          const centerTxt = worstMargin !== null ? `${worstMargin >= 0 ? "+" : ""}${Math.round(worstMargin)}%` : card.count > 1 ? `${c.effectiveActiveCount}/${card.count}` : `${Math.round((rollupShare ?? 0) * 100)}%`;
+          ctx.fillText(centerTxt, cx, cy + 1); ctx.textAlign = "left";
         }
-        ctx.globalAlpha = 1;
-        ctx.beginPath(); ctx.arc(cx, cy, gr, startA, startA + sweepA); ctx.strokeStyle = t.gaugeTrack; ctx.lineWidth = 3.6; ctx.stroke();
-        const endA = startA + sweepA * arcFrac;
-        ctx.beginPath(); ctx.arc(cx, cy, gr, startA, endA);
-        ctx.strokeStyle = arcCol; ctx.lineWidth = 3.6; if (dark) { ctx.shadowColor = arcCol; ctx.shadowBlur = 10; } ctx.stroke();
-        ctx.beginPath(); ctx.arc(cx + Math.cos(endA) * gr, cy + Math.sin(endA) * gr, 2.4, 0, Math.PI * 2); ctx.fillStyle = t.ink; ctx.fill();
-        ctx.shadowBlur = 0; ctx.font = FONT_MONO_BOLD; ctx.fillStyle = arcCol; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        const centerTxt = worstMargin !== null ? `${worstMargin >= 0 ? "+" : ""}${Math.round(worstMargin)}%` : card.count > 1 ? `${c.effectiveActiveCount}/${card.count}` : "LIVE";
-        ctx.fillText(centerTxt, cx, cy + 1); ctx.textAlign = "left";
+        const textX = hasGauge ? x + 58 : x + 14;
         if (heroEval && heroSym) {
           const heroTxt = compactValueText(heroEval.formatted);
           ctx.font = '700 15px "JetBrains Mono Variable", ui-monospace, monospace'; ctx.fillStyle = t.ink; ctx.textBaseline = "middle";
-          ctx.fillText(truncateToWidth(ctx, heroTxt, w - 76), x + 58, curY + 16);
+          ctx.fillText(truncateToWidth(ctx, heroTxt, x + w - textX - 14), textX, curY + 16);
+          const subTxt = rollupShare !== null && card.count <= 1 && worstMargin === null ? `${heroSym} · ${Math.round(rollupShare * 100)}% of total ${rSym}` : card.count > 1 ? `${heroSym} · ${c.effectiveActiveCount}/${card.count} active units` : heroSym;
           ctx.font = FONT_SMALL; ctx.fillStyle = t.inkMuted;
-          ctx.fillText(truncateToWidth(ctx, `${heroSym} · ${activeTabObj.lines.length} eq`, w - 88), x + 58, curY + 34);
-          if (heroEval.value.kind === "ensemble" && card.count <= 1) {
-            const bx = x + w - 42, by = curY + 38, bw = 28, bh = 11;
-            ctx.beginPath(); ctx.moveTo(bx, by);
-            for (let s = 0; s <= 14; s++) { const u = (s / 14) * 2 - 1; ctx.lineTo(bx + (s / 14) * bw, by - Math.exp(-3.2 * u * u) * bh); }
-            ctx.lineTo(bx + bw, by); ctx.closePath(); ctx.fillStyle = arcCol; ctx.globalAlpha = 0.22; ctx.fill();
-            ctx.globalAlpha = 0.85; ctx.strokeStyle = arcCol; ctx.lineWidth = 1.2; ctx.stroke(); ctx.globalAlpha = 1;
-          }
+          ctx.fillText(truncateToWidth(ctx, subTxt, x + w - textX - (card.count > 1 ? card.count * 12 + 18 : 14)), textX, curY + 34);
         }
         if (card.count > 1 && card.count <= 8) {
           for (let u = 0; u < Math.round(card.count); u++) {
@@ -881,10 +866,12 @@ function drawCard(
             c.hitRegions.push({ kind: "unitPip", cardId: card.id, lineIndex: u, rect: { x: ux - 5.5, y: uy - 5.5, width: 11, height: 11 } });
           }
         }
-        const firstTunIdx = activeTabObj.lines.findIndex((l) => { const s = parseAssignSym(l); return Boolean(s && parseScrubLiteral(l) && card.model?.symbols[s]?.lock !== "sacred"); });
-        if (firstTunIdx >= 0) {
-          const s = parseAssignSym(activeTabObj.lines[firstTunIdx]);
-          if (s) c.hitRegions.push({ kind: "scrub", cardId: card.id, tabId: activeTabObj.id, lineIndex: firstTunIdx, symbol: s, rect: { x: cx - gr - 4, y: cy - gr - 4, width: gr * 2 + 8, height: gr * 2 + 8 } });
+        if (hasGauge) {
+          const firstTunIdx = activeTabObj.lines.findIndex((l) => { const s = parseAssignSym(l); return Boolean(s && parseScrubLiteral(l) && card.model?.symbols[s]?.lock !== "sacred"); });
+          if (firstTunIdx >= 0) {
+            const s = parseAssignSym(activeTabObj.lines[firstTunIdx]);
+            if (s) c.hitRegions.push({ kind: "scrub", cardId: card.id, tabId: activeTabObj.id, lineIndex: firstTunIdx, symbol: s, rect: { x: cx - gr - 4, y: cy - gr - 4, width: gr * 2 + 8, height: gr * 2 + 8 } });
+          }
         }
         ctx.restore();
         drawDivider(ctx, x + 10, curY + 46, w - 20, t.divider);
