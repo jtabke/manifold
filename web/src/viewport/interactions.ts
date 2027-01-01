@@ -22,8 +22,8 @@ type DragMode =
   | { kind: "move" | "grab"; startWorld: { x: number; y: number }; origBounds: Map<string, Rect> }
   | { kind: "resize"; cardId: string; startWorld: { x: number; y: number }; orig: Rect }
   | { kind: "marquee" | "crop"; cardId?: string; startWorld: { x: number; y: number } }
-  | { kind: "ink"; cardId: string; tool: Exclude<InkTool, "eraser">; points: MarkupPoint[] }
-  | { kind: "canvasInk"; tool: Exclude<InkTool, "eraser">; points: Point2D[] }
+  | { kind: "ink"; cardId: string; tool: Exclude<InkTool, "eraser" | "text">; points: MarkupPoint[] }
+  | { kind: "canvasInk"; tool: Exclude<InkTool, "eraser" | "text">; points: Point2D[] }
   | { kind: "erase" }
   | { kind: "wire" }
   | { kind: "poke"; cardId: string }
@@ -608,6 +608,13 @@ export function initInteractions(state: AppState, hud: HudController): void {
 
     if (state.activeTool === "ink" || state.inkMode) {
       if (state.inkTool === "eraser") { setMode({ kind: "erase" }); eraseAtWorld(world.x, world.y); return; }
+      if (state.inkTool === "text") {
+        hud.openTransientInput({ x: world.x, y: world.y - 12, width: 220, height: 24 }, "", (val) => {
+          const txt = val.trim(); if (!txt) return;
+          state.commit([{ op: "addCard", card: makeCard("", "Callout", { x: world.x, y: world.y - 12, width: Math.max(120, txt.length * 8.5 + 20), height: 30 }, null, { tags: ["sketch"], visual: { type: "sketch", marks: [{ shape: "text", u: 0.04, v: 0.22, text: txt, color: state.inkColor }] } }) }], "Add whiteboard callout");
+        }, { placeholder: "Annotate whiteboard…" });
+        return;
+      }
       const hitId = hitTestCardInMemory(world.x, world.y);
       const hitCard = hitId ? state.doc.cards[hitId] : undefined;
       if (hitCard && !(hitCard.visual?.type === "sketch" && !hitCard.model)) {

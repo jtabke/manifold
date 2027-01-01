@@ -9,8 +9,8 @@ import type { HudController } from "./hud.ts";
 import { ICON_CLOSE, ICON_HELP, ICON_LOCK, ICON_SPLIT_H, ICON_SPLIT_V } from "./icons.ts";
 import { renderShelfBody } from "./shelf.ts";
 
-export type PaneView = "canvas" | "budget" | "shelf" | "knobs" | "map3d" | "map2d" | "pareto" | "tornado" | "stress" | "compare" | "calibrate";
-export type WorkspacePreset = "canvas" | "trade" | "stress" | "review";
+export type PaneView = "canvas" | "designs" | "budget" | "shelf" | "knobs" | "map3d" | "map2d" | "pareto" | "tornado" | "stress" | "compare" | "calibrate";
+export type WorkspacePreset = "canvas" | "designs" | "trade" | "stress" | "review";
 export interface PaneNode {
   kind: "pane"; id: string; view: PaneView;
   camera?: Camera; visualMode?: boolean; lensIdx?: number; yaw?: number; pitch?: number; axisOffset?: number;
@@ -55,13 +55,14 @@ export function parseBenchCsv(text: string, doc: Document): CalibrateTarget[] | 
 }
 
 const VIEW_LABELS: ReadonlyArray<[PaneView, string]> = [
-  ["canvas", "Canvas"], ["budget", "Budget Sizing"], ["shelf", "Block Shelf"], ["knobs", "Knob Deck"],
+  ["canvas", "Canvas"], ["designs", "All Designs"], ["budget", "Budget Sizing"], ["shelf", "Block Shelf"], ["knobs", "Knob Deck"],
   ["map2d", "2D Slice"], ["pareto", "Pareto"], ["map3d", "3D Volume"], ["tornado", "3σ Tornado"],
   ["stress", "Stress Lab"], ["compare", "Compare"], ["calibrate", "Calibrate"],
 ];
 const VIEW_HELP: Record<PaneView, string> = {
-  canvas: "Infinite spatial workbench. Sketch the problem with I, drop reference diagrams, map subsystems, scrub faders, or split for independent Visual/Math cameras.",
-  budget: "Proportional physical sizing breakdown across subsystems and competing Concepts (Cases). Click Metric ↻ to cycle shared dimensions; hover a Concept to preview or click to switch.",
+  canvas: "Infinite spatial whiteboard. Sketch the problem with I (Pen, Shapes, Text), map subsystems, scrub faders, or split for independent Visual/Math cameras.",
+  designs: "All competing system architectures rendered live side-by-side at a glance. Click Focus to zoom into any design, or Fork to branch a new architecture variant.",
+  budget: "Proportional physical sizing breakdown across subsystems (labeled by active technology tab) and competing Concepts. Click Metric ↻ to cycle shared dimensions.",
   shelf: "Click or drag any domain-agnostic physics block or live solution-space card onto the canvas. Matching symbols auto-wire automatically.",
   knobs: "Live fader bank of every unlocked input parameter grouped by subsystem. Red/green ribbons show 1D feasible ranges. Click ↓/↑ to set Minimize/Maximize preference, or lock to mark Sacred.",
   map3d: "True 3-input (X, Y, Z) feasible design volume. Drag to orbit, click any green/amber voxel to snap parameters there, or click Axes ↻ to switch inputs.",
@@ -79,7 +80,8 @@ const mkSplit = (dir: "h" | "v", ratio: number, a: LayoutNode, b: LayoutNode): S
 
 const PRESETS: Record<WorkspacePreset, () => LayoutNode> = {
   canvas: () => mkPane("canvas"),
-  trade: () => mkSplit("h", 0.56, mkPane("canvas"), mkSplit("v", 0.44, mkPane("budget"), mkSplit("h", 0.5, mkPane("map2d"), mkPane("pareto")))),
+  designs: () => mkPane("designs"),
+  trade: () => mkSplit("h", 0.56, mkPane("canvas"), mkSplit("v", 0.48, mkPane("budget"), mkPane("pareto"))),
   stress: () => mkSplit("h", 0.56, mkPane("canvas", { lensIdx: 1 }), mkSplit("v", 0.56, mkPane("stress"), mkPane("tornado"))),
   review: () => mkSplit("v", 0.54, mkPane("canvas"), mkPane("compare")),
 };
@@ -113,7 +115,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     if (saved && saved.preset in PRESETS && saved.tree?.kind) { activePreset = saved.preset; tree = saved.tree; }
   } catch { /* ignore */ }
   const saveWs = () => { try { localStorage.setItem(WS_STORAGE_KEY, JSON.stringify({ preset: activePreset, tree })); } catch { /* ignore */ } };
-  let secondaryCanvases: Array<{ node: PaneNode; canvas: HTMLCanvasElement }> = [];
+  let secondaryCanvases: Array<{ node: PaneNode; canvas: HTMLCanvasElement; caseId?: string }> = [];
   let visualPaneDrawers: Array<() => void> = [];
   let lastSyncedSnap: AppState["snap"] | null = null;
   let cachedRev = -1, cachedCases = "";
@@ -302,11 +304,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     }
   }
 
-  function renderBudgetBody(body: HTMLElement, node: PaneNode): void {
-    body.className = "ws-body ws-scroll"; body.innerHTML = "";
-    const cases = state.doc.cases.length ? state.doc.cases : [{ id: "nominal", name: "Current", status: "adopted" as const, kind: { kind: "overlay" as const }, overrides: {}, tabSelections: {}, mutedCards: [], activeCounts: {}, addedCards: [], addedLinks: [] }];
-    const activeId = state.snap.activeCases[0] ?? cases[0]?.id;
-    // Discover all shared physical dimensions dynamically (preferring rollup-tagged symbols)
+  function discoverBudgetMetrics(): Array<[string, { count: number; rollup: boolean; unit: string }]> {
     const symCounts = new Map<string, { count: number; rollup: boolean; unit: string }>();
     for (const c of Object.values(state.doc.cards)) {
       if (!c.model || c.muted || c.visual?.type === "view") continue;
@@ -318,44 +316,98 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
         symCounts.set(sym, cur);
       }
     }
-    const metrics = Array.from(symCounts.entries()).sort((a, b) => Number(b[1].rollup) - Number(a[1].rollup) || b[1].count - a[1].count || a[0].localeCompare(b[0]));
+    return Array.from(symCounts.entries()).sort((a, b) => Number(b[1].rollup) - Number(a[1].rollup) || b[1].count - a[1].count || a[0].localeCompare(b[0]));
+  }
+
+  function buildBudgetBar(sn: AppState["snap"], k: AppState["doc"]["cases"][number], metricSym: string, metricUnit: string, maxTotal: number): { bar: HTMLElement; total: number } {
+    const segs: Array<{ cardId: string; label: string; tags: string[]; val: number }> = [];
+    for (const c of Object.values(state.doc.cards)) {
+      if (!c.model || c.muted || k.mutedCards.includes(c.id) || c.visual?.type === "view") continue;
+      const se = sn.cards[c.id]?.symbols[metricSym]; if (!se) continue;
+      const v = se.value; if (v.kind !== "scalar" && v.kind !== "ensemble") continue;
+      const raw = v.kind === "scalar" ? v.value : v.nominal; if (!Number.isFinite(raw) || raw <= 0 || v.unit !== metricUnit) continue;
+      const tab = activeTabOf(c, sn.cards[c.id]);
+      const label = c.model.tabs.length > 1 && tab ? tab.name : c.name;
+      segs.push({ cardId: c.id, label, tags: c.tags, val: raw });
+    }
+    segs.sort((a, b) => b.val - a.val);
+    const total = segs.reduce((s, x) => s + x.val, 0), denom = Math.max(1e-12, maxTotal || total);
+    const bar = el("div", "ws-budget-bar");
+    for (const seg of segs) {
+      const wPct = (seg.val / denom) * 100, share = Math.round((seg.val / Math.max(1e-12, total)) * 100);
+      const piece = el("div", "ws-budget-seg");
+      piece.style.width = `${Math.max(2, wPct).toFixed(1)}%`; piece.style.background = subsystemAccent(seg.tags);
+      piece.title = `${seg.label}: ${fmtValUnit(seg.val, metricUnit)} (${share}%)`;
+      if (wPct >= 14) piece.textContent = `${seg.label.split(" ")[0]} ${share}%`;
+      piece.onmouseenter = (e) => { e.stopPropagation(); state.hoveredCardId = seg.cardId; state.scheduleDraw(); };
+      piece.onmouseleave = () => { if (state.hoveredCardId === seg.cardId) { state.hoveredCardId = null; state.scheduleDraw(); } };
+      bar.appendChild(piece);
+    }
+    return { bar, total };
+  }
+
+  function forkConcept(src?: AppState["doc"]["cases"][number]): void {
+    const id = uniqueCaseId(state.doc, "concept"), name = `Concept ${state.doc.cases.length + 1}`;
+    const base = src ? { ...JSON.parse(JSON.stringify(src)), id, name, status: "draft" as const } : makeCase(id, name);
+    state.commit([{ op: "upsertCase", case: base }, { op: "setActiveCases", caseIds: [id] }], `Fork ${name}`);
+    state.showToast(`Forked ${name} — swap subsystem tabs or tune parameters to diverge`);
+  }
+
+  function renderDesignsBody(body: HTMLElement, node: PaneNode): void {
+    body.className = "ws-body ws-scroll"; body.innerHTML = "";
+    const cases = state.doc.cases.length ? state.doc.cases : [makeCase("nominal", "Current Design")];
+    const activeId = state.snap.activeCases[0] ?? cases[0]?.id, metrics = discoverBudgetMetrics();
+    const metric = metrics.length ? metrics[(node.axisOffset ?? 0) % metrics.length] : null;
+    const hdr = el("div", "ws-budget-hdr"); hdr.style.padding = "8px 10px 2px";
+    hdr.innerHTML = `<span><b>All System Designs</b> · ${cases.length} live concept${cases.length === 1 ? "" : "s"} side-by-side</span>`;
+    const bFork = el("button", "hud-btn primary-btn", "+ Fork Design");
+    bFork.onclick = () => forkConcept(cases.find((c) => c.id === activeId));
+    hdr.appendChild(bFork); body.appendChild(hdr);
+
+    const grid = el("div", "ws-designs-grid");
+    const snaps = cases.map((k) => ({ k, sn: k.id === activeId ? state.snap : state.engine.evaluateActive([k.id]) }));
+    const maxTotal = metric ? Math.max(1e-12, ...snaps.map(({ k, sn }) => buildBudgetBar(sn, k, metric[0], metric[1].unit, 1).total)) : 1;
+    for (const { k, sn } of snaps) {
+      const tile = el("div", `ws-design-tile${k.id === activeId ? " active" : ""}`), head = el("div", "ws-design-head");
+      const ok = sn.passingGates >= sn.totalGates;
+      head.innerHTML = `<b class="ws-concept-name">${escapeHtml(k.name)}</b><span class="pareto-gates ${ok ? "pass" : "fail"}">${sn.passingGates}/${sn.totalGates}</span>`;
+      const bFocus = el("button", "ws-head-btn", "Focus"), bDup = el("button", "ws-head-btn", "Fork");
+      bFocus.onclick = () => { if (k.id !== activeId) state.commit([{ op: "setActiveCases", caseIds: [k.id] }]); ctrl.setPreset("canvas"); };
+      bDup.onclick = () => forkConcept(k);
+      head.append(bFocus, bDup);
+      const cv = el("canvas", "ws-design-cv") as HTMLCanvasElement;
+      cv.title = "Click to open this design on the full Canvas";
+      cv.onclick = () => { if (k.id !== activeId) state.commit([{ op: "setActiveCases", caseIds: [k.id] }]); ctrl.setPreset("canvas"); };
+      secondaryCanvases.push({ node, canvas: cv, caseId: k.id });
+      const foot = el("div", "ws-design-foot");
+      if (metric) {
+        const { bar, total } = buildBudgetBar(sn, k, metric[0], metric[1].unit, maxTotal);
+        const row = el("div", "ws-knob-top"); row.innerHTML = `<span class="status-muted">${escapeHtml(metric[0])}</span><span class="ws-knob-val">${escapeHtml(fmtValUnit(total, metric[1].unit))}</span>`;
+        foot.append(row, bar);
+      }
+      tile.append(head, cv, foot); grid.appendChild(tile);
+    }
+    body.appendChild(grid);
+  }
+
+  function renderBudgetBody(body: HTMLElement, node: PaneNode): void {
+    body.className = "ws-body ws-scroll"; body.innerHTML = "";
+    const cases = state.doc.cases.length ? state.doc.cases : [makeCase("nominal", "Current")];
+    const activeId = state.snap.activeCases[0] ?? cases[0]?.id, metrics = discoverBudgetMetrics();
     if (!metrics.length) { body.innerHTML = `<div class="explore-empty">Add cards with dimensioned quantities to see proportional physical sizing across subsystems.</div>`; return; }
     const [metricSym, metricInfo] = metrics[(node.axisOffset ?? 0) % metrics.length];
-    const conceptRows = cases.map((k) => {
-      const sn = k.id === activeId ? state.snap : state.engine.evaluateActive([k.id]);
-      const segs: Array<{ cardId: string; name: string; tags: string[]; val: number; fmt: string }> = [];
-      for (const c of Object.values(state.doc.cards)) {
-        if (!c.model || c.muted || k.mutedCards.includes(c.id) || c.visual?.type === "view") continue;
-        const se = sn.cards[c.id]?.symbols[metricSym]; if (!se) continue;
-        const v = se.value; if (v.kind !== "scalar" && v.kind !== "ensemble") continue;
-        const raw = v.kind === "scalar" ? v.value : v.nominal; if (!Number.isFinite(raw) || raw <= 0 || v.unit !== metricInfo.unit) continue;
-        segs.push({ cardId: c.id, name: c.name, tags: c.tags, val: raw, fmt: se.formatted });
-      }
-      segs.sort((a, b) => b.val - a.val);
-      return { k, sn, segs, total: segs.reduce((s, x) => s + x.val, 0) };
-    });
-    const maxTotal = Math.max(1e-12, ...conceptRows.map((r) => r.total));
+    const rows = cases.map((k) => { const sn = k.id === activeId ? state.snap : state.engine.evaluateActive([k.id]); return { k, sn, total: buildBudgetBar(sn, k, metricSym, metricInfo.unit, 1).total }; });
+    const maxTotal = Math.max(1e-12, ...rows.map((r) => r.total));
     const hdr = el("div", "ws-budget-hdr");
-    hdr.innerHTML = `<span>Proportional <b>${escapeHtml(metricSym)}</b> Breakdown (${escapeHtml(metricInfo.unit)})</span><span class="status-muted">${cases.length} concept${cases.length === 1 ? "" : "s"}</span>`;
-    body.appendChild(hdr);
-    for (const row of conceptRows) {
-      const card = el("div", `ws-budget-concept${row.k.id === activeId ? " active" : ""}`);
-      const ok = row.sn.passingGates >= row.sn.totalGates;
-      card.innerHTML = `<div class="ws-knob-top"><b class="ws-concept-name">${escapeHtml(row.k.name)}</b><span class="ws-knob-val">${escapeHtml(fmtValUnit(row.total, metricInfo.unit))}</span><span class="pareto-gates ${ok ? "pass" : "fail"}">${row.sn.passingGates}/${row.sn.totalGates}</span></div>`;
-      const bar = el("div", "ws-budget-bar");
-      for (const seg of row.segs) {
-        const wPct = (seg.val / maxTotal) * 100;
-        const piece = el("div", "ws-budget-seg");
-        piece.style.width = `${Math.max(2, wPct).toFixed(1)}%`;
-        piece.style.background = subsystemAccent(seg.tags);
-        piece.title = `${seg.name}: ${fmtValUnit(seg.val, metricInfo.unit)} (${Math.round((seg.val / Math.max(1e-12, row.total)) * 100)}%)`;
-        if (wPct >= 14) piece.textContent = `${seg.name.split(" ")[0]} ${Math.round((seg.val / Math.max(1e-12, row.total)) * 100)}%`;
-        piece.onmouseenter = (e) => { e.stopPropagation(); state.hoveredCardId = seg.cardId; state.scheduleDraw(); };
-        piece.onmouseleave = () => { if (state.hoveredCardId === seg.cardId) { state.hoveredCardId = null; state.scheduleDraw(); } };
-        bar.appendChild(piece);
-      }
+    hdr.innerHTML = `<span>Proportional <b>${escapeHtml(metricSym)}</b> (${escapeHtml(metricInfo.unit)})</span>`;
+    const bFork = el("button", "ws-head-btn", "+ Fork Concept"); bFork.onclick = () => forkConcept(cases.find((c) => c.id === activeId));
+    hdr.appendChild(bFork); body.appendChild(hdr);
+    for (const { k, sn } of rows) {
+      const card = el("div", `ws-budget-concept${k.id === activeId ? " active" : ""}`), ok = sn.passingGates >= sn.totalGates;
+      const { bar, total } = buildBudgetBar(sn, k, metricSym, metricInfo.unit, maxTotal);
+      card.innerHTML = `<div class="ws-knob-top"><b class="ws-concept-name">${escapeHtml(k.name)}</b><span class="ws-knob-val">${escapeHtml(fmtValUnit(total, metricInfo.unit))}</span><span class="pareto-gates ${ok ? "pass" : "fail"}">${sn.passingGates}/${sn.totalGates}</span></div>`;
       card.appendChild(bar);
-      card.onclick = () => { if (row.k.id !== activeId) state.commit([{ op: "setActiveCases", caseIds: [row.k.id] }], `Switch to ${row.k.name}`); };
+      card.onclick = () => { if (k.id !== activeId) state.commit([{ op: "setActiveCases", caseIds: [k.id] }], `Switch to ${k.name}`); };
       body.appendChild(card);
     }
   }
@@ -509,7 +561,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     head.appendChild(sel);
 
     const mid = el("div", "ws-head-mid");
-    if (node.view === "map3d" || node.view === "map2d" || node.view === "budget") { const bAx = el("button", "ws-head-btn", node.view === "budget" ? "Metric ↻" : "Axes ↻"); bAx.onclick = () => { node.axisOffset = (node.axisOffset ?? 0) + 1; playGameTone("tick"); rebuild(); }; mid.appendChild(bAx); }
+    if (node.view === "map3d" || node.view === "map2d" || node.view === "budget" || node.view === "designs") { const bAx = el("button", "ws-head-btn", node.view === "budget" || node.view === "designs" ? "Metric ↻" : "Axes ↻"); bAx.onclick = () => { node.axisOffset = (node.axisOffset ?? 0) + 1; playGameTone("tick"); rebuild(); }; mid.appendChild(bAx); }
     else if (node.view === "canvas" && primaryCanvasMounted) {
       const bMode = el("button", "ws-head-btn", node.visualMode === false ? "Math" : "Visual"), bLens = el("button", "ws-head-btn", (node.lensIdx ?? 0) === 1 ? "Margin" : "Clean");
       bMode.onclick = () => { node.visualMode = node.visualMode === false; bMode.textContent = node.visualMode ? "Visual" : "Math"; state.scheduleDraw(); };
@@ -541,7 +593,8 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       cv.onpointerup = () => { pan = false; };
       cv.onwheel = (e) => { e.preventDefault(); if (!node.camera) return; const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, nz = clamp(node.camera.zoom * Math.exp(-e.deltaY * 0.0015), 0.14, 2.5); node.camera.x = mx - ((mx - node.camera.x) / node.camera.zoom) * nz; node.camera.y = my - ((my - node.camera.y) / node.camera.zoom) * nz; node.camera.zoom = nz; state.scheduleDraw(); };
       secondaryCanvases.push({ node, canvas: cv });
-    } else if (node.view === "budget") renderBudgetBody(body, node);
+    } else if (node.view === "designs") renderDesignsBody(body, node);
+    else if (node.view === "budget") renderBudgetBody(body, node);
     else if (node.view === "shelf") renderShelfBody(body, state, hud);
     else if (node.view === "knobs") renderKnobsBody(body);
     else if (node.view === "stress") renderStressBody(body);
@@ -588,11 +641,21 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     drawSecondaryCanvases(base) {
       if (lastSyncedSnap !== state.snap) { lastSyncedSnap = state.snap; for (const fn of visualPaneDrawers) fn(); }
       const dpr = window.devicePixelRatio || 1;
-      for (const { node, canvas: cv } of secondaryCanvases) {
+      for (const { node, canvas: cv, caseId } of secondaryCanvases) {
         const w = cv.clientWidth, h = cv.clientHeight; if (w < 10 || h < 10) continue;
         if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
         const ctx = cv.getContext("2d")!; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        renderCanvas(ctx, w, h, { ...base, camera: node.camera ?? state.camera, visualMode: node.visualMode ?? false, lens: (node.lensIdx ?? 0) === 1 ? "margin" : "schematic" });
+        if (caseId) {
+          const cards = Object.values(state.doc.cards).filter((c) => !c.muted);
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          for (const c of cards) { minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + Math.max(120, c.bounds.height)); }
+          const zoom = cards.length ? clamp(Math.min((w - 24) / Math.max(1, maxX - minX), (h - 24) / Math.max(1, maxY - minY)), 0.14, 0.72) : 0.4;
+          const cam: Camera = { zoom, x: w / 2 - ((minX + maxX) / 2) * zoom, y: h / 2 - ((minY + maxY) / 2) * zoom };
+          const sn = caseId === state.snap.activeCases[0] ? state.snap : state.engine.evaluateActive([caseId]);
+          renderCanvas(ctx, w, h, { ...base, snap: sn, baselineSnap: null, camera: cam, visualMode: true, lens: "schematic", selectedCardIds: new Set(), hoveredCardId: null });
+        } else {
+          renderCanvas(ctx, w, h, { ...base, camera: node.camera ?? state.camera, visualMode: node.visualMode ?? false, lens: (node.lensIdx ?? 0) === 1 ? "margin" : "schematic" });
+        }
       }
     },
     getPreset: () => activePreset,

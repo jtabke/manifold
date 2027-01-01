@@ -27,9 +27,9 @@ export interface CachedViewTornado { key: string; res: TornadoResult; }
 export const DEFAULT_PLANES: [PlaneState, PlaneState, PlaneState] = [{ visible: true, opacity: 1 }, { visible: true, opacity: 1 }, { visible: true, opacity: 1 }];
 export const LENSES: ShadingLens[] = ["schematic", "margin"];
 export type ToolMode = "select" | "card" | "link" | "ink" | "pan";
-export type InkTool = "pen" | "line" | "rect" | "circle" | "eraser";
+export type InkTool = "pen" | "line" | "rect" | "circle" | "text" | "eraser";
 export interface DraftInkState {
-  tool: Exclude<InkTool, "eraser">;
+  tool: Exclude<InkTool, "eraser" | "text">;
   color: string;
   width: number;
   points: Array<{ x: number; y: number }>;

@@ -208,7 +208,7 @@ try {
   const tradePanes = await page.evaluate(() =>
     Array.from(document.querySelectorAll(".ws-view-pick")).map((s) => s.value),
   );
-  assert.ok(tradePanes.includes("canvas") && tradePanes.includes("budget") && tradePanes.includes("map2d") && tradePanes.includes("pareto"), `Expected Trade split panes, got ${JSON.stringify(tradePanes)}`);
+  assert.ok(tradePanes.includes("canvas") && tradePanes.includes("budget") && tradePanes.includes("pareto"), `Expected Trade split panes, got ${JSON.stringify(tradePanes)}`);
   await page.waitForSelector(".ws-trade-scrub .ws-slider");
 
   // 10b. Stress Lab split pane: ranked stress corners + Guaranteed Bounds prover
