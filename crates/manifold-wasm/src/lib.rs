@@ -1171,6 +1171,13 @@ impl WasmEngine {
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    #[wasm_bindgen(js_name = emitBoundLeanCert)]
+    pub fn emit_bound_lean_cert(&self, result_json: &str) -> Result<String, JsValue> {
+        let res: manifold_protocol::BoundVerifyResult =
+            serde_json::from_str(result_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        Ok(manifold_eval::emit_lean_certificate(&self.graph.document().id, &res))
+    }
+
     #[wasm_bindgen(js_name = calibrateJson)]
     pub fn calibrate_json(&self, options_json: &str) -> Result<String, JsValue> {
         let opts: CalibrateOptions =

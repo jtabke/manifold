@@ -120,6 +120,9 @@ export class EngineClient {
   verifyBounds(opts?: { cardId?: string; gateLineIndex?: number; maxBoxes?: number; caseIds?: string[] }): BoundVerifyResult {
     return JSON.parse(this.wasm.verifyBoundsJson(optJson(opts))) as BoundVerifyResult;
   }
+  emitBoundLeanCert(res: BoundVerifyResult): string {
+    return this.wasm.emitBoundLeanCert(JSON.stringify(res));
+  }
   varianceTornado(opts?: { gateCardId?: string; gateLineIndex?: number; caseIds?: string[] }): TornadoResult {
     return JSON.parse(this.wasm.varianceTornadoJson(optJson(opts))) as TornadoResult;
   }

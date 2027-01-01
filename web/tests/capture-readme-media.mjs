@@ -402,88 +402,36 @@ try {
     await rec.snapLive(page, 12);
     await rec.snap(page, 15);
 
-    // 3. Open 4-Tab Explore Drawer — Tab 1: Frontier (~1.00s with hover preview)
+    // 3. Open Split-Pane Trade Workbench (Knob Deck + 3D Volume + 2D Slice + Pareto Scrubber)
     await page.click("#btn-explore");
-    await page.waitForFunction(
-      () => !document.getElementById("pareto-popover")?.classList.contains("hidden"),
-    );
-    await page.waitForTimeout(120);
-    await rec.snap(page, 14);
-
-    const cardIndices = await page.evaluate(() => {
-      return Array.from(document.querySelectorAll("#pareto-popover .pareto-card")).map((el) =>
-        Number(el.getAttribute("data-idx")),
-      );
-    });
-    assert.ok(cardIndices.length >= 2, `Expected multi-point Pareto frontier, got ${cardIndices.length}`);
-
-    // Briefly preview a passing frontier candidate
-    const highMarginIdx = cardIndices[cardIndices.length - 1];
-    await page.hover(`#pareto-popover .pareto-card[data-idx="${highMarginIdx}"]`);
-    await page.waitForTimeout(80);
-    await rec.snap(page, 16);
-
-    // 4. Tab 2: 2D Map (~0.70s hold + ~1.07s smooth 32-frame continuous crosshair drag + ~0.60s hold)
-    await page.click('#pareto-popover .explore-tabs [data-tab="map2d"]');
-    await page.waitForSelector("#map2d-canvas");
-    await page.waitForTimeout(120);
-    await rec.snap(page, 21);
-
-    // Drag diagonally from deep-red infeasible corner across the 0% iso-contour into the green feasible island
-    const mapBox = await page.locator("#map2d-canvas").boundingBox();
-    assert.ok(mapBox, "Expected #map2d-canvas bounding box");
-    const toClient = (tx, ty) => ({
-      x: mapBox.x + ((34 + tx * 254) / 296) * mapBox.width,
-      y: mapBox.y + ((8 + (1 - ty) * 140) / 170) * mapBox.height,
-    });
-    const pStart = toClient(0.22, 0.28);
-    const pEnd = toClient(0.72, 0.86);
-
-    await page.mouse.move(pStart.x, pStart.y);
-    await page.mouse.down();
-    const dragSteps = 31;
-    for (let i = 0; i <= dragSteps; i++) {
-      const ease = easeInOutCubic(i / dragSteps);
-      await page.mouse.move(
-        pStart.x + (pEnd.x - pStart.x) * ease,
-        pStart.y + (pEnd.y - pStart.y) * ease,
-      );
-      await rec.snap(page, 1);
-    }
-    await page.mouse.up();
+    await page.waitForSelector(".ws-trade-scrub .ws-slider");
+    await page.waitForTimeout(160);
     await rec.snap(page, 18);
 
-    // 5. Tab 3: Stress (~1.20s) — hover top adversarial corners watching canvas highlight failure
-    await page.click('#pareto-popover .explore-tabs [data-tab="stress"]');
-    await page.waitForSelector("#pareto-popover .stress-card");
-    await page.waitForTimeout(100);
-    await rec.snap(page, 6);
-
-    await page.hover('#pareto-popover .stress-card[data-sidx="0"]');
-    await page.waitForTimeout(80);
-    await rec.snap(page, 15);
-
-    const hasExtreme = (await page.locator('#pareto-popover .stress-card[data-sidx="2"]').count()) > 0;
-    if (hasExtreme) {
-      await page.hover('#pareto-popover .stress-card[data-sidx="2"]');
-      await page.waitForTimeout(80);
-      await rec.snap(page, 15);
+    // Scrub across the Pareto trade-off frontier live
+    const maxStep = await page.evaluate(() => Number(document.querySelector(".ws-trade-scrub .ws-slider")?.getAttribute("max") ?? "0"));
+    for (let i = 0; i <= Math.min(maxStep, 8); i++) {
+      await page.evaluate((v) => {
+        const sl = document.querySelector(".ws-trade-scrub .ws-slider");
+        if (sl) { sl.value = String(v); sl.dispatchEvent(new Event("input", { bubbles: true })); }
+      }, Math.round((i / Math.max(1, Math.min(maxStep, 8))) * maxStep));
+      await rec.snap(page, 3);
     }
 
-    // 6. Switch back to Frontier & adopt High-Margin passing candidate -> clean 2/2 gates PASS (~1.10s)
-    await page.click('#pareto-popover .explore-tabs [data-tab="pareto"]');
-    await page.waitForSelector(`#pareto-popover .pareto-card[data-idx="${highMarginIdx}"]`);
-    await page.hover(`#pareto-popover .pareto-card[data-idx="${highMarginIdx}"]`);
-    await page.waitForTimeout(80);
-    await rec.snap(page, 8);
+    // 4. Switch to Stress Lab split pane & run Prove Bounds
+    await page.click('[data-ws="stress"]');
+    await page.waitForSelector(".ws-stress-head");
+    await page.waitForTimeout(120);
+    await rec.snap(page, 12);
+    await page.click('button:has-text("Prove Bounds")');
+    await page.waitForSelector('button:has-text("Cert .lean")');
+    await rec.snap(page, 18);
 
-    await page.click("#pareto-adopt");
-    await page.waitForFunction(
-      () => document.getElementById("pareto-popover")?.classList.contains("hidden"),
-    );
-    await page.waitForFunction(
-      () => document.getElementById("status-gates")?.textContent === "2/2 gates",
-    );
+    // 5. Return to Trade & Stamp Case -> clean passing state
+    await page.click('[data-ws="trade"]');
+    await page.waitForSelector('button:has-text("Stamp Case")');
+    await page.click('button:has-text("Stamp Case")');
+    await page.click('[data-ws="canvas"]');
     await page.keyboard.press("f");
     await rec.snapLive(page, 12);
     await rec.snap(page, 21);

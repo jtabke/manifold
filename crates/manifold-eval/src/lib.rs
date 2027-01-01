@@ -31,7 +31,7 @@ use manifold_units::{
 };
 use sha2::{Digest, Sha256};
 
-pub use bound::verify_bounds;
+pub use bound::{emit_lean_certificate, verify_bounds};
 pub use explore::{
     adversarial_stress, adversarial_stress_with_plugins, back_solve, back_solve_with_plugins,
     calibrate, calibrate_with_plugins, feasible_map_2d, feasible_map_2d_with_plugins,

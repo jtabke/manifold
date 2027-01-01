@@ -60,9 +60,15 @@ enum Commands {
         /// Allow stale provenance links during `--check-gates` (still fails on failing gates or errors).
         #[arg(long)]
         allow_stale: bool,
-        /// Emit structured machine-readable JSON when `--check-gates` is set.
+        /// Emit structured machine-readable JSON when `--check-gates` or `--prove-bounds` is set.
         #[arg(long)]
         json: bool,
+        /// Run outward-rounded affine bound verification across `±` uncertainty envelopes (exits 1 unless all gates are Proven).
+        #[arg(long)]
+        prove_bounds: bool,
+        /// Optional output path to write a self-contained Lean 4 proof certificate (requires `--prove-bounds`).
+        #[arg(long)]
+        emit_lean: Option<PathBuf>,
         /// Human-configured compute plugin registry JSON to evaluate plugin-backed cards before inspecting.
         #[arg(long)]
         plugins: Option<PathBuf>,
@@ -628,6 +634,8 @@ async fn main() {
             case,
             allow_stale,
             json,
+            prove_bounds,
+            emit_lean,
             plugins,
         } => {
             let registry = match plugins {
@@ -636,6 +644,29 @@ async fn main() {
             };
             registry.and_then(|reg| {
                 let eng = load_workspace(&file)?;
+                if prove_bounds {
+                    let normalized = normalize_case_args(&case);
+                    let case_slice = if normalized.is_empty() { None } else { Some(normalized.as_slice()) };
+                    let t0 = std::time::Instant::now();
+                    let mut res = manifold_eval::verify_bounds(eng.document(), case_slice, None, 64);
+                    res.runtime_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    if let Some(lean_path) = emit_lean {
+                        let lean = manifold_eval::emit_lean_certificate(&eng.document().id, &res);
+                        write_file_atomic(&lean_path, lean.as_bytes())?;
+                    }
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&res).map_err(|e| e.to_string())?);
+                    } else {
+                        println!("manifold prove-bounds: {} — {:?} ({}/{} proven, {} refuted, {:.1} ms)", eng.document().id, res.overall_status, res.proven_gates, res.total_gates, res.refuted_gates, res.runtime_ms);
+                        for g in &res.gates {
+                            println!("  [{:?}] {} ({}): {} [{:.1}%..{:.1}%] ({} boxes)", g.status, g.card_name, g.card_id, g.gate_raw, g.min_margin_pct, g.max_margin_pct, g.sub_boxes_checked);
+                        }
+                    }
+                    if res.overall_status != manifold_protocol::BoundStatus::Proven {
+                        std::process::exit(1);
+                    }
+                    return Ok(());
+                }
                 if check_gates {
                     let (exit_code, report) =
                         run_check_gates_with_plugins(eng.document(), &case, allow_stale, &reg)?;

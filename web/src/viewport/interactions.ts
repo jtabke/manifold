@@ -3,7 +3,8 @@ import {
   activeTabOf, addCardLine, addCardTab, cardsByTag, convertValueToUnit, ERR_LINK_STATUS, LENSES, makeCard,
   muteCards, parseAssignSym, pointInRect, topHitRegion, upsertCaseDelta, type AppState, type InkTool,
 } from "../state.ts";
-import { ACTIONS, runPluginCard } from "../ui/actions.ts";
+import { ACTIONS, addFeasibleMapCard, addOutputCard, addSankeyCard, runPluginCard } from "../ui/actions.ts";
+import { PHYSICS_BLOCKS, spawnPhysicsBlock } from "../ui/shelf.ts";
 import { handleCanvasContextMenu, openUnitSwitcher, showContextMenu, type ContextMenuEntry } from "../ui/contextMenu.ts";
 import { closeInspector, openCardInspector, openGateActionPopover } from "../ui/inspector.ts";
 import type { HudController } from "../ui/hud.ts";
@@ -893,8 +894,17 @@ export function initInteractions(state: AppState, hud: HudController): void {
 
   canvas.addEventListener("dragover", (e) => e.preventDefault());
   canvas.addEventListener("drop", async (e) => {
-    e.preventDefault(); const file = e.dataTransfer?.files?.[0]; if (!file) return;
+    e.preventDefault();
     const pos = state.screenToWorld(e.clientX, e.clientY);
+    const blkData = e.dataTransfer?.getData("application/x-manifold-block");
+    if (blkData) {
+      if (blkData.startsWith("block:")) { const b = PHYSICS_BLOCKS.find((x) => x.id === blkData.slice(6)); if (b) spawnPhysicsBlock(state, hud, b, pos); }
+      else if (blkData === "view:3d" || blkData === "view:2d") addFeasibleMapCard(state, hud, blkData.slice(5) as "2d" | "3d", pos);
+      else if (blkData === "view:pareto" || blkData === "view:tornado") addOutputCard(state, hud, blkData.slice(5) as "pareto" | "tornado", pos);
+      else if (blkData === "view:sankey") addSankeyCard(state, hud, pos);
+      return;
+    }
+    const file = e.dataTransfer?.files?.[0]; if (!file) return;
     if (file.name.toLowerCase().endsWith(".csv") || file.type === "text/csv" || file.type === "application/vnd.ms-excel") {
       const text = await file.text(), targets = parseBenchCsv(text, state.doc);
       if (targets?.length) { loadBenchTargets(targets, true); state.showToast(`Loaded ${targets.length} bench targets — fitted to model`); return; }

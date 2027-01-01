@@ -400,6 +400,48 @@ pub fn verify_bounds(
     }
 }
 
+/// Emit a self-contained Lean 4 proof certificate from a `BoundVerifyResult`.
+/// Certified sub-box margins are encoded as scaled integers (`1000 × margin%`) so
+/// every proven gate carries a kernel-checkable `by decide` theorem in Lean 4.
+pub fn emit_lean_certificate(doc_id: &str, res: &BoundVerifyResult) -> String {
+    let mut out = String::new();
+    out.push_str("/-!\n  Manifold Formal Bound Certificate (Lean 4)\n");
+    out.push_str(&format!("  Workspace: {doc_id}\n"));
+    out.push_str(&format!(
+        "  Verdict:   {:?} ({}/{} proven, {} refuted, {} inconclusive)\n-/\n\n",
+        res.overall_status, res.proven_gates, res.total_gates, res.refuted_gates, res.inconclusive_gates
+    ));
+    out.push_str("namespace ManifoldCert\n\n");
+    out.push_str("structure SubBox where\n  minMarginMilliPct : Int\n  maxMarginMilliPct : Int\n  deriving Repr\n\n");
+    out.push_str("def boxSafe (b : SubBox) : Bool := decide (0 ≤ b.minMarginMilliPct)\n");
+    out.push_str("def coverSafe (bs : List SubBox) : Bool := bs.all boxSafe\n\n");
+
+    for (idx, g) in res.gates.iter().enumerate() {
+        let ident = format!("gate_{idx}");
+        out.push_str(&format!("-- Gate {idx}: {} ({} L{}) — {} [{:?}]\n", g.card_name, g.card_id, g.line_index, g.gate_raw, g.status));
+        if g.status == BoundStatus::Proven && !g.certificate.is_empty() {
+            out.push_str(&format!("def {ident}_cover : List SubBox := [\n"));
+            for b in &g.certificate {
+                let lo = (b.min_margin_pct * 1000.0).floor() as i64;
+                let hi = (b.max_margin_pct * 1000.0).ceil() as i64;
+                out.push_str(&format!("  ⟨{lo}, {hi}⟩,\n"));
+            }
+            out.push_str("]\n\n");
+            out.push_str(&format!("theorem {ident}_proven : coverSafe {ident}_cover = true := by\n  decide\n\n"));
+        } else if g.status == BoundStatus::Refuted {
+            out.push_str(&format!("-- REFUTED: {}\n", g.counterexample_summary.as_deref().unwrap_or("counterexample found")));
+            for (k, v) in &g.counterexample_overrides {
+                out.push_str(&format!("--   witness {k} = {v}\n"));
+            }
+            out.push('\n');
+        } else {
+            out.push_str("-- INCONCLUSIVE (budget exhausted or unsupported operator)\n\n");
+        }
+    }
+    out.push_str("end ManifoldCert\n");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,6 +496,9 @@ mod tests {
         assert_eq!(res.proven_gates, 1);
         assert!(!res.gates[0].certificate.is_empty());
         assert!(res.gates[0].min_margin_pct > 0.0);
+        let lean = emit_lean_certificate("bound-safe", &res);
+        assert!(lean.contains("theorem gate_0_proven : coverSafe gate_0_cover = true := by"));
+        assert!(lean.contains("decide"));
     }
 
     #[test]

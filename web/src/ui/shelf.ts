@@ -23,11 +23,11 @@ export const PHYSICS_BLOCKS: readonly PhysicsBlock[] = [
 ];
 
 /** Spawn a domain-agnostic physics block, auto-wiring any matching symbol from the selected upstream card. */
-export function spawnPhysicsBlock(state: AppState, hud: HudController, block: PhysicsBlock): string | null {
+export function spawnPhysicsBlock(state: AppState, hud: HudController, block: PhysicsBlock, pos?: { x: number; y: number }): string | null {
   const sel = selectedCardsOf(state)[0];
   const center = state.screenToWorld(state.canvas.clientWidth * 0.5, state.canvas.clientHeight * 0.5);
-  const x = sel ? sel.bounds.x + sel.bounds.width + 56 : center.x - 135;
-  const y = sel ? sel.bounds.y : center.y - 70;
+  const x = pos ? pos.x - 137 : sel ? sel.bounds.x + sel.bounds.width + 56 : center.x - 135;
+  const y = pos ? pos.y - 70 : sel ? sel.bounds.y : center.y - 70;
   const cmds: Command[] = [{ op: "addCard", alias: "blk", card: makeCard("", block.name, { x, y, width: 274, height: 140 }, [...block.lines], { tags: [block.tag] }) }];
   let wired = 0;
   if (sel?.model) {
@@ -75,6 +75,8 @@ export function renderShelfBody(body: HTMLElement, state: AppState, hud: HudCont
   const grid = el("div", "ws-shelf-grid");
   for (const blk of PHYSICS_BLOCKS) {
     const btn = el("button", "ws-shelf-card");
+    btn.draggable = true;
+    btn.ondragstart = (e) => e.dataTransfer?.setData("application/x-manifold-block", `block:${blk.id}`);
     btn.innerHTML = `<b>${escapeHtml(blk.name)}</b><span>${escapeHtml(blk.desc)}</span>`;
     btn.onclick = () => spawnPhysicsBlock(state, hud, blk);
     grid.appendChild(btn);
@@ -85,14 +87,16 @@ export function renderShelfBody(body: HTMLElement, state: AppState, hud: HudCont
   const grp2 = el("div", "ws-knob-group");
   grp2.appendChild(el("div", "ws-knob-hdr", "Live Solution-Space Cards"));
   const vGrid = el("div", "ws-shelf-grid");
-  for (const [lbl, desc, fn] of [
-    ["3D Volume", "True 3-input feasible space", () => addFeasibleMapCard(state, hud, "3d")],
-    ["2D Slice", "Interactive contour & walls", () => addFeasibleMapCard(state, hud, "2d")],
-    ["Pareto Frontier", "Goal-vs-Goal trade-off curve", () => addOutputCard(state, hud, "pareto")],
-    ["3σ Tornado", "Variance sensitivity bars", () => addOutputCard(state, hud, "tornado")],
-    ["Flow Sankey", "Dynamic unit-scaled flows", () => addSankeyCard(state, hud)],
+  for (const [vid, lbl, desc, fn] of [
+    ["3d", "3D Volume", "True 3-input feasible space", () => addFeasibleMapCard(state, hud, "3d")],
+    ["2d", "2D Slice", "Interactive contour & walls", () => addFeasibleMapCard(state, hud, "2d")],
+    ["pareto", "Pareto Frontier", "Goal-vs-Goal trade-off curve", () => addOutputCard(state, hud, "pareto")],
+    ["tornado", "3σ Tornado", "Variance sensitivity bars", () => addOutputCard(state, hud, "tornado")],
+    ["sankey", "Flow Sankey", "Dynamic unit-scaled flows", () => addSankeyCard(state, hud)],
   ] as const) {
     const btn = el("button", "ws-shelf-card");
+    btn.draggable = true;
+    btn.ondragstart = (e) => e.dataTransfer?.setData("application/x-manifold-block", `view:${vid}`);
     btn.innerHTML = `<b>${lbl}</b><span>${desc}</span>`;
     btn.onclick = fn;
     vGrid.appendChild(btn);

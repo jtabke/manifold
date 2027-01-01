@@ -112,13 +112,22 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
   } catch { /* ignore */ }
   const saveWs = () => { try { localStorage.setItem(WS_STORAGE_KEY, JSON.stringify({ preset: activePreset, tree })); } catch { /* ignore */ } };
   let secondaryCanvases: Array<{ node: PaneNode; canvas: HTMLCanvasElement }> = [];
+  let visualPaneDrawers: Array<() => void> = [];
+  let lastSyncedSnap: AppState["snap"] | null = null;
   let cachedRev = -1, cachedCases = "";
   let map2dCache: FeasibleMap2DResult | null = null, map3dCache: FeasibleMap3DResult | null = null;
   let paretoCache: ParetoResult | null = null, tornadoCache: TornadoResult | null = null, boundCache: BoundVerifyResult | null = null;
   let calTargets: CalibrateTarget[] = [], calResult: CalibrateResult | null = null;
   const paneMapCursors = new Map<string, { x: number; y: number }>();
 
+  const liveAxisVal = (cid: string, sym: string, unit: string, fallback: number): number | null => {
+    if (!state.baselineSnap) return null;
+    const fmt = state.snap.cards[cid]?.symbols[sym]?.formatted, parsed = fmt ? parseQtyText(fmt) : null;
+    return parsed ? convertValueToUnit(state, parsed.num, parsed.unit || "1", unit || "1", cid, sym, 6) : fallback;
+  };
   const proposalAxisVal = (cid: string, sym: string, unit: string, fallback: number): number | null => {
+    const live = liveAxisVal(cid, sym, unit, fallback);
+    if (live !== null) return live;
     if (!state.proposalQueue.size) return null;
     const props = Array.from(state.proposalQueue.values()), p = props[Math.min(state.proposalIndex, props.length - 1)];
     try { const fmt = state.engine.previewBatch(p.batch).cards[cid]?.symbols[sym]?.formatted, parsed = fmt ? parseQtyText(fmt) : null; return parsed ? convertValueToUnit(state, parsed.num, parsed.unit || "1", unit || "1", cid, sym, 6) : fallback; } catch { return null; }
@@ -227,7 +236,9 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       top.innerHTML = `<span class="ws-knob-hdr">Guaranteed Bounds</span><span class="pareto-gates ${stCls}">${bc.overallStatus.toUpperCase()} · ${bc.provenGates}/${bc.totalGates} · ${bc.runtimeMs.toFixed(1)}ms</span>`;
       const btnCert = el("button", "ws-head-btn", "Cert .json");
       btnCert.onclick = () => downloadBlob(JSON.stringify(bc, null, 2), "application/json", `${state.doc.id}.bound-cert.json`);
-      top.appendChild(btnCert); card.appendChild(top);
+      const btnLean = el("button", "ws-head-btn", "Cert .lean");
+      btnLean.onclick = () => downloadBlob(state.engine.emitBoundLeanCert(bc), "text/plain", `${state.doc.id}.bound-cert.lean`);
+      top.append(btnCert, btnLean); card.appendChild(top);
       for (const g of bc.gates) {
         const row = el("button", "pareto-card");
         row.innerHTML = `<div class="pareto-card-top"><span class="pareto-arch">${escapeHtml(g.gateRaw)}</span><span class="pareto-gates ${g.status === "proven" ? "pass" : "fail"}">${g.status.toUpperCase()} [${Math.round(g.minMarginPct)}..${Math.round(g.maxMarginPct)}%]</span></div><div class="pareto-card-bot"><span class="pareto-desc">${escapeHtml(g.counterexampleSummary ?? `${g.subBoxesChecked} affine box${g.subBoxesChecked === 1 ? "" : "es"} certified`)}</span></div>`;
@@ -376,6 +387,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       cv.onpointermove = (e) => { if (drag) pick(e, false); };
       cv.onpointerup = (e) => { if (!drag) return; drag = false; pick(e, true); };
     }
+    visualPaneDrawers.push(draw);
     requestAnimationFrame(draw); new ResizeObserver(draw).observe(cv);
   }
 
@@ -447,7 +459,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     const total = countPanes(tree);
     rootEl.classList.toggle("is-split", total > 1);
     document.body.classList.toggle("ws-multi", total > 1);
-    secondaryCanvases = []; primaryCanvasMounted = false;
+    secondaryCanvases = []; visualPaneDrawers = []; primaryCanvasMounted = false;
     // Temporarily detach #canvas so innerHTML="" never destroys it
     if (state.canvas.parentElement) state.canvas.parentElement.removeChild(state.canvas);
     rootEl.innerHTML = "";
@@ -476,6 +488,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     splitActive(dir, view) { tree = splitNodeById(tree, firstPane(tree).id, dir, view); rebuild(); },
     sync() { if (countPanes(tree) > 1) rebuild(); },
     drawSecondaryCanvases(base) {
+      if (lastSyncedSnap !== state.snap) { lastSyncedSnap = state.snap; for (const fn of visualPaneDrawers) fn(); }
       const dpr = window.devicePixelRatio || 1;
       for (const { node, canvas: cv } of secondaryCanvases) {
         const w = cv.clientWidth, h = cv.clientHeight; if (w < 10 || h < 10) continue;
