@@ -1474,6 +1474,9 @@ mod tests {
                     &vec![
                         json!("plot"),
                         json!("feasibleMap2D"),
+                        json!("feasibleMap3D"),
+                        json!("pareto"),
+                        json!("tornado"),
                         json!("blueprint2D"),
                         json!("compareMatrix")
                     ]
@@ -1601,6 +1604,7 @@ mod tests {
                 bus_op: None,
                 scale_by: MultiplicityScale::InstalledCount,
                 lock: SymbolLock::Sacred,
+                optimize: None,
                 provenance: None,
             },
         );
@@ -1811,6 +1815,7 @@ mod tests {
                 bus_op: None,
                 scale_by: MultiplicityScale::InstalledCount,
                 lock: SymbolLock::Sacred,
+                optimize: None,
                 provenance: None,
             },
         );

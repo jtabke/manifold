@@ -3,24 +3,28 @@ import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./style.css";
 import { EngineClient } from "./engine/client.ts";
-import type { Point2D, Rect } from "./engine/generated/index.ts";
-import { seedActuatorDrive, seedFullOutpost, seedLunarBase } from "./engine/lunarStarter.ts";
-import { $, createAppState, decodeShareDoc, LENSES, restoreAutosaveIfPresent } from "./state.ts";
+import type { EvaluatedSnapshot, Point2D, Rect } from "./engine/generated/index.ts";
+import { seedActuatorDrive, seedDroneEvtol, seedFullOutpost, seedLunarBase } from "./engine/lunarStarter.ts";
+import { $, activeTabOf, convertValueToUnit, createAppState, decodeShareDoc, LENSES, restoreAutosaveIfPresent } from "./state.ts";
+import { parseQtyText, parseScrubLiteral } from "./viewport/mathFormat.ts";
 import { initDaemonSync, rebaseCurrentProposal } from "./ui/daemonSync.ts";
 import { initHud, type HudController } from "./ui/hud.ts";
-import { initParetoExplorer } from "./ui/paretoExplorer.ts";
+import { initWorkspace, type WorkspaceController, type WorkspacePreset } from "./ui/workspace.ts";
 import { initInteractions } from "./viewport/interactions.ts";
+import { playGameTone } from "./viewport/overlays.ts";
 import { renderCanvas } from "./viewport/renderer.ts";
 
 async function boot(): Promise<void> {
-  const engine = await EngineClient.create("lunar-south-pole");
-  seedLunarBase(engine);
+  const engine = await EngineClient.create("evtol-quadrotor");
+  seedDroneEvtol(engine);
 
-  const canvas = $<HTMLCanvasElement>("canvas"), toastEl = $("toast"), btnZoom = $<HTMLButtonElement>("btn-zoom"), compareDrawer = $("compare-drawer");
-  const popovers = ["file-menu", "context-menu", "case-popover", "tag-popover", "trust-popover", "gates-popover", "pareto-popover", "help-popover", "spawn-palette"].map($);
+  const canvas = $<HTMLCanvasElement>("canvas"), toastEl = $("toast"), btnZoom = $<HTMLButtonElement>("btn-zoom");
+  const popovers = ["file-menu", "context-menu", "case-popover", "tag-popover", "trust-popover", "gates-popover", "help-popover", "spawn-palette"].map($);
 
   let hud!: HudController;
+  let workspace!: WorkspaceController;
   let rafPending = false;
+  let propSnapCache: { key: string; snap: EvaluatedSnapshot } | null = null;
 
   const state = createAppState(
     engine, canvas, popovers, toastEl, btnZoom,
@@ -36,12 +40,47 @@ async function boot(): Promise<void> {
         const prevCe = prevSnap?.cards[cid];
         if (!prevCe || !nextCe.gates.length) continue;
         const prevFail = prevCe.gates.some((g) => !g.pass), nextFail = nextCe.gates.some((g) => !g.pass);
-        if (prevFail !== nextFail) state.gateFlipRipples.set(cid, { startMs: now, pass: !nextFail });
+        if (prevFail !== nextFail) { state.gateFlipRipples.set(cid, { startMs: now, pass: !nextFail }); playGameTone(!nextFail ? "pass" : "fail"); }
       }
       const [onlyId] = state.selectedCardIds;
       state.impact = state.selectedCardIds.size === 1 && state.doc.cards[onlyId] ? state.engine.impactGraph(onlyId) : null;
+      state.failingLevers.clear();
+      if (state.snap.totalGates > 0 && state.snap.passingGates < state.snap.totalGates && !state.backSolvePreview) {
+        try {
+          const bs = state.engine.backSolve({ targetMarginPct: 2, caseIds: caseOverride ?? (state.doc.activeCases.length ? state.doc.activeCases : undefined) });
+          for (const a of bs.adjustments.slice(0, 4)) {
+            if (Math.abs(a.deltaPct) > 0.01) state.failingLevers.set(`${a.cardId}.${a.symbol}`, a.deltaPct > 0 ? "up" : "down");
+          }
+        } catch { /* ignore */ }
+      }
+      let envKey = `${state.doc.revision}:${state.snap.activeCases.join(",")}:${state.snap.totalGates}`;
+      if (state.snap.totalGates > 0 && (state as unknown as { _envKey?: string })._envKey !== envKey) {
+        (state as unknown as { _envKey?: string })._envKey = envKey;
+        state.knobEnvelopes.clear();
+        let swept = 0;
+        for (const card of Object.values(state.doc.cards)) {
+          if (swept >= 16 || !card.model || card.muted || card.visual?.type === "view") continue;
+          const tab = activeTabOf(card, state.snap.cards[card.id]);
+          if (!tab) continue;
+          for (const line of tab.lines) {
+            if (swept >= 16) break;
+            const lit = parseScrubLiteral(line);
+            if (!lit || card.model.symbols[lit.sym]?.lock === "sacred") continue;
+            const lo = lit.num > 0 ? lit.num * 0.45 : lit.num < 0 ? lit.num * 1.55 : -10;
+            const hi = lit.num > 0 ? lit.num * 1.55 : lit.num < 0 ? lit.num * 0.45 : 10;
+            try {
+              const sw = state.engine.sweep(card.id, lit.sym, lo, hi, 15, lit.unit && lit.unit !== "1" ? lit.unit : undefined);
+              if (sw.passingGates.length >= 2) {
+                const passMask = sw.passingGates.map((p) => p >= state.snap.totalGates);
+                state.knobEnvelopes.set(`${card.id}.${lit.sym}`, { min: lo, max: hi, passMask, curFrac: (lit.num - lo) / Math.max(1e-12, hi - lo) });
+                swept++;
+              }
+            } catch { /* ignore */ }
+          }
+        }
+      } else if (state.snap.totalGates === 0) state.knobEnvelopes.clear();
       state.syncMediaImages(); state.syncViewCards(); state.recomputeCardPlots(); hud.renderHud();
-      if (!compareDrawer.classList.contains("hidden")) hud.renderCompareTable();
+      workspace?.sync();
       state.scheduleDraw();
     },
     () => {
@@ -91,22 +130,42 @@ async function boot(): Promise<void> {
             }
           }
         }
+        const proposalMap2DPoints = new Map<string, { x: number; y: number }>(), proposalMap3DPoints = new Map<string, { x: number; y: number; z: number }>();
+        if (state.proposalQueue.size > 0 && (state.viewMapCache.size > 0 || state.viewMap3DCache.size > 0)) {
+          const props = Array.from(state.proposalQueue.values()), p = props[Math.min(state.proposalIndex, props.length - 1)];
+          const pKey = `${p.proposalId}:${state.doc.revision}`;
+          if (propSnapCache?.key !== pKey) {
+            try { propSnapCache = { key: pKey, snap: state.engine.previewBatch(p.batch) }; } catch { propSnapCache = null; }
+          }
+          const ps = propSnapCache?.snap;
+          const axisVal = (cid: string, sym: string, unit: string, fallback: number) => {
+            const fmt = ps?.cards[cid]?.symbols[sym]?.formatted;
+            const parsed = fmt ? parseQtyText(fmt) : null;
+            return parsed ? convertValueToUnit(state, parsed.num, parsed.unit || "1", unit || "1", cid, sym, 6) : fallback;
+          };
+          if (ps) {
+            for (const [id, c] of state.viewMapCache) proposalMap2DPoints.set(id, { x: axisVal(c.res.xCardId, c.res.xSymbol, c.res.xUnit, c.res.xCurrent), y: axisVal(c.res.yCardId, c.res.ySymbol, c.res.yUnit, c.res.yCurrent) });
+            for (const [id, c] of state.viewMap3DCache) proposalMap3DPoints.set(id, { x: axisVal(c.res.xCardId, c.res.xSymbol, c.res.xUnit, c.res.xCurrent), y: axisVal(c.res.yCardId, c.res.ySymbol, c.res.yUnit, c.res.yCurrent), z: axisVal(c.res.zCardId, c.res.zSymbol, c.res.zUnit, c.res.zCurrent) });
+          }
+        }
+        const renderPayload = { ...state, deltaAlpha, nowMs, lens: LENSES[state.lensIdx], proposalGhostRects, proposalGhostLinks, proposalCardIds, proposalMap2DPoints, proposalMap3DPoints };
         state.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        state.hitRegions = renderCanvas(state.ctx, w, h, { ...state, deltaAlpha, nowMs, lens: LENSES[state.lensIdx], proposalGhostRects, proposalGhostLinks, proposalCardIds });
+        state.hitRegions = renderCanvas(state.ctx, w, h, renderPayload);
+        workspace?.drawSecondaryCanvases(renderPayload);
         hud.positionSelectionBar();
         let hasActiveRipple = false;
         for (const [cid, r] of state.gateFlipRipples.entries()) {
-          if (nowMs - r.startMs < 280) hasActiveRipple = true; else state.gateFlipRipples.delete(cid);
+          if (nowMs - r.startMs < 900) hasActiveRipple = true; else state.gateFlipRipples.delete(cid);
         }
-        const hasActiveFlowPulse = Object.keys(state.doc.links).length > 0 && (state.hoveredCardId !== null || state.scrubLabel !== null || state.baselineSnap !== null || state.draftLink !== null || nowMs - state.selectionChangedAt < 1800);
+        const hasActiveFlowPulse = !document.hidden && Object.values(state.doc.links).some((l) => !l.muted && l.kind.type === "flow");
         if (hasActiveCameraAnim || hasActiveRipple || hasActiveDeltaFade || hasActiveFlowPulse) state.scheduleDraw();
       });
     },
   );
 
   hud = initHud(state);
-  const pareto = initParetoExplorer(state, hud);
-  document.getElementById("btn-explore")!.onclick = () => pareto.toggle();
+  workspace = initWorkspace(state, hud);
+  document.getElementById("btn-explore")!.onclick = () => workspace.togglePreset("trade");
   document.getElementById("status-errors")!.onclick = () => hud.jumpToFirstError();
   initInteractions(state, hud);
   const params = new URLSearchParams(window.location.search);
@@ -123,6 +182,7 @@ async function boot(): Promise<void> {
   } else if (params.get("preset")) {
     const preset = params.get("preset")!.toLowerCase();
     if (preset === "actuator") { state.engine = await EngineClient.create("actuator-drive"); seedActuatorDrive(state.engine); }
+    else if (preset === "lunar") { state.engine = await EngineClient.create("lunar-south-pole"); seedLunarBase(state.engine); }
     else if (preset === "outpost") { state.engine = await EngineClient.create("lunar-outpost-22"); seedFullOutpost(state.engine); }
     state.cachedCaseStatusRev = -1; state.isDirty = false;
   } else if (restoreAutosaveIfPresent(state)) state.showToast("Restored autosaved workspace");
@@ -151,7 +211,9 @@ async function boot(): Promise<void> {
       hud.renderHud(); state.scheduleDraw();
     },
     organize: (ids?: string[]) => state.organizeLayout(ids),
-    openPareto: () => pareto.open(), previewPareto: (idx: number) => pareto.previewIndex(idx),
+    openPareto: () => workspace.openView("pareto"),
+    setWorkspace: (p: WorkspacePreset) => workspace.setPreset(p),
+    splitPane: (dir: "h" | "v") => workspace.splitActive(dir),
   };
 
   state.refresh();

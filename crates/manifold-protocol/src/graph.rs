@@ -288,6 +288,14 @@ pub enum Provenance {
     Estimate { author: String },
 }
 
+/// Optional user-declared optimization preference on any input knob or output metric.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum OptimizeDir {
+    Minimize,
+    Maximize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SymbolMeta {
@@ -304,6 +312,9 @@ pub struct SymbolMeta {
     pub scale_by: MultiplicityScale,
     #[serde(default)]
     pub lock: SymbolLock,
+    /// Optional optimization direction (`Minimize` | `Maximize`) guiding Pareto & Back-Solve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optimize: Option<OptimizeDir>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<Provenance>,
 }
@@ -355,6 +366,26 @@ pub enum ViewKind {
         x_symbol: String,
         y_card: CardId,
         y_symbol: String,
+    },
+    FeasibleMap3D {
+        x_card: CardId,
+        x_symbol: String,
+        y_card: CardId,
+        y_symbol: String,
+        z_card: CardId,
+        z_symbol: String,
+    },
+    Pareto {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        objective: Option<String>,
+        #[serde(default)]
+        maximize: bool,
+    },
+    Tornado {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gate_card: Option<CardId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gate_line_index: Option<usize>,
     },
     Blueprint2D,
     CompareMatrix,

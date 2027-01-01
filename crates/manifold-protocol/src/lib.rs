@@ -44,6 +44,8 @@ mod tests {
         GoalSeekResult::export_all(&cfg).expect("export GoalSeekResult");
         ParetoResult::export_all(&cfg).expect("export ParetoResult");
         FeasibleMap2DResult::export_all(&cfg).expect("export FeasibleMap2DResult");
+        FeasibleMap3DResult::export_all(&cfg).expect("export FeasibleMap3DResult");
+        BoundVerifyResult::export_all(&cfg).expect("export BoundVerifyResult");
         BackSolveResult::export_all(&cfg).expect("export BackSolveResult");
         AdversarialStressResult::export_all(&cfg).expect("export AdversarialStressResult");
         CalibrateTarget::export_all(&cfg).expect("export CalibrateTarget");

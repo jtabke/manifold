@@ -1242,6 +1242,24 @@ fn rename_symbol_in_view(
                 *y_symbol = new_name.to_string();
             }
         }
+        ViewKind::FeasibleMap3D {
+            x_card,
+            x_symbol,
+            y_card,
+            y_symbol,
+            z_card,
+            z_symbol,
+        } => {
+            if x_card == target_card_id && x_symbol == old_name {
+                *x_symbol = new_name.to_string();
+            }
+            if y_card == target_card_id && y_symbol == old_name {
+                *y_symbol = new_name.to_string();
+            }
+            if z_card == target_card_id && z_symbol == old_name {
+                *z_symbol = new_name.to_string();
+            }
+        }
         ViewKind::Plot {
             x_symbol,
             y_symbols,
@@ -1258,7 +1276,14 @@ fn rename_symbol_in_view(
                 rewrite(y);
             }
         }
-        ViewKind::Blueprint2D | ViewKind::CompareMatrix => {}
+        ViewKind::Pareto { objective, .. } => {
+            if let Some(obj) = objective.as_mut() {
+                if obj == old_name {
+                    *obj = new_name.to_string();
+                }
+            }
+        }
+        ViewKind::Tornado { .. } | ViewKind::Blueprint2D | ViewKind::CompareMatrix => {}
     }
 }
 

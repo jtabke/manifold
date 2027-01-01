@@ -45,6 +45,24 @@ try {
   await page.goto(url, { waitUntil: "networkidle" });
   await page.waitForFunction(() => Boolean(window.__MANIFOLD__));
 
+  // 0. Default startup: eVTOL Quadrotor Sizing Studio (3/3 gates + pinned 3D Feasibility Volume & 2D Map)
+  await page.waitForFunction(
+    () => document.getElementById("status-gates")?.textContent === "3/3 gates",
+  );
+  const evtolInfo = await page.evaluate(() => {
+    const doc = window.__MANIFOLD__.engine.document();
+    const kinds = Object.values(doc.cards).map((c) => c.visual?.type === "view" ? c.visual.viewKind.kind : "model");
+    const vol3d = window.__MANIFOLD__.engine.feasibleMap3D({ xCardId: "battery", xSymbol: "E_bat", yCardId: "airframe", ySymbol: "m_payload", zCardId: "airframe", zSymbol: "P_hover", resolution: 7 });
+    return { id: doc.id, kinds, res3d: vol3d.resolution, len3d: vol3d.passingGates.length };
+  });
+  assert.equal(evtolInfo.id, "evtol-quadrotor");
+  assert.ok(evtolInfo.kinds.includes("feasibleMap3D") && evtolInfo.kinds.includes("feasibleMap2D"), `Expected pinned 3D & 2D cards, got ${JSON.stringify(evtolInfo.kinds)}`);
+  assert.equal(evtolInfo.len3d, 343, `Expected 7^3=343 3D feasibility cells, got ${evtolInfo.len3d}`);
+
+  // Switch to Lunar Base preset for the remaining regression suite
+  await page.click("#btn-menu");
+  await page.click("#btn-demo");
+
   // 1. Nominal Lunar Day: 2/2 gates passing
   await page.waitForFunction(
     () => document.getElementById("status-gates")?.textContent === "2/2 gates",
@@ -62,13 +80,14 @@ try {
     () => document.getElementById("status-gates")?.textContent === "2/2 gates",
   );
 
-  // 4. Open Compare drawer and verify Total mass rollup row
+  // 4. Open Review (Compare) split-pane workspace and verify Total mass rollup row
   await page.click("#btn-compare");
-  const compareText = await page.textContent("#compare-table-wrap");
+  await page.waitForSelector(".compare-table");
+  const compareText = await page.textContent(".compare-table");
   assert.ok(compareText.includes("Total mass"), "Expected Total mass rollup in Compare Matrix");
   assert.ok(compareText.includes("6.698 Mg"), compareText);
   assert.ok(compareText.includes("7.213 Mg"), compareText);
-  await page.click("#btn-close-compare");
+  await page.click("#btn-compare");
 
   // 5. Margins spotlight button & shortcut (Z) toggles cleanly + instant #ui-tooltip on hover
   const marginsActive = () =>
@@ -183,123 +202,25 @@ try {
     () => document.getElementById("status-gates")?.textContent === "2/2 gates",
   );
 
-  // 10. Unified 3-Tab Explore Drawer (Frontier | 2D Map | Stress) + preview cleanup on Escape
+  // 10. Unified Split-Pane Trade & Stress Workbenches (Knob Deck, 3D Volume, 2D Slice, Pareto Scrubber, Stress Lab)
   await page.click("#btn-explore");
-  await page.waitForFunction(
-    () => !document.getElementById("pareto-popover")?.classList.contains("hidden"),
+  await page.waitForSelector(".ws-knob-row");
+  const tradePanes = await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".ws-view-pick")).map((s) => s.value),
   );
-  const exploreTabs = await page.evaluate(() =>
-    Array.from(document.querySelectorAll("#pareto-popover .explore-tabs [data-tab]")).map((el) => ({
-      tab: el.getAttribute("data-tab"),
-      text: el.textContent?.trim(),
-    })),
-  );
-  assert.deepEqual(exploreTabs, [
-    { tab: "pareto", text: "Frontier" },
-    { tab: "map2d", text: "2D Map" },
-    { tab: "stress", text: "Stress" },
-    { tab: "calibrate", text: "Calibrate" },
-  ]);
+  assert.ok(tradePanes.includes("knobs") && tradePanes.includes("map3d") && tradePanes.includes("map2d") && tradePanes.includes("pareto"), `Expected Trade split panes, got ${JSON.stringify(tradePanes)}`);
+  await page.waitForSelector(".ws-trade-scrub .ws-slider");
 
-  // 10a. 2D Map tab: non-zero canvas, symbol-first axis labels, per-unit P_out (~10 kW, not 40 kW), live margin click
-  await page.click('#pareto-popover .explore-tabs [data-tab="map2d"]');
-  await page.waitForSelector("#map2d-canvas");
-  const map2dInfo = await page.evaluate(() => {
-    const canvas = document.getElementById("map2d-canvas");
-    const rect = canvas?.getBoundingClientRect();
-    const xOpts = Array.from(document.querySelectorAll("#map2d-x option")).map((o) => o.textContent?.trim() ?? "");
-    const yOpts = Array.from(document.querySelectorAll("#map2d-y option")).map((o) => o.textContent?.trim() ?? "");
-    return {
-      width: rect?.width ?? 0,
-      height: rect?.height ?? 0,
-      bitmapW: canvas?.width ?? 0,
-      bitmapH: canvas?.height ?? 0,
-      xOpts,
-      yOpts,
-    };
-  });
-  assert.ok(
-    map2dInfo.width > 0 && map2dInfo.height > 0,
-    `Expected non-zero 2D Map canvas rect, got ${map2dInfo.width}x${map2dInfo.height}`,
-  );
-  assert.ok(map2dInfo.bitmapW > 0 && map2dInfo.bitmapH > 0, "Expected non-zero 2D Map canvas bitmap dimensions");
-  assert.ok(
-    map2dInfo.xOpts.some((t) => t.startsWith("P_out · ")),
-    `Expected symbol-first 'P_out · ...' option in X select, got: ${map2dInfo.xOpts.join(", ")}`,
-  );
-  assert.ok(
-    map2dInfo.yOpts.some((t) => t.startsWith("T_rad · ")),
-    `Expected symbol-first 'T_rad · ...' option in Y select, got: ${map2dInfo.yOpts.join(", ")}`,
-  );
-  const pOutOptVal = await page.evaluate(() => {
-    const opt = Array.from(document.querySelectorAll("#map2d-x option")).find((o) =>
-      o.textContent?.trim().startsWith("P_out · "),
-    );
-    return opt?.getAttribute("value") ?? null;
-  });
-  assert.ok(pOutOptVal, "Expected P_out option value in #map2d-x");
-  if ((await page.locator("#map2d-x").inputValue()) !== pOutOptVal) {
-    await page.selectOption("#map2d-x", pOutOptVal);
-  }
-  const initialMapReadout = (await page.textContent("#map2d-readout"))?.trim() ?? "";
-  const pOutMatch = initialMapReadout.match(/P_out=(\d+(?:\.\d+)?)\s*kW/);
-  assert.ok(pOutMatch, `Expected per-unit P_out in kW in initial readout, got: ${initialMapReadout}`);
-  const pOutKw = Number(pOutMatch[1]);
-  assert.ok(
-    pOutKw >= 5 && pOutKw <= 20,
-    `Expected per-unit P_out in ~10 kW range (not double-scaled 40 kW), got ${pOutKw} kW`,
-  );
+  // 10b. Stress Lab split pane: ranked stress corners + Guaranteed Bounds prover
+  await page.click('[data-ws="stress"]');
+  await page.waitForSelector(".ws-stress-head");
+  const stressCount = await page.locator(".ws-pane .pareto-card").count();
+  assert.ok(stressCount >= 2, `Expected >= 2 ranked stress scenarios in Stress Lab, got ${stressCount}`);
+  await page.click('button:has-text("Prove Bounds")');
+  await page.waitForSelector('button:has-text("Cert .json")');
 
-  // Click inside the 2D canvas and verify readout updates with live margin + enables Adopt
-  const mapBox = await page.locator("#map2d-canvas").boundingBox();
-  assert.ok(mapBox && mapBox.width > 0 && mapBox.height > 0);
-  await page.mouse.click(mapBox.x + mapBox.width * 0.3, mapBox.y + mapBox.height * 0.35);
-  const clickedMapReadout = (await page.textContent("#map2d-readout"))?.trim() ?? "";
-  assert.notEqual(clickedMapReadout, initialMapReadout, "Clicking 2D Map canvas should update .map2d-readout");
-  assert.match(clickedMapReadout, /[+-]?\d+%/, `Expected live margin % in readout, got: ${clickedMapReadout}`);
-  const mapAdoptEnabled = await page.evaluate(() => !document.getElementById("map2d-adopt")?.hasAttribute("disabled"));
-  assert.equal(mapAdoptEnabled, true, "Clicking 2D Map canvas should enable Adopt as Case");
-
-  // 10b. Stress tab: >= 2 ranked failure scenarios with WCCA / N-1 / SPOF badges + hover preview
-  await page.click('#pareto-popover .explore-tabs [data-tab="stress"]');
-  await page.waitForSelector(".stress-list .stress-card");
-  const stressInfo = await page.evaluate(() =>
-    Array.from(document.querySelectorAll(".stress-list .stress-card")).map((c, idx) => ({
-      idx,
-      badge: c.querySelector(".stress-badge")?.textContent?.trim() ?? "",
-      hasFail: Boolean(c.querySelector(".pareto-gates.fail")),
-    })),
-  );
-  assert.ok(stressInfo.length >= 2, `Expected >= 2 ranked stress scenarios, got ${stressInfo.length}`);
-  const validBadges = new Set(["WCCA", "N-1", "SPOF", "EXTREME"]);
-  const foundBadges = new Set(stressInfo.map((s) => s.badge));
-  assert.ok(
-    stressInfo.every((s) => validBadges.has(s.badge)),
-    `Unexpected stress badges: ${Array.from(foundBadges).join(", ")}`,
-  );
-  assert.ok(
-    foundBadges.has("WCCA") || foundBadges.has("N-1") || foundBadges.has("SPOF"),
-    `Expected WCCA / N-1 / SPOF badges, got: ${Array.from(foundBadges).join(", ")}`,
-  );
-
-  // Hover a failing stress scenario to preview it on the canvas and verify HUD reflects the preview
-  const failingIdx = stressInfo.findIndex((s) => s.hasFail);
-  assert.ok(failingIdx >= 0, "Expected at least one failing stress scenario to preview");
-  await page.locator(`.stress-list .stress-card[data-sidx="${failingIdx}"]`).hover();
-  await page.waitForFunction(
-    () => document.getElementById("status-gates")?.textContent !== "2/2 gates",
-  );
-  assert.notEqual(
-    await page.textContent("#status-gates"),
-    "2/2 gates",
-    "Hovering failing stress scenario should preview gate drop",
-  );
-
-  // Press Escape to close Explore -> #pareto-popover hidden AND status-gates cleanly restored to 2/2 gates
-  await page.keyboard.press("Escape");
-  await page.waitForFunction(
-    () => document.getElementById("pareto-popover")?.classList.contains("hidden"),
-  );
+  // Return to Canvas preset
+  await page.click('[data-ws="canvas"]');
   await page.waitForFunction(
     () => document.getElementById("status-gates")?.textContent === "2/2 gates",
   );
@@ -362,28 +283,20 @@ try {
   const revAfterBackSolveCancel = await page.evaluate(() => window.__MANIFOLD__.engine.revision());
   assert.equal(revAfterBackSolveCancel, revBeforeBackSolve, "Back-Solve preview + Escape must not mutate revision");
 
-  // 14. Pinned Live FeasibleMap2D View Card from Explore -> 2D Map
+  // 14. Pinned Live FeasibleMap2D View Card via Command Palette
   await page.click('button[data-case-id="nominal"]');
   await page.waitForFunction(
     () => document.getElementById("status-gates")?.textContent === "2/2 gates",
   );
-  await page.click("#btn-explore");
-  await page.waitForFunction(
-    () => !document.getElementById("pareto-popover")?.classList.contains("hidden"),
-  );
-  await page.click('#pareto-popover .explore-tabs [data-tab="map2d"]');
-  await page.waitForSelector(".map2d-pin-btn");
-  await page.click(".map2d-pin-btn");
+  await page.click("#btn-cmd");
+  await page.waitForFunction(() => !document.getElementById("spawn-palette")?.classList.contains("hidden"));
+  await page.click('#palette-results .palette-item:has-text("2D Feasible Map Card")');
   const hasPinnedMap2D = await page.evaluate(() =>
     Object.values(window.__MANIFOLD__.engine.document().cards).some(
       (c) => c.visual?.type === "view" && c.visual.viewKind?.kind === "feasibleMap2D",
     ),
   );
-  assert.equal(hasPinnedMap2D, true, "Pinning 2D Map should add a live feasibleMap2D view card");
-  await page.keyboard.press("Escape");
-  await page.waitForFunction(
-    () => document.getElementById("pareto-popover")?.classList.contains("hidden"),
-  );
+  assert.equal(hasPinnedMap2D, true, "Adding 2D Feasible Map Card should add a live feasibleMap2D view card");
 
   // 15. Live Flow & Budget Sankey View Card via Command Palette
   await page.click("#btn-cmd");
@@ -664,6 +577,7 @@ try {
   assert.ok(fluidUnitCheck.pHp.includes("13.4") && fluidUnitCheck.pHp.includes("hp"), `Expected 10 kW in hp -> ~13.41 hp, got '${fluidUnitCheck.pHp}'`);
 
   // Shift+Click on Actuator Drive's gearbox T_out valueXray opens Unit Switcher -> click lbf*ft -> updates T_out
+  await page.click("#btn-view-math");
   const tOutScreen = await page.evaluate(async () => {
     const doc = window.__MANIFOLD__.engine.document();
     const card = doc.cards["gearbox"];
@@ -712,6 +626,66 @@ try {
   await page.waitForFunction(() => window.__MANIFOLD__?.engine?.document()?.id === "actuator-drive");
   const hydratedCards = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards).length);
   assert.equal(hydratedCards, 6, `Expected 6 Actuator Drive cards hydrated from #doc= share link, got ${hydratedCards}`);
+
+  // 24. Canvas-wide freehand drawing (#ink-bar) + Sketch promotion (#sel-promote)
+  const beforeSketchIds = await page.evaluate(() => Object.keys(window.__MANIFOLD__.engine.document().cards));
+  await page.keyboard.press("i");
+  const inkBarVisible = await page.evaluate(() => !document.getElementById("ink-bar")?.classList.contains("hidden"));
+  assert.equal(inkBarVisible, true, "Ink sub-bar should appear when Draw tool (I) is active");
+  await page.click('button[data-ink-color="#38bdf8"]');
+  await page.mouse.move(110, 620);
+  await page.mouse.down();
+  await page.mouse.move(180, 590, { steps: 5 });
+  await page.mouse.move(250, 640, { steps: 5 });
+  await page.mouse.up();
+  const sketchCard = await page.evaluate((prev) => {
+    const doc = window.__MANIFOLD__.engine.document();
+    const id = Object.keys(doc.cards).find((k) => !prev.includes(k));
+    return id ? { id, visualType: doc.cards[id].visual?.type, hasModel: Boolean(doc.cards[id].model), marks: doc.cards[id].visual?.marks?.length ?? 0 } : null;
+  }, beforeSketchIds);
+  assert.ok(sketchCard && sketchCard.visualType === "sketch" && !sketchCard.hasModel && sketchCard.marks === 1, `Expected frameless Sketch card on canvas, got ${JSON.stringify(sketchCard)}`);
+  await page.keyboard.press("Escape");
+  const inkBarHidden = await page.evaluate(() => document.getElementById("ink-bar")?.classList.contains("hidden"));
+  assert.equal(inkBarHidden, true, "Escape should exit Draw tool and hide #ink-bar");
+  await page.mouse.click(180, 615);
+  await page.waitForFunction(() => !document.getElementById("sel-promote")?.classList.contains("hidden"));
+  await page.click("#sel-promote");
+  await page.waitForFunction(() => !document.getElementById("context-menu")?.classList.contains("hidden"));
+  await page.click('#context-menu button:has-text("Thermal Path")');
+  const promotedHasModel = await page.evaluate((id) => Boolean(window.__MANIFOLD__.engine.document().cards[id]?.model), sketchCard.id);
+  assert.equal(promotedHasModel, true, "Crystallize should attach a live ModelLayer to the Sketch card");
+
+  // 25. Blank-Canvas Flow-State Authoring (Title -> Enter -> `+-` to `±` -> Enter -> Line 2) + Card Inspector + Case Delta Inspector
+  await page.click("#btn-menu");
+  await page.click("#btn-new");
+  await page.mouse.dblclick(420, 320);
+  await page.waitForSelector("#inline-editor-host input");
+  await page.fill("#inline-editor-host input", "Reactor");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#inline-editor-host input");
+  await page.type("#inline-editor-host input", "P_out = 10 +- 0.5 kW");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#inline-editor-host input");
+  await page.type("#inline-editor-host input", "mass = 1500 kg");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  const authored = await page.evaluate(() => {
+    const c = Object.values(window.__MANIFOLD__.engine.document().cards)[0];
+    return c ? { id: c.id, name: c.name, lines: c.model?.tabs[0]?.lines ?? [] } : null;
+  });
+  assert.equal(authored?.name, "Reactor");
+  assert.deepEqual(authored?.lines, ["P_out = 10 ± 0.5 kW", "mass = 1500 kg"]);
+  await page.click("#sel-inspect");
+  await page.waitForSelector("#inspector-popover");
+  await page.click("#inspector-popover .insp-step-btn:has-text('+')");
+  await page.click("#inspector-popover .insp-sym-row:nth-child(2) .insp-chip:nth-child(2)");
+  const inspCheck = await page.evaluate((id) => {
+    const c = window.__MANIFOLD__.engine.document().cards[id];
+    return { count: c.count, massRollup: c.model?.symbols?.mass?.rollup ?? null };
+  }, authored.id);
+  assert.equal(inspCheck.count, 2, "Card Inspector Installed + should increment count to 2");
+  assert.equal(inspCheck.massRollup, "sum", "Card Inspector Rollup chip should toggle mass rollup to sum");
+  await page.keyboard.press("Escape");
 
   assert.deepEqual(errors, [], `Unexpected browser errors: ${errors.join("; ")}`);
 

@@ -1,7 +1,7 @@
 import initWasm, { WasmEngine } from "./wasm/manifold_wasm.js";
 import type {
-  AdversarialStressResult, BackSolveResult, CalibrateResult, CalibrateTarget, CommandBatch,
-  CompareMatrix, DispatchResponse, Document, EvaluatedSnapshot, FeasibleMap2DResult,
+  AdversarialStressResult, BackSolveResult, BoundVerifyResult, CalibrateResult, CalibrateTarget, CommandBatch,
+  CompareMatrix, DispatchResponse, Document, EvaluatedSnapshot, FeasibleMap2DResult, FeasibleMap3DResult,
   GoalSeekResult, ImpactGraph, ParetoCandidate, ParetoResult, PluginEvalResponse, Proposal,
   RoutedLink, SensitivityEntry, SweepResult, TornadoResult,
 } from "./generated/index.ts";
@@ -10,6 +10,9 @@ export interface FeasibleMap2DOptions {
   xCardId?: string; xSymbol?: string; xMin?: number; xMax?: number; xUnit?: string;
   yCardId?: string; ySymbol?: string; yMin?: number; yMax?: number; yUnit?: string;
   resolution?: number; caseIds?: string[];
+}
+export interface FeasibleMap3DOptions extends FeasibleMap2DOptions {
+  zCardId?: string; zSymbol?: string; zMin?: number; zMax?: number; zUnit?: string;
 }
 export interface GoalSeekResponse extends GoalSeekResult { solutionUnit?: string; solutionInUnit?: number; solutionDisplay?: string; }
 export interface ConvertedQuantity { value: number; siValue: number; unit: string; formatted: string; autoFormatted: string; absolute: boolean; }
@@ -102,6 +105,9 @@ export class EngineClient {
   feasibleMap2D(opts?: FeasibleMap2DOptions): FeasibleMap2DResult {
     return JSON.parse(this.wasm.feasibleMap2DJson(optJson(opts))) as FeasibleMap2DResult;
   }
+  feasibleMap3D(opts?: FeasibleMap3DOptions): FeasibleMap3DResult {
+    return JSON.parse(this.wasm.feasibleMap3DJson(optJson(opts))) as FeasibleMap3DResult;
+  }
   backSolve(opts?: BackSolveOptions): BackSolveResult {
     return JSON.parse(this.wasm.backSolveJson(optJson(opts))) as BackSolveResult;
   }
@@ -110,6 +116,9 @@ export class EngineClient {
   }
   adversarialStress(caseIds?: string[]): AdversarialStressResult {
     return JSON.parse(this.wasm.adversarialStressJson(optJson(caseIds))) as AdversarialStressResult;
+  }
+  verifyBounds(opts?: { cardId?: string; gateLineIndex?: number; maxBoxes?: number; caseIds?: string[] }): BoundVerifyResult {
+    return JSON.parse(this.wasm.verifyBoundsJson(optJson(opts))) as BoundVerifyResult;
   }
   varianceTornado(opts?: { gateCardId?: string; gateLineIndex?: number; caseIds?: string[] }): TornadoResult {
     return JSON.parse(this.wasm.varianceTornadoJson(optJson(opts))) as TornadoResult;

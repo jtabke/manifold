@@ -1,7 +1,7 @@
 import { LENSES, makeCard, type AppState } from "../state.ts";
 import { THEME_LIST, cycleTheme } from "../viewport/theme.ts";
 import type { HudController } from "./hud.ts";
-import { openExploreDrawer } from "./paretoExplorer.ts";
+import { openWorkspaceView, toggleWorkspacePreset } from "./workspace.ts";
 
 export interface ActionDef {
   id: string; label: string; shortcut?: string; keywords?: string;
@@ -32,17 +32,32 @@ export function addCsvCard(state: AppState, hud: HudController, pos?: { x: numbe
   if (newId) { state.selectCard(newId); hud.openCsvEditor(newId); }
 }
 
+export function addFeasibleMapCard(state: AppState, hud: HudController, kind: "2d" | "3d", pos?: { x: number; y: number }): void {
+  const cards = Object.values(state.doc.cards), c = state.screenToWorld(state.canvas.clientWidth * 0.5, state.canvas.clientHeight * 0.5);
+  const x = pos ? pos.x - 165 : cards.length ? Math.max(...cards.map((k) => k.bounds.x + k.bounds.width)) + 44 : c.x - 165, y = pos ? pos.y - 125 : cards.length ? Math.min(...cards.map((k) => k.bounds.y)) : c.y - 125;
+  const vk = kind === "3d" ? { kind: "feasibleMap3D" as const, xCard: "", xSymbol: "", yCard: "", ySymbol: "", zCard: "", zSymbol: "" } : { kind: "feasibleMap2D" as const, xCard: "", xSymbol: "", yCard: "", ySymbol: "" };
+  const newId = state.commit([{ op: "addCard", alias: "map_card", card: makeCard("", kind === "3d" ? "3D Feasible Volume" : "2D Feasible Map", { x, y, width: 330, height: 255 }, null, { tags: ["view"], visual: { type: "view", viewKind: vk } }) }], `Add ${kind.toUpperCase()} Feasibility Card`).aliases["map_card"];
+  if (newId) { state.selectCard(newId); hud.renderHud(); }
+  state.showToast(`Added ${kind.toUpperCase()} Feasibility Card`);
+}
+
 export function addSankeyCard(state: AppState, hud: HudController, pos?: { x: number; y: number }): void {
-  const cards = Object.values(state.doc.cards);
-  const c = state.screenToWorld(state.canvas.clientWidth * 0.5, state.canvas.clientHeight * 0.5);
-  const x = pos ? pos.x - 170 : cards.length ? Math.max(...cards.map((k) => k.bounds.x + k.bounds.width)) + 48 : c.x - 170;
-  const y = pos ? pos.y - 105 : cards.length ? Math.min(...cards.map((k) => k.bounds.y)) : c.y - 105;
-  const newId = state.commit([{
-    op: "addCard", alias: "sankey_card",
-    card: makeCard("", "Flow & Budget Sankey", { x, y, width: 340, height: 210 }, null, { tags: ["view"], visual: { type: "view", viewKind: { kind: "blueprint2D" } } }),
-  }], "Add Flow / Budget Sankey Card").aliases["sankey_card"];
+  const cards = Object.values(state.doc.cards), c = state.screenToWorld(state.canvas.clientWidth * 0.5, state.canvas.clientHeight * 0.5);
+  const x = pos ? pos.x - 170 : cards.length ? Math.max(...cards.map((k) => k.bounds.x + k.bounds.width)) + 48 : c.x - 170, y = pos ? pos.y - 105 : cards.length ? Math.min(...cards.map((k) => k.bounds.y)) : c.y - 105;
+  const newId = state.commit([{ op: "addCard", alias: "sankey_card", card: makeCard("", "Flow & Budget Sankey", { x, y, width: 340, height: 210 }, null, { tags: ["view"], visual: { type: "view", viewKind: { kind: "blueprint2D" } } }) }], "Add Flow / Budget Sankey Card").aliases["sankey_card"];
   if (newId) { state.selectCard(newId); hud.renderHud(); }
   state.showToast("Added Flow & Budget Sankey Card");
+}
+
+export function addOutputCard(state: AppState, hud: HudController, kind: "pareto" | "tornado", pos?: { x: number; y: number }): void {
+  const cards = Object.values(state.doc.cards), c = state.screenToWorld(state.canvas.clientWidth * 0.5, state.canvas.clientHeight * 0.5);
+  const x = pos ? pos.x - 165 : cards.length ? Math.max(...cards.map((k) => k.bounds.x + k.bounds.width)) + 44 : c.x - 165;
+  const y = pos ? pos.y - 105 : cards.length ? Math.min(...cards.map((k) => k.bounds.y)) : c.y - 105;
+  const vk = kind === "pareto" ? { kind: "pareto" as const, objective: null, maximize: false } : { kind: "tornado" as const, gateCard: null, gateLineIndex: null };
+  const title = kind === "pareto" ? "Pareto Frontier" : "3σ Variance Tornado";
+  const newId = state.commit([{ op: "addCard", alias: "out_card", card: makeCard("", title, { x, y, width: 320, height: 215 }, null, { tags: ["view"], visual: { type: "view", viewKind: vk } }) }], `Add ${title} Card`).aliases["out_card"];
+  if (newId) { state.selectCard(newId); hud.renderHud(); }
+  state.showToast(`Added ${title} Card`);
 }
 
 export const ACTIONS: ActionDef[] = [
@@ -54,13 +69,18 @@ export const ACTIONS: ActionDef[] = [
     if (on) s.closeAllPopovers();
     s.showToast(on ? "Review Mode — press Shift+F or Esc to exit" : "Exited Review Mode", on ? 3200 : 1600);
   }, { shortcut: "Shift+F", keywords: "review presentation pdr cdr clean fullscreen hide hud" }),
-  act("toggle-compare", "Toggle Compare Cases Matrix", (_s, h) => togglePanel("compare-drawer", h.renderCompareTable), { shortcut: "C", keywords: "table matrix rollup compare budget" }),
-  act("explore-pareto", "Explore: Pareto Frontier", () => openExploreDrawer("pareto"), { keywords: "pareto trade frontier optimize explore" }),
-  act("explore-map2d", "Explore: 2D Feasible Map", () => openExploreDrawer("map2d"), { keywords: "2d map feasible region contour envelope explore" }),
-  act("explore-stress", "Explore: Adversarial Stress Test", () => openExploreDrawer("stress"), { keywords: "stress adversarial wcca n-1 spof break fault explore" }),
-  act("explore-calibrate", "Explore: Calibrate to Bench", () => openExploreDrawer("calibrate"), { keywords: "calibrate bench telemetry fit residual levenberg marquardt explore" }),
+  act("toggle-compare", "Toggle Compare Cases Matrix", () => toggleWorkspacePreset("review"), { shortcut: "C", keywords: "table matrix rollup compare budget" }),
+  act("explore-pareto", "Explore: Pareto Frontier", () => openWorkspaceView("pareto"), { keywords: "pareto trade frontier optimize explore" }),
+  act("explore-map2d", "Explore: 2D Feasible Map", () => openWorkspaceView("map2d"), { keywords: "2d map feasible region contour envelope explore" }),
+  act("explore-stress", "Explore: Adversarial Stress Test", () => openWorkspaceView("stress"), { keywords: "stress adversarial wcca n-1 spof break fault explore" }),
+  act("explore-calibrate", "Explore: Calibrate to Bench", () => openWorkspaceView("calibrate"), { keywords: "calibrate bench telemetry fit residual levenberg marquardt explore" }),
   act("add-csv-card", "Add CSV Catalog Card", (s, h) => addCsvCard(s, h), { keywords: "csv table catalog lookup data sheet" }),
+  act("add-map2d-card", "Add 2D Feasible Map Card", (s, h) => addFeasibleMapCard(s, h, "2d"), { keywords: "2d feasible map contour output card" }),
+  act("add-map3d-card", "Add 3D Feasible Volume Card", (s, h) => addFeasibleMapCard(s, h, "3d"), { keywords: "3d feasible volume surface output card" }),
+  act("add-pareto-card", "Add Pareto Frontier Card", (s, h) => addOutputCard(s, h, "pareto"), { keywords: "pareto frontier trade scatter output card" }),
+  act("add-tornado-card", "Add 3σ Variance Tornado Card", (s, h) => addOutputCard(s, h, "tornado"), { keywords: "tornado variance uncertainty sensitivity output card" }),
   act("add-sankey-card", "Add Flow / Budget Sankey Card", (s, h) => addSankeyCard(s, h), { keywords: "sankey flow budget view diagram chart rollup" }),
+  act("tool-ink", "Draw / Freehand Sketch on Canvas", (s, h) => { s.activeTool = "ink"; s.inkMode = true; h.renderHud(); }, { shortcut: "I", keywords: "draw sketch ink pen annotate markup freehand" }),
   act("auto-organize", "Auto-Organize Layout by Signal Flow", (s) => s.organizeLayout(), { shortcut: "Shift+L", keywords: "layout tidy clean arrange sort align desktop subsystem" }),
   act("toggle-minimap", "Toggle Canvas Minimap", (s, h) => { s.showMinimap = !s.showMinimap; h.renderHud(); s.scheduleDraw(); }, { keywords: "overview map radar navigation" }),
   act("cycle-theme", "Cycle Studio Theme", (s, h) => { s.setTheme(cycleTheme(s.theme)); h.renderHud(); }, { shortcut: "T", keywords: "appearance mode dark light slate palette color" }),

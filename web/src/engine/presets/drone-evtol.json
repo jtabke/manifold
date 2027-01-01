@@ -1,0 +1,239 @@
+[
+  {
+    "op": "addCard",
+    "card": {
+      "id": "battery",
+      "name": "Li-Ion Battery Pack",
+      "revision": 0,
+      "bounds": { "x": 40, "y": 80, "width": 292, "height": 168 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["energy"],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "pack-21700",
+            "name": "21700 Pack",
+            "fidelity": { "kind": "equations" },
+            "lines": [
+              "E_bat = 420 ± 15 Wh",
+              "eta_pack = 0.88",
+              "e_spec = 190 Wh/kg",
+              "mass = E_bat / e_spec"
+            ]
+          },
+          {
+            "id": "pack-ssb",
+            "name": "Solid-State 280 Wh/kg",
+            "fidelity": { "kind": "equations" },
+            "lines": [
+              "E_bat = 520 ± 15 Wh",
+              "eta_pack = 0.90",
+              "e_spec = 280 Wh/kg",
+              "mass = E_bat / e_spec"
+            ]
+          }
+        ],
+        "activeTab": "pack-21700",
+        "symbols": {
+          "E_bat": { "unit": "Wh", "scaleBy": "none", "lock": "tunable" },
+          "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum" }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "prop",
+      "name": "Quad Propulsion (4×)",
+      "revision": 0,
+      "bounds": { "x": 40, "y": 290, "width": 292, "height": 150 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["propulsion"],
+      "muted": false,
+      "count": 4,
+      "model": {
+        "tabs": [
+          {
+            "id": "prop-16",
+            "name": "16 in Carbon",
+            "fidelity": { "kind": "equations" },
+            "lines": [
+              "T_motor = 34 ± 1.2 N",
+              "mass = 0.34 kg"
+            ]
+          },
+          {
+            "id": "prop-18",
+            "name": "18 in High-Lift",
+            "fidelity": { "kind": "equations" },
+            "lines": [
+              "T_motor = 42 ± 1.5 N",
+              "mass = 0.44 kg"
+            ]
+          }
+        ],
+        "activeTab": "prop-16",
+        "symbols": {
+          "T_motor": { "unit": "N", "scaleBy": "activeCount", "lock": "tunable" },
+          "mass": { "unit": "kg", "scaleBy": "installedCount", "lock": "tunable", "rollup": "sum" }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "airframe",
+      "name": "Airframe & Payload",
+      "revision": 0,
+      "bounds": { "x": 40, "y": 480, "width": 292, "height": 168 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["airframe"],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "frame-v1",
+            "name": "Carbon Quad",
+            "fidelity": { "kind": "equations" },
+            "lines": [
+              "m_payload = 2.2 kg",
+              "m_frame = 1.6 ± 0.08 kg",
+              "P_hover = 520 W",
+              "mass = m_payload + m_frame"
+            ]
+          }
+        ],
+        "activeTab": "frame-v1",
+        "symbols": {
+          "m_payload": { "unit": "kg", "scaleBy": "none", "lock": "tunable" },
+          "P_hover": { "unit": "W", "scaleBy": "none", "lock": "tunable" },
+          "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum" }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "perf",
+      "name": "Flight Envelope",
+      "revision": 0,
+      "bounds": { "x": 410, "y": 175, "width": 310, "height": 236 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["mission"],
+      "muted": false,
+      "count": 1,
+      "model": {
+        "tabs": [
+          {
+            "id": "perf-v1",
+            "name": "Hover & Endurance",
+            "fidelity": { "kind": "equations" },
+            "lines": [
+              "W_total = m_total * 9.81 m/s^2",
+              "TWR = T_motor / W_total",
+              "endurance = (E_bat * eta_pack) / P_hover in min",
+              "TWR >= 1.8",
+              "endurance >= 28 min",
+              "m_total <= 8.5 kg"
+            ]
+          }
+        ],
+        "activeTab": "perf-v1",
+        "symbols": {
+          "m_total": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "busOp": "sum" },
+          "endurance": { "unit": "min", "scaleBy": "none", "lock": "tunable" }
+        },
+        "iterative": false
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "map3d_main",
+      "name": "3D Feasible Volume (E_bat × Payload × Power)",
+      "revision": 0,
+      "bounds": { "x": 790, "y": 75, "width": 330, "height": 265 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["view"],
+      "muted": false,
+      "count": 1,
+      "visual": {
+        "type": "view",
+        "viewKind": {
+          "kind": "feasibleMap3D",
+          "xCard": "battery",
+          "xSymbol": "E_bat",
+          "yCard": "airframe",
+          "ySymbol": "m_payload",
+          "zCard": "airframe",
+          "zSymbol": "P_hover"
+        }
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "map2d_main",
+      "name": "2D Slice (E_bat × Payload)",
+      "revision": 0,
+      "bounds": { "x": 790, "y": 370, "width": 330, "height": 245 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["view"],
+      "muted": false,
+      "count": 1,
+      "visual": {
+        "type": "view",
+        "viewKind": {
+          "kind": "feasibleMap2D",
+          "xCard": "battery",
+          "xSymbol": "E_bat",
+          "yCard": "airframe",
+          "ySymbol": "m_payload"
+        }
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  { "op": "addLink", "link": { "id": "l-ebat", "from": { "anchor": "symbol", "cardId": "battery", "symbol": "E_bat" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "E_bat" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-eta", "from": { "anchor": "symbol", "cardId": "battery", "symbol": "eta_pack" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "eta_pack" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-tmot", "from": { "anchor": "symbol", "cardId": "prop", "symbol": "T_motor" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "T_motor" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-phov", "from": { "anchor": "symbol", "cardId": "airframe", "symbol": "P_hover" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "P_hover" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-mbat", "from": { "anchor": "symbol", "cardId": "battery", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_total" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-mprop", "from": { "anchor": "symbol", "cardId": "prop", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_total" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-mframe", "from": { "anchor": "symbol", "cardId": "airframe", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_total" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  {
+    "op": "upsertCase",
+    "case": { "id": "nominal", "name": "Nominal Cruise", "status": "adopted", "kind": { "kind": "overlay" }, "overrides": {}, "tabSelections": {}, "mutedCards": [], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
+  },
+  {
+    "op": "upsertCase",
+    "case": { "id": "headwind", "name": "Headwind + Cold", "status": "draft", "kind": { "kind": "overlay" }, "overrides": { "battery.eta_pack": "0.74", "airframe.P_hover": "680 W" }, "tabSelections": {}, "mutedCards": [], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
+  },
+  {
+    "op": "upsertCase",
+    "case": { "id": "motor-out", "name": "Motor-Out (3/4×)", "status": "draft", "kind": { "kind": "overlay" }, "overrides": {}, "tabSelections": {}, "mutedCards": [], "activeCounts": { "prop": 3 }, "addedCards": [], "addedLinks": [] }
+  },
+  { "op": "setActiveCases", "caseIds": ["nominal"] }
+]

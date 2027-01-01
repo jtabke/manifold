@@ -7,6 +7,7 @@
 //! - Quantized `PluginResultStore` (`CardStatus::PendingPlugin`)
 //! - Pre-binned Canvas2D telemetry (`slack_ratio`, `fail_prob`, `sparkline`)
 
+pub mod bound;
 pub mod explore;
 pub mod tables;
 
@@ -30,9 +31,11 @@ use manifold_units::{
 };
 use sha2::{Digest, Sha256};
 
+pub use bound::verify_bounds;
 pub use explore::{
     adversarial_stress, adversarial_stress_with_plugins, back_solve, back_solve_with_plugins,
     calibrate, calibrate_with_plugins, feasible_map_2d, feasible_map_2d_with_plugins,
+    feasible_map_3d, feasible_map_3d_with_plugins,
     pareto_explore, pareto_explore_configured, pareto_explore_with_plugins, sensitivity,
     solve_for, sweep, sweep_with_scale, variance_tornado, variance_tornado_with_plugins,
 };

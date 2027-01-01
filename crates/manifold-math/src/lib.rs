@@ -3,6 +3,7 @@
 pub mod ast;
 pub mod builtins;
 pub mod eval;
+pub mod interval;
 pub mod parser;
 
 pub use ast::{

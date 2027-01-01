@@ -1,0 +1,33 @@
+export const ico = (sz: number, vb: number, body: string) =>
+  `<svg width="${sz}" height="${sz}" viewBox="0 0 ${vb} ${vb}" fill="none" aria-hidden="true">${body}</svg>`;
+export const svg16 = (body: string, sz = 13) => ico(sz, 16, body);
+
+export const ICON_CLOSE = ico(10, 12, '<path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>');
+export const ICON_LOCK = svg16('<rect x="3.2" y="7" width="9.6" height="6.8" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>', 12);
+export const ICON_PLOT = svg16('<path d="M2.5 13.5H13.5M3.5 11L6.5 7.5L9.5 9L13 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>');
+export const ICON_MUTE = svg16('<path d="M2.5 2.5L13.5 13.5M6.5 4.2A5.5 5.5 0 0 1 13.5 8c-.6 1.2-1.5 2.1-2.5 2.7M9.5 11.8A5.5 5.5 0 0 1 2.5 8c.6-1.2 1.5-2.1 2.5-2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>');
+export const ICON_DUP = svg16('<rect x="5" y="5" width="8.5" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" stroke="currentColor" stroke-width="1.4"/>');
+export const ICON_DEL = svg16('<path d="M3 4.5H13M6 4.5V3h4v1.5M5 4.5L5.5 13h5L11 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>');
+export const ICON_PLUS = svg16('<path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>');
+export const ICON_EDIT = svg16('<path d="M11 2.5L13.5 5L6 12.5H3.5V10L11 2.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>');
+export const ICON_TAG = svg16('<path d="M2.5 8.2V3.5a1 1 0 0 1 1-1h4.7l5.3 5.3-5.7 5.7-5.3-5.3Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="6" cy="6" r="1" fill="currentColor"/>');
+export const ICON_ATTACH = svg16('<path d="M11.5 7.5L7 12a2.8 2.8 0 0 1-4-4l5.5-5.5a1.8 1.8 0 0 1 2.6 2.6L6 10.2a.9.9 0 0 1-1.3-1.3L9.5 4.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>');
+export const ICON_SPARK = svg16('<path d="M8 2l1.4 4.1L13.5 7.5l-4.1 1.4L8 13l-1.4-4.1L2.5 7.5l4.1-1.4L8 2Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>');
+export const ICON_UNIT = svg16('<path d="M3 5.5h10M10.5 3L13 5.5 10.5 8M13 10.5H3M5.5 8L3 10.5 5.5 13" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>');
+export const ICON_SLIDERS = svg16('<path d="M3 4.5h10M3 8h10M3 11.5h10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="6" cy="4.5" r="1.4" fill="var(--surface-solid)" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="8" r="1.4" fill="var(--surface-solid)" stroke="currentColor" stroke-width="1.3"/><circle cx="7.5" cy="11.5" r="1.4" fill="var(--surface-solid)" stroke="currentColor" stroke-width="1.3"/>');
+export const ICON_CMD = svg16('<circle cx="7" cy="7" r="4.2" stroke="currentColor" stroke-width="1.4"/><path d="M10.2 10.2L13.5 13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>');
+export const ICON_VIEW = svg16('<rect x="2.2" y="3" width="11.6" height="10" rx="1.5" stroke="currentColor" stroke-width="1.35"/><path d="M2.2 6.5h11.6" stroke="currentColor" stroke-width="1.2"/>');
+export const ICON_TABLE = svg16('<rect x="2.2" y="3" width="11.6" height="10" rx="1.5" stroke="currentColor" stroke-width="1.35"/><path d="M2.2 6.5h11.6M6.5 6.5V13" stroke="currentColor" stroke-width="1.2"/>');
+export const ICON_PLAY = svg16('<path d="M5 3.2L13 8L5 12.8V3.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>', 12);
+export const ICON_PAUSE = svg16('<path d="M5.5 3.5V12.5M10.5 3.5V12.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>', 12);
+export const ICON_SEQ = ico(10, 12, '<path d="M3.5 2.5L9.5 6L3.5 9.5V2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>');
+export const ICON_CHEVRON = ico(11, 12, '<path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>');
+export const ICON_RADAR = svg16('<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.5V4M8 12V14.5M1.5 8H4M12 8H14.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>', 12);
+export const ICON_CARD = svg16('<rect x="2.5" y="3" width="11" height="10" rx="1.6" stroke="currentColor" stroke-width="1.35"/><path d="M8 6V10M6 8H10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>');
+export const ICON_MAP = svg16('<path d="M2.5 13V3M2.5 13H13.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="6.2" cy="9.5" r="1.3" stroke="currentColor" stroke-width="1.25"/><circle cx="9.6" cy="6.2" r="1.3" stroke="currentColor" stroke-width="1.25"/><circle cx="12.2" cy="4.6" r="1.3" stroke="currentColor" stroke-width="1.25"/>');
+export const ICON_SANKEY = svg16('<path d="M2.5 4.5H5.5C8 4.5 8 11.5 10.5 11.5H13.5M2.5 11.5H5.5C8 11.5 8 4.5 10.5 4.5H13.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>');
+export const ICON_BP = svg16('<rect x="2" y="3" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="9.5" y="8.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.3"/><path d="M6.5 5.2H11.5V8.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>');
+export const ICON_ORG = svg16('<rect x="2" y="3" width="4" height="3.5" rx="0.8" stroke="currentColor" stroke-width="1.3"/><rect x="10" y="2.5" width="4" height="3.5" rx="0.8" stroke="currentColor" stroke-width="1.3"/><rect x="10" y="10" width="4" height="3.5" rx="0.8" stroke="currentColor" stroke-width="1.3"/><path d="M6 4.75H10M8 4.75V11.75H10" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>');
+export const ICON_SPLIT_H = ico(11, 14, '<rect x="1.5" y="2" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.3"/><path d="M7 2v10" stroke="currentColor" stroke-width="1.3"/>');
+export const ICON_SPLIT_V = ico(11, 14, '<rect x="1.5" y="2" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.3"/><path d="M1.5 7h11" stroke="currentColor" stroke-width="1.3"/>');
+export const ICON_HELP = ico(11, 14, '<circle cx="7" cy="7" r="5.3" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 5.4a1.6 1.6 0 0 1 3 .7c0 1-1.5 1.1-1.5 2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><circle cx="7" cy="10.2" r="0.65" fill="currentColor"/>');

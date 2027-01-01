@@ -293,6 +293,10 @@ pub struct ParetoCandidate {
     pub worst_margin_pct: f64,
     pub objective_value: f64,
     pub objective_formatted: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_value: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_formatted: Option<String>,
     #[serde(default)]
     pub overrides: BTreeMap<String, String>,
     #[serde(default)]
@@ -320,6 +324,14 @@ pub struct ShadowPriceDriver {
 pub struct ParetoResult {
     pub objective_symbol: String,
     pub objective_unit: String,
+    #[serde(default)]
+    pub primary_maximize: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_symbol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_unit: Option<String>,
+    #[serde(default)]
+    pub secondary_maximize: bool,
     pub available_objectives: Vec<String>,
     pub baseline: ParetoCandidate,
     pub frontier: Vec<ParetoCandidate>,
@@ -364,6 +376,37 @@ pub struct FeasibleMap2DResult {
     pub available_knobs: Vec<ShadowPriceDriver>,
 }
 
+/// True 3-input 3D Feasible Design Space Volume across three continuous tunable knobs,
+/// with flat `z -> y -> x` grid arrays (`len == resolution^3`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FeasibleMap3DResult {
+    pub x_card_id: CardId,
+    pub x_card_name: String,
+    pub x_symbol: String,
+    pub x_unit: String,
+    pub x_current: f64,
+    pub x_values: Vec<f64>,
+    pub y_card_id: CardId,
+    pub y_card_name: String,
+    pub y_symbol: String,
+    pub y_unit: String,
+    pub y_current: f64,
+    pub y_values: Vec<f64>,
+    pub z_card_id: CardId,
+    pub z_card_name: String,
+    pub z_symbol: String,
+    pub z_unit: String,
+    pub z_current: f64,
+    pub z_values: Vec<f64>,
+    pub resolution: u32,
+    pub gates: Vec<GateRef>,
+    pub passing_gates: Vec<u32>,
+    pub total_gates: u32,
+    pub worst_margin_pct: Vec<f64>,
+    pub available_knobs: Vec<ShadowPriceDriver>,
+}
+
 /// Single parameter adjustment produced by multi-variable `back_solve`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -390,6 +433,59 @@ pub struct BackSolveResult {
     pub adjustments: Vec<BackSolveAdjustment>,
     #[serde(default)]
     pub overrides: BTreeMap<String, String>,
+}
+
+/// Formal bound-verification verdict for a gate or workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum BoundStatus {
+    Proven,
+    Refuted,
+    Inconclusive,
+}
+
+/// One certified sub-box in a replayable branch-and-bound box-cover certificate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BoundBoxCert {
+    pub box_bounds: BTreeMap<String, [f64; 2]>,
+    pub min_margin_pct: f64,
+    pub max_margin_pct: f64,
+}
+
+/// Guaranteed worst-case enclosure / counterexample result for a single requirement gate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GateBoundResult {
+    pub card_id: CardId,
+    pub card_name: String,
+    pub line_index: usize,
+    pub gate_raw: String,
+    pub status: BoundStatus,
+    pub min_margin_pct: f64,
+    pub max_margin_pct: f64,
+    pub sub_boxes_checked: u32,
+    #[serde(default)]
+    pub certificate: Vec<BoundBoxCert>,
+    #[serde(default)]
+    pub counterexample_overrides: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterexample_summary: Option<String>,
+}
+
+/// Document-wide guaranteed bound-verification result (`explore { action: "bound" }`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BoundVerifyResult {
+    pub overall_status: BoundStatus,
+    pub proven_gates: u32,
+    pub refuted_gates: u32,
+    pub inconclusive_gates: u32,
+    pub total_gates: u32,
+    #[serde(default)]
+    pub uncertain_inputs: Vec<String>,
+    pub gates: Vec<GateBoundResult>,
+    pub runtime_ms: f64,
 }
 
 /// Category of deterministic adversarial stress scenario.

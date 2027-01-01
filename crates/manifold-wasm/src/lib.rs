@@ -12,7 +12,7 @@ use manifold_eval::{
 use manifold_graph::GraphEngine;
 use manifold_protocol::{
     CardStatus, Case, CaseId, CaseKind, CaseStatus, CommandBatch, DispatchResponse,
-    FeasibleMap2DResult, GoalSeekResult, PluginEvalResponse, Rect, SweepResult, SymbolEval, Tab,
+    FeasibleMap2DResult, FeasibleMap3DResult, GoalSeekResult, PluginEvalResponse, Rect, SweepResult, SymbolEval, Tab,
     Value,
 };
 use manifold_spatial::{route_all_links, SpatialIndex};
@@ -55,6 +55,28 @@ struct FeasibleMap2DOptions {
     y_min: Option<f64>,
     y_max: Option<f64>,
     y_unit: Option<String>,
+    resolution: Option<usize>,
+    case_ids: Option<Vec<CaseId>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct FeasibleMap3DOptions {
+    x_card_id: Option<String>,
+    x_symbol: Option<String>,
+    x_min: Option<f64>,
+    x_max: Option<f64>,
+    x_unit: Option<String>,
+    y_card_id: Option<String>,
+    y_symbol: Option<String>,
+    y_min: Option<f64>,
+    y_max: Option<f64>,
+    y_unit: Option<String>,
+    z_card_id: Option<String>,
+    z_symbol: Option<String>,
+    z_min: Option<f64>,
+    z_max: Option<f64>,
+    z_unit: Option<String>,
     resolution: Option<usize>,
     case_ids: Option<Vec<CaseId>>,
 }
@@ -1029,6 +1051,20 @@ impl WasmEngine {
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    #[wasm_bindgen(js_name = feasibleMap3DJson)]
+    pub fn feasible_map_3d_json(&self, options_json: Option<String>) -> Result<String, JsValue> {
+        let opts: FeasibleMap3DOptions = match options_json {
+            Some(s) if !s.trim().is_empty() => {
+                serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?
+            }
+            _ => FeasibleMap3DOptions::default(),
+        };
+        let res = self
+            .feasible_map_3d_data(opts)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     /// Convert a quantity from `from_unit` into `to_unit` using Rust `manifold-units`.
     /// Set `absolute = true` when converting an absolute Kelvin value (e.g. `298.15 K` -> `25 °C`).
     #[wasm_bindgen(js_name = convertQuantityJson)]
@@ -1105,6 +1141,32 @@ impl WasmEngine {
             self.graph.document(),
             parsed.as_deref(),
             &self.plugins,
+        );
+        serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = verifyBoundsJson)]
+    pub fn verify_bounds_json(&self, options_json: Option<String>) -> Result<String, JsValue> {
+        #[derive(Default, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct BoundOpts {
+            card_id: Option<String>,
+            gate_line_index: Option<usize>,
+            max_boxes: Option<u32>,
+            case_ids: Option<Vec<CaseId>>,
+        }
+        let opts: BoundOpts = match options_json {
+            Some(s) if !s.trim().is_empty() => {
+                serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?
+            }
+            _ => BoundOpts::default(),
+        };
+        let gate_filter = opts.card_id.as_deref().zip(opts.gate_line_index);
+        let res = manifold_eval::verify_bounds(
+            self.graph.document(),
+            opts.case_ids.as_deref(),
+            gate_filter,
+            opts.max_boxes.unwrap_or(64),
         );
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
@@ -1469,6 +1531,54 @@ impl WasmEngine {
             opts.y_symbol.as_deref(),
             y_min,
             y_max,
+            opts.resolution,
+            opts.case_ids.as_deref(),
+            &self.plugins,
+        ))
+    }
+
+    fn feasible_map_3d_data(
+        &self,
+        opts: FeasibleMap3DOptions,
+    ) -> Result<FeasibleMap3DResult, String> {
+        let conv = |raw: Option<f64>, u: Option<&str>, c: Option<&str>, s: Option<&str>| -> Result<Option<f64>, String> {
+            let unit = u.map(str::trim).filter(|v| !v.is_empty());
+            let base = if unit.is_some() {
+                match (c, s) {
+                    (Some(cid), Some(sym)) if !cid.trim().is_empty() && !sym.trim().is_empty() => self
+                        .resolve_symbol_base_unit(cid, sym, opts.case_ids.as_deref())
+                        .map(|(dim, abs, _)| (dim, abs)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            match raw {
+                Some(v) => Ok(Some(convert_bound_for_symbol(v, unit, base)?)),
+                None => Ok(None),
+            }
+        };
+        let x_min = conv(opts.x_min, opts.x_unit.as_deref(), opts.x_card_id.as_deref(), opts.x_symbol.as_deref())?;
+        let x_max = conv(opts.x_max, opts.x_unit.as_deref(), opts.x_card_id.as_deref(), opts.x_symbol.as_deref())?;
+        let y_min = conv(opts.y_min, opts.y_unit.as_deref(), opts.y_card_id.as_deref(), opts.y_symbol.as_deref())?;
+        let y_max = conv(opts.y_max, opts.y_unit.as_deref(), opts.y_card_id.as_deref(), opts.y_symbol.as_deref())?;
+        let z_min = conv(opts.z_min, opts.z_unit.as_deref(), opts.z_card_id.as_deref(), opts.z_symbol.as_deref())?;
+        let z_max = conv(opts.z_max, opts.z_unit.as_deref(), opts.z_card_id.as_deref(), opts.z_symbol.as_deref())?;
+
+        Ok(manifold_eval::feasible_map_3d_with_plugins(
+            self.graph.document(),
+            opts.x_card_id.as_deref(),
+            opts.x_symbol.as_deref(),
+            x_min,
+            x_max,
+            opts.y_card_id.as_deref(),
+            opts.y_symbol.as_deref(),
+            y_min,
+            y_max,
+            opts.z_card_id.as_deref(),
+            opts.z_symbol.as_deref(),
+            z_min,
+            z_max,
             opts.resolution,
             opts.case_ids.as_deref(),
             &self.plugins,

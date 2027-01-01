@@ -13,126 +13,67 @@ function activeProposalOf(state: AppState): Proposal | null {
 }
 
 export async function rebaseCurrentProposal(state: AppState): Promise<void> {
-  const prop = activeProposalOf(state);
-  if (!prop) return;
+  const prop = activeProposalOf(state); if (!prop) return;
   activeSyncCtx?.clearPreview();
-  const params = new URLSearchParams(window.location.search);
-  const url = params.get("daemon"), tok = params.get("token") ?? "";
+  const params = new URLSearchParams(window.location.search), url = params.get("daemon"), tok = params.get("token") ?? "";
   if (!activeSyncCtx && !url) return;
-  const req = () => activeSyncCtx
-    ? activeSyncCtx.post(`/api/proposals/${encodeURIComponent(prop.proposalId)}/rebase`)
+  const req = () => activeSyncCtx ? activeSyncCtx.post(`/api/proposals/${encodeURIComponent(prop.proposalId)}/rebase`)
     : fetch(`${url}/api/proposals/${encodeURIComponent(prop.proposalId)}/rebase`, { method: "POST", headers: tok ? { Authorization: `Bearer ${tok}` } : {} });
   try {
     const res = await req(), body = await res.json().catch(() => null);
-    if (res.ok && body?.proposalId) {
-      state.proposalQueue.set(body.proposalId, body as Proposal);
-      activeSyncCtx?.renderRail();
-      state.showToast(`Rebased proposal onto rev ${body.baseRevision} — ready to Apply`, 3200);
-    } else if (res.status === 409) {
-      if (body?.proposal) state.proposalQueue.set(prop.proposalId, body.proposal as Proposal);
-      activeSyncCtx?.renderRail();
-      state.showToast(body?.message ?? "Rebase conflict — proposal cannot be cleanly rebased", 4500);
-    } else {
-      state.showToast(body?.message ?? `Rebase failed (HTTP ${res.status})`, 3600);
-    }
+    if (res.ok && body?.proposalId) { state.proposalQueue.set(body.proposalId, body as Proposal); activeSyncCtx?.renderRail(); state.showToast(`Rebased proposal onto rev ${body.baseRevision} — ready to Apply`, 3200); }
+    else if (res.status === 409) { if (body?.proposal) state.proposalQueue.set(prop.proposalId, body.proposal as Proposal); activeSyncCtx?.renderRail(); state.showToast(body?.message ?? "Rebase conflict — proposal cannot be cleanly rebased", 4500); }
+    else state.showToast(body?.message ?? `Rebase failed (HTTP ${res.status})`, 3600);
   } catch { state.showToast("Rebase failed: manifoldd unreachable", 3600); }
 }
 
-/**
- * Connects `AppState` to a live `manifoldd` HTTP + WebSocket daemon (`?daemon=...&token=...`)
- * using `state.daemonBridge` (never monkey-patching `engine.dispatch`!).
- */
 export function initDaemonSync(state: AppState): void {
-  const urlParams = new URLSearchParams(window.location.search);
-  const daemonUrl = urlParams.get("daemon"), daemonToken = urlParams.get("token") ?? "";
+  const urlParams = new URLSearchParams(window.location.search), daemonUrl = urlParams.get("daemon"), daemonToken = urlParams.get("token") ?? "";
   if (!daemonUrl) return;
-
   const proposalBar = $("proposal-bar"), proposalSummary = $("proposal-summary"), proposalHunks = $("proposal-hunks"), proposalCounter = $("proposal-counter");
-  const btnPreviewProposal = document.getElementById("btn-preview-proposal") as HTMLButtonElement | null;
-  const btnFocusProposal = document.getElementById("btn-focus-proposal") as HTMLButtonElement | null;
-  const btnRebaseProposal = document.getElementById("btn-rebase-proposal") as HTMLButtonElement | null;
-  const btnApplyProposal = $<HTMLButtonElement>("btn-apply-proposal");
-  const daemonBeacon = $<HTMLButtonElement>("daemon-beacon"), daemonBeaconLabel = $("daemon-beacon-label"), compareDrawer = $("compare-drawer");
-
-  const authHeaders = (jsonBody = false): Record<string, string> => ({
-    ...(daemonToken ? { Authorization: `Bearer ${daemonToken}` } : {}),
-    ...(jsonBody ? { "Content-Type": "application/json" } : {}),
-  });
-  const post = (path: string, body?: unknown) => fetch(`${daemonUrl}${path}`, {
-    method: "POST", headers: authHeaders(body !== undefined), ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
+  const btnPreviewProposal = document.getElementById("btn-preview-proposal") as HTMLButtonElement | null, btnFocusProposal = document.getElementById("btn-focus-proposal") as HTMLButtonElement | null;
+  const btnRebaseProposal = document.getElementById("btn-rebase-proposal") as HTMLButtonElement | null, btnApplyProposal = $<HTMLButtonElement>("btn-apply-proposal");
+  const daemonBeacon = $<HTMLButtonElement>("daemon-beacon"), daemonBeaconLabel = $("daemon-beacon-label");
+  const authHeaders = (jsonBody = false): Record<string, string> => ({ ...(daemonToken ? { Authorization: `Bearer ${daemonToken}` } : {}), ...(jsonBody ? { "Content-Type": "application/json" } : {}) });
+  const post = (path: string, body?: unknown) => fetch(`${daemonUrl}${path}`, { method: "POST", headers: authHeaders(body !== undefined), ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const gateTag = (pass: boolean | null | undefined, nil: string) => (pass == null ? nil : pass ? "PASS" : "FAIL");
-  const affectedCardIds = (p: Proposal) =>
-    [...p.diff.updatedCards, ...p.diff.addedCards, ...p.diff.removedCards, ...p.gateDeltas.map((g) => g.cardId)].filter((id) => Boolean(state.doc.cards[id]));
+  const affectedCardIds = (p: Proposal) => [...p.diff.updatedCards, ...p.diff.addedCards, ...p.diff.removedCards, ...p.gateDeltas.map((g) => g.cardId)].filter((id) => Boolean(state.doc.cards[id]));
 
   const artifactUrls = new Map<string, string>();
   const syncPluginArtifacts = () => {
-    for (const ce of Object.values(state.snap.cards)) {
-      for (const art of ce.artifacts ?? []) {
-        const key = `art:${art.inputHash}:${art.index}`;
-        if (state.imageCache.has(key)) continue;
-        const img = new Image();
-        state.imageCache.set(key, img);
-        void fetch(`${daemonUrl}/api/plugins/artifact/${encodeURIComponent(art.inputHash)}/${art.index}`, { headers: authHeaders() })
-          .then((r) => (r.ok ? r.blob() : null))
-          .then((blob) => {
-            if (!blob) return;
-            const prev = artifactUrls.get(key);
-            if (prev) URL.revokeObjectURL(prev);
-            const url = URL.createObjectURL(blob);
-            artifactUrls.set(key, url); img.onload = () => state.scheduleDraw(); img.src = url;
-          });
-      }
+    for (const ce of Object.values(state.snap.cards)) for (const art of ce.artifacts ?? []) {
+      const key = `art:${art.inputHash}:${art.index}`; if (state.imageCache.has(key)) continue;
+      const img = new Image(); state.imageCache.set(key, img);
+      void fetch(`${daemonUrl}/api/plugins/artifact/${encodeURIComponent(art.inputHash)}/${art.index}`, { headers: authHeaders() })
+        .then((r) => (r.ok ? r.blob() : null)).then((blob) => {
+          if (!blob) return; const prev = artifactUrls.get(key); if (prev) URL.revokeObjectURL(prev);
+          const url = URL.createObjectURL(blob); artifactUrls.set(key, url); img.onload = () => state.scheduleDraw(); img.src = url;
+        });
     }
   };
-
   const hydratePluginResults = (raw: unknown): boolean => {
     if (!raw || typeof raw !== "object") return false;
-    let count = 0;
-    for (const [hash, resp] of Object.entries(raw as Record<string, PluginEvalResponse>)) {
-      if (resp && typeof resp === "object") { state.engine.putPluginResult(hash, resp); count++; }
-    }
+    let count = 0; for (const [hash, resp] of Object.entries(raw as Record<string, PluginEvalResponse>)) if (resp && typeof resp === "object") { state.engine.putPluginResult(hash, resp); count++; }
     return count > 0;
   };
-
   const setBlink = (text?: string) => {
-    const blinkEl = document.getElementById("blink-indicator");
-    if (!blinkEl) return;
-    if (text) { blinkEl.textContent = text; blinkEl.classList.remove("hidden"); }
-    else if (!state.blinkActive) { blinkEl.textContent = "BLINK COMPARE"; blinkEl.classList.add("hidden"); }
+    const blinkEl = document.getElementById("blink-indicator"); if (!blinkEl) return;
+    if (text) { blinkEl.textContent = text; blinkEl.classList.remove("hidden"); } else if (!state.blinkActive) { blinkEl.textContent = "BLINK COMPARE"; blinkEl.classList.add("hidden"); }
   };
-
   let proposalPreviewPinned = false, proposalHoverPreview = false;
   const setPreviewBtn = (active: boolean) => { if (btnPreviewProposal) { btnPreviewProposal.classList.toggle("active", active); btnPreviewProposal.textContent = active ? "Exit Preview" : "Preview"; } };
-
   const enterProposalPreview = (pinned: boolean): boolean => {
-    const p = activeProposalOf(state);
-    if (!p) return false;
-    if (pinned && proposalHoverPreview && state.proposalPreviewActive) {
-      proposalHoverPreview = false; proposalPreviewPinned = true; setPreviewBtn(true);
-      state.showToast("Previewing proposal live on canvas"); return true;
-    }
+    const p = activeProposalOf(state); if (!p) return false;
+    if (pinned && proposalHoverPreview && state.proposalPreviewActive) { proposalHoverPreview = false; proposalPreviewPinned = true; setPreviewBtn(true); state.showToast("Previewing proposal live on canvas"); return true; }
     if (!pinned && (proposalPreviewPinned || state.proposalPreviewActive || state.blinkActive)) return false;
     try {
-      state.baselineSnap = state.snap; state.snap = state.engine.previewBatch(p.batch); state.proposalPreviewActive = true;
-      proposalPreviewPinned = pinned; proposalHoverPreview = !pinned;
+      state.baselineSnap = state.snap; state.snap = state.engine.previewBatch(p.batch); state.proposalPreviewActive = true; proposalPreviewPinned = pinned; proposalHoverPreview = !pinned;
       if (pinned) { setPreviewBtn(true); state.showToast("Previewing proposal live on canvas"); }
       setBlink("PREVIEW: PROPOSAL"); state.scheduleDraw(); return true;
     } catch { if (pinned) state.showToast("Cannot preview stale proposal — rebase or dismiss"); return false; }
   };
-
-  const exitHoverPreview = () => {
-    if (!proposalHoverPreview || proposalPreviewPinned) return;
-    proposalHoverPreview = false; state.proposalPreviewActive = false;
-    state.snap = state.baselineSnap ?? state.engine.evaluateActive(); state.baselineSnap = null; setBlink(); state.scheduleDraw();
-  };
-
-  const clearProposalPreview = () => {
-    proposalPreviewPinned = false; proposalHoverPreview = false;
-    if (!state.proposalPreviewActive) return;
-    state.proposalPreviewActive = false; state.baselineSnap = null;
-    state.snap = state.engine.evaluateActive(); setPreviewBtn(false); setBlink(); state.scheduleDraw();
-  };
+  const exitHoverPreview = () => { if (!proposalHoverPreview || proposalPreviewPinned) return; proposalHoverPreview = false; state.proposalPreviewActive = false; state.snap = state.baselineSnap ?? state.engine.evaluateActive(); state.baselineSnap = null; setBlink(); state.scheduleDraw(); };
+  const clearProposalPreview = () => { proposalPreviewPinned = false; proposalHoverPreview = false; if (!state.proposalPreviewActive) return; state.proposalPreviewActive = false; state.baselineSnap = null; state.snap = state.engine.evaluateActive(); setPreviewBtn(false); setBlink(); state.scheduleDraw(); };
 
   const resolveCardName = (p: Proposal, cardId: string): string => {
     if (state.doc.cards[cardId]?.name) return state.doc.cards[cardId].name;
@@ -196,7 +137,6 @@ export function initDaemonSync(state: AppState): void {
     const list = Array.from(state.proposalQueue.values());
     daemonBeacon.classList.remove("hidden");
     if (state.daemonConnected) daemonBeaconLabel.textContent = list.length > 0 ? `Live · ${list.length}` : "Live";
-    compareDrawer.classList.toggle("with-rail", list.length > 0);
     if (list.length === 0) { clearProposalPreview(); proposalBar.classList.add("hidden"); state.scheduleDraw(); return; }
     const wasHidden = proposalBar.classList.contains("hidden"), p = activeProposalOf(state)!, isStale = p.baseRevision !== state.doc.revision;
     proposalCounter.textContent = `${state.proposalIndex + 1}/${list.length}`;
@@ -297,64 +237,44 @@ export function initDaemonSync(state: AppState): void {
   if (btnRebaseProposal) btnRebaseProposal.onclick = () => { void rebaseCurrentProposal(state); };
 
   const applyCurrentProposal = async () => {
-    const active = activeProposalOf(state);
-    if (!active) return;
+    const active = activeProposalOf(state); if (!active) return;
     clearProposalPreview();
     try {
       const res = await post(`/api/proposals/${encodeURIComponent(active.proposalId)}/apply`);
       if (res.ok) { state.proposalQueue.delete(active.proposalId); renderProposalRail(); await syncArchiveFromDaemon(); state.showToast("Proposal applied"); }
-      else if (res.status === 409) {
-        const err = await res.json().catch(() => ({}));
-        btnRebaseProposal?.classList.remove("hidden");
-        state.showToast(`Proposal stale (rev ${err.expectedRevision ?? "?"} vs ${err.currentRevision ?? "?"}) — click Rebase to update or Dismiss`, 4500);
-      } else state.showToast(`Apply failed (HTTP ${res.status})`);
+      else if (res.status === 409) { const err = await res.json().catch(() => ({})); btnRebaseProposal?.classList.remove("hidden"); state.showToast(`Proposal stale (rev ${err.expectedRevision ?? "?"} vs ${err.currentRevision ?? "?"}) — click Rebase to update or Dismiss`, 4500); }
+      else state.showToast(`Apply failed (HTTP ${res.status})`);
     } catch { state.showToast("Apply failed: manifoldd unreachable", 3600); }
   };
-  btnApplyProposal.onmouseenter = () => enterProposalPreview(false);
-  btnApplyProposal.onmouseleave = () => exitHoverPreview();
+  btnApplyProposal.onmouseenter = () => enterProposalPreview(false); btnApplyProposal.onmouseleave = () => exitHoverPreview();
   btnApplyProposal.onclick = () => { void applyCurrentProposal(); };
   $<HTMLButtonElement>("btn-dismiss-proposal").onclick = async () => {
-    const active = activeProposalOf(state);
-    if (!active) return;
-    clearProposalPreview();
-    try { await post(`/api/proposals/${encodeURIComponent(active.proposalId)}/dismiss`); } catch { /* ignore */ }
+    const active = activeProposalOf(state); if (!active) return;
+    clearProposalPreview(); try { await post(`/api/proposals/${encodeURIComponent(active.proposalId)}/dismiss`); } catch { /* ignore */ }
     state.proposalQueue.delete(active.proposalId); renderProposalRail();
   };
-
-  void syncArchiveFromDaemon();
-  void fetchPlugins();
+  void syncArchiveFromDaemon(); void fetchPlugins();
 
   let retryCount = 0, reconnectTimer: number | null = null;
   const connectWs = () => {
     const ws = new WebSocket(`${daemonUrl.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(daemonToken)}`);
-    ws.onopen = () => {
-      const reconnected = retryCount > 0;
-      retryCount = 0; state.daemonConnected = true; renderProposalRail(); void fetchPlugins();
-      if (reconnected) { void syncArchiveFromDaemon(); state.showToast("Reconnected to manifoldd", 2400); }
-    };
+    ws.onopen = () => { const reconnected = retryCount > 0; retryCount = 0; state.daemonConnected = true; renderProposalRail(); void fetchPlugins(); if (reconnected) { void syncArchiveFromDaemon(); state.showToast("Reconnected to manifoldd", 2400); } };
     ws.onclose = () => {
-      state.daemonConnected = false;
-      if (reconnectTimer !== null) { window.clearTimeout(reconnectTimer); reconnectTimer = null; }
-      if (retryCount < MAX_WS_RETRIES) {
-        const delayMs = Math.min(8000, 1000 * 2 ** retryCount);
-        retryCount++;
-        daemonBeacon.classList.remove("hidden");
-        daemonBeaconLabel.textContent = `Reconnecting (${retryCount}/${MAX_WS_RETRIES})…`;
-        reconnectTimer = window.setTimeout(connectWs, delayMs);
-      } else { daemonBeaconLabel.textContent = "Offline"; state.showToast("Disconnected from manifoldd (offline)", 4200); }
+      state.daemonConnected = false; if (reconnectTimer !== null) { window.clearTimeout(reconnectTimer); reconnectTimer = null; }
+      if (retryCount < MAX_WS_RETRIES) { const delayMs = Math.min(8000, 1000 * 2 ** retryCount++); daemonBeacon.classList.remove("hidden"); daemonBeaconLabel.textContent = `Reconnecting (${retryCount}/${MAX_WS_RETRIES})…`; reconnectTimer = window.setTimeout(connectWs, delayMs); }
+      else { daemonBeaconLabel.textContent = "Offline"; state.showToast("Disconnected from manifoldd (offline)", 4200); }
     };
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(String(ev.data));
         if (msg.type === "state") {
-          mergePluginIds(msg.registeredPlugins);
-          const hydrated = hydratePluginResults(msg.pluginResults);
+          mergePluginIds(msg.registeredPlugins); const hydrated = hydratePluginResults(msg.pluginResults);
           if (Array.isArray(msg.proposals)) { state.proposalQueue.clear(); for (const p of msg.proposals as Proposal[]) state.proposalQueue.set(p.proposalId, p); renderProposalRail(); }
           if (typeof msg.revision !== "number" || msg.revision !== state.engine.revision()) void syncArchiveFromDaemon();
           else if (hydrated) { state.refresh(); syncPluginArtifacts(); }
         } else if (msg.type === "proposal" && msg.proposal) { state.proposalQueue.set((msg.proposal as Proposal).proposalId, msg.proposal as Proposal); renderProposalRail(); }
         else if (msg.type === "proposalDismissed" && typeof msg.proposalId === "string") { state.proposalQueue.delete(msg.proposalId); renderProposalRail(); }
-      } catch { /* ignore malformed ws frame */ }
+      } catch { /* ignore */ }
     };
   };
   connectWs();

@@ -1,7 +1,7 @@
 import type { CaseOverlayPreview } from "../engine/client.ts";
-import type { Card, Document, EvaluatedSnapshot, FeasibleMap2DResult } from "../engine/generated/index.ts";
+import type { Card, Document, EvaluatedSnapshot, FeasibleMap2DResult, FeasibleMap3DResult, ParetoResult, TornadoResult } from "../engine/generated/index.ts";
 import { effectiveActiveCount } from "../state.ts";
-import { clamp, fmtCompact, fmtDisplayValUnit, fmtValUnit, formatScaledUnit, parseAnyQuantity } from "./mathFormat.ts";
+import { clamp, fmtCompact, fmtDisplayValUnit, fmtNum, fmtValUnit, formatScaledUnit, parseAnyQuantity } from "./mathFormat.ts";
 import type { HitRegion } from "./renderer.ts";
 import { FONT_MONO_BOLD, FONT_SMALL, MONO_FAMILY, drawPill, drawRightBadge, drawTextPill, getTheme, roundRect, subsystemAccent, truncateToWidth, type ThemeId, type ThemePalette } from "./theme.ts";
 
@@ -52,6 +52,28 @@ export function drawMap2DCrosshair(ctx: CanvasRenderingContext2D, x: number, y: 
   ctx.setLineDash([]);
   if (drawDot) { ctx.fillStyle = "#fff"; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
   ctx.restore();
+}
+
+function drawProposalVector(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number): void {
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+  ctx.save(); ctx.strokeStyle = "#38bdf8"; ctx.fillStyle = "#38bdf8"; ctx.lineWidth = 1.8;
+  ctx.shadowColor = "#38bdf8"; ctx.shadowBlur = 8;
+  if (len > 4) {
+    ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); ctx.setLineDash([]);
+    const ang = Math.atan2(dy, dx);
+    ctx.beginPath(); ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 - Math.cos(ang - 0.42) * 7, y1 - Math.sin(ang - 0.42) * 7);
+    ctx.lineTo(x1 - Math.cos(ang + 0.42) * 7, y1 - Math.sin(ang + 0.42) * 7);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) { const r = i % 2 === 0 ? 6 : 2.6, a = (i * Math.PI) / 4 - Math.PI / 2; const px = x1 + Math.cos(a) * r, py = y1 + Math.sin(a) * r; if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); }
+  ctx.closePath(); ctx.fill(); ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1; ctx.stroke(); ctx.restore();
+}
+
+export function drawMap2DProposal(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, res: FeasibleMap2DResult, propX: number, propY: number): void {
+  const { toPxX, toPxY } = map2DGeom(w, h, res);
+  drawProposalVector(ctx, x + toPxX(res.xCurrent, true), y + toPxY(res.yCurrent, true), x + toPxX(propX, true), y + toPxY(propY, true));
 }
 
 export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: number, res: FeasibleMap2DResult, opts: DrawMap2DOptions = {}): void {
@@ -125,6 +147,77 @@ export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.restore();
   if (opts.cursorX !== undefined && opts.cursorY !== undefined) drawMap2DCrosshair(ctx, 0, 0, w, h, res, opts.cursorX, opts.cursorY, true);
   else if (opts.showCrosshair) drawMap2DCrosshair(ctx, 0, 0, w, h, res, res.xCurrent, res.yCurrent, false);
+}
+
+export function drawMap3DVolume(
+  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number,
+  res: FeasibleMap3DResult, yaw: number, pitch: number, t: ThemePalette, prop?: { x: number; y: number; z: number } | null,
+): void {
+  const n = res.resolution;
+  if (n < 2 || res.worstMarginPct.length < n * n * n) return;
+  const cx = x + w * 0.5, cy = y + h * 0.52, sc = Math.min(w, h) * 0.54;
+  const cyaw = Math.cos(yaw), syaw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const proj = (u: number, v: number, z: number) => {
+    const px = u - 0.5, py = v - 0.5, pz = z - 0.5;
+    const rx = px * cyaw - py * syaw, ry = px * syaw + py * cyaw;
+    return { sx: cx + rx * sc, sy: cy + (ry * sp - pz * cp) * sc, depth: ry * cp + pz * sp };
+  };
+  ctx.save();
+  ctx.fillStyle = t.plotBg; roundRect(ctx, x, y, w, h, 5); ctx.fill(); ctx.clip();
+  const corners = [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]].map(([u,v,z]) => proj(u,v,z));
+  const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+  ctx.strokeStyle = t.divider; ctx.lineWidth = 1; ctx.beginPath();
+  for (const [a, b] of edges) { ctx.moveTo(corners[a].sx, corners[a].sy); ctx.lineTo(corners[b].sx, corners[b].sy); }
+  ctx.stroke();
+
+  const pts: Array<{ sx: number; sy: number; depth: number; m: number; pass: boolean }> = [];
+  const step = n > 1 ? 1 / (n - 1) : 1;
+  for (let zi = 0; zi < n; zi++) for (let yi = 0; yi < n; yi++) for (let xi = 0; xi < n; xi++) {
+    const idx = (zi * n + yi) * n + xi, pass = (res.passingGates[idx] ?? 0) >= res.totalGates;
+    if (!pass) continue;
+    const p = proj(xi * step, yi * step, zi * step);
+    pts.push({ sx: p.sx, sy: p.sy, depth: p.depth, m: res.worstMarginPct[idx] ?? 0, pass });
+  }
+  pts.sort((a, b) => a.depth - b.depth);
+  const rad = Math.max(2.4, (sc / n) * 0.44);
+  for (const p of pts) {
+    const [r, g, b] = marginRgb(p.m, true);
+    ctx.fillStyle = `rgba(${r},${g},${b},${p.m < 12 ? 0.88 : 0.62})`;
+    ctx.beginPath(); ctx.arc(p.sx, p.sy, rad, 0, Math.PI * 2); ctx.fill();
+  }
+
+  const norm = (vals: number[], cur: number) => { const lo = vals[0] ?? 0, hi = vals[vals.length - 1] ?? 1; return clamp((cur - lo) / Math.max(1e-30, hi - lo), 0, 1); };
+  const cu = norm(res.xValues, res.xCurrent), cv = norm(res.yValues, res.yCurrent), cz = norm(res.zValues, res.zCurrent);
+  const curP = proj(cu, cv, cz), baseP = proj(cu, cv, 0);
+  ctx.strokeStyle = "rgba(255,255,255,0.65)"; ctx.lineWidth = 1.1; ctx.setLineDash([2.5, 2.5]);
+  ctx.beginPath(); ctx.moveTo(baseP.sx, baseP.sy); ctx.lineTo(curP.sx, curP.sy); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = "#fff"; ctx.strokeStyle = t.accent; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.arc(curP.sx, curP.sy, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (prop) {
+    const pp = proj(norm(res.xValues, prop.x), norm(res.yValues, prop.y), norm(res.zValues, prop.z));
+    drawProposalVector(ctx, curP.sx, curP.sy, pp.sx, pp.sy);
+  }
+
+  ctx.font = `600 9px ${MONO_FAMILY}`; ctx.fillStyle = t.inkMuted; ctx.textBaseline = "middle"; ctx.textAlign = "center";
+  const lx = proj(0.5, -0.14, 0), ly = proj(-0.14, 0.5, 0), lz = proj(-0.14, 0, 0.55);
+  ctx.fillText(res.xSymbol, lx.sx, lx.sy); ctx.fillText(res.ySymbol, ly.sx, ly.sy); ctx.fillText(res.zSymbol, lz.sx, lz.sy);
+  const pct = Math.round((pts.length / (n * n * n)) * 100);
+  ctx.textAlign = "left"; ctx.fillStyle = pct > 0 ? t.passFg : t.failFg;
+  ctx.fillText(`${pct}% vol · drag orbit · click voxel`, x + 7, y + h - 9);
+  ctx.restore();
+}
+
+export function pickMap3DVoxel(x: number, y: number, w: number, h: number, res: FeasibleMap3DResult, yaw: number, pitch: number, clickX: number, clickY: number): { x: number; y: number; z: number; marginPct: number } | null {
+  const n = res.resolution; if (n < 2 || res.worstMarginPct.length < n * n * n) return null;
+  const cx = x + w * 0.5, cy = y + h * 0.52, sc = Math.min(w, h) * 0.54, cyaw = Math.cos(yaw), syaw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), step = 1 / (n - 1);
+  let best: { x: number; y: number; z: number; marginPct: number; score: number } | null = null;
+  for (let zi = 0; zi < n; zi++) for (let yi = 0; yi < n; yi++) for (let xi = 0; xi < n; xi++) {
+    const idx = (zi * n + yi) * n + xi; if ((res.passingGates[idx] ?? 0) < res.totalGates) continue;
+    const px = xi * step - 0.5, py = yi * step - 0.5, pz = zi * step - 0.5;
+    const rx = px * cyaw - py * syaw, ry = px * syaw + py * cyaw, sx = cx + rx * sc, sy = cy + (ry * sp - pz * cp) * sc, d = Math.hypot(clickX - sx, clickY - sy);
+    if (d <= 18 && (!best || d < best.score)) best = { x: res.xValues[xi], y: res.yValues[yi], z: res.zValues[zi], marginPct: res.worstMarginPct[idx] ?? 0, score: d };
+  }
+  return best ? { x: best.x, y: best.y, z: best.z, marginPct: best.marginPct } : null;
 }
 
 function normQty(val: { kind: string; value?: number; nominal?: number; unit?: string; absolute?: boolean } | undefined): { baseUnit: string; mag: number } | null {
@@ -272,6 +365,70 @@ export function drawSankeyViewCard(
     ctx.textAlign = isRight ? "right" : "left"; ctx.textBaseline = "middle"; ctx.font = FONT_SMALL; ctx.fillStyle = theme.ink;
     ctx.fillText(truncateToWidth(ctx, c.name, maxLblW), lx, p.h >= 22 ? midY - 5 : midY);
     if (p.h >= 22) { ctx.font = FONT_MONO_BOLD; ctx.fillStyle = theme.inkSecondary; ctx.fillText(formatScaledUnit(nodeMag(id), chosenUnit), lx, midY + 7); }
+  }
+  ctx.restore();
+}
+
+export function drawParetoViewCard(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, res: ParetoResult, t: ThemePalette, activeId?: string | null): void {
+  const vx = x + 8, vy = y + 38, vw = Math.max(40, w - 16), vh = Math.max(40, h - 46);
+  ctx.save(); drawPill(ctx, vx, vy, vw, vh, 5, t.plotBg); ctx.clip();
+  const pts = res.frontier, allPts = [res.baseline, ...pts], dual = Boolean(res.secondarySymbol);
+  if (!allPts.length || (res.baseline.totalGates === 0 && !dual)) { ctx.font = FONT_SMALL; ctx.fillStyle = t.inkSubtle; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("Add ≥1 gate or 2 ↓/↑ goals to map trade-offs", vx + vw / 2, vy + vh / 2); ctx.restore(); return; }
+  const padL = dual ? 42 : 30, padR = 12, padT = 20, padB = 20, pw = Math.max(10, vw - padL - padR), ph = Math.max(10, vh - padT - padB);
+  const objs = allPts.map((p) => p.objectiveValue), ys = dual ? allPts.map((p) => p.secondaryValue ?? 0) : allPts.map((p) => p.worstMarginPct);
+  const minR = Math.min(...objs), maxR = Math.max(...objs), padO = Math.max((maxR - minR) * 0.14, Math.abs(minR) * 0.05, 1e-9), minO = minR - padO, maxO = maxR + padO;
+  const minYr = Math.min(...ys), maxYr = Math.max(...ys), padY = dual ? Math.max((maxYr - minYr) * 0.14, Math.abs(minYr) * 0.05, 1e-9) : 6;
+  const minG = dual ? minYr - padY : Math.min(-25, minYr) - padY, maxG = dual ? maxYr + padY : Math.max(25, maxYr) + padY;
+  const sx = (v: number) => vx + padL + ((v - minO) / Math.max(1e-30, maxO - minO)) * pw, sy = (g: number) => vy + padT + (1 - (g - minG) / Math.max(1e-30, maxG - minG)) * ph;
+  const pyOf = (p: ParetoResult["baseline"]) => sy(dual ? (p.secondaryValue ?? 0) : p.worstMarginPct);
+  ctx.font = `600 9px ${MONO_FAMILY}`; ctx.fillStyle = t.inkMuted; ctx.textBaseline = "middle"; ctx.textAlign = "right";
+  if (!dual) {
+    const zY = sy(0); ctx.fillStyle = t.passRowWash; ctx.fillRect(vx + padL, vy + padT, pw, Math.max(0, zY - (vy + padT)));
+    ctx.strokeStyle = t.passFg; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(vx + padL, zY); ctx.lineTo(vx + padL + pw, zY); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = t.inkMuted; ctx.fillText("0%", vx + padL - 4, zY);
+  } else {
+    const su = res.secondaryUnit && res.secondaryUnit !== "1" ? res.secondaryUnit : "";
+    ctx.fillText(su ? formatScaledUnit(maxG, su) : fmtNum(maxG, 3), vx + padL - 4, vy + padT + 4);
+    ctx.fillText(su ? formatScaledUnit(minG, su) : fmtNum(minG, 3), vx + padL - 4, vy + padT + ph - 4);
+  }
+  ctx.strokeStyle = t.divider; ctx.strokeRect(vx + padL, vy + padT, pw, ph);
+  const sorted = [...pts].sort((a, b) => a.objectiveValue - b.objectiveValue);
+  if (sorted.length > 1) { ctx.strokeStyle = t.accent; ctx.lineWidth = 1.8; ctx.beginPath(); sorted.forEach((p, i) => (i === 0 ? ctx.moveTo(sx(p.objectiveValue), pyOf(p)) : ctx.lineTo(sx(p.objectiveValue), pyOf(p)))); ctx.stroke(); }
+  const bx = sx(res.baseline.objectiveValue), by = pyOf(res.baseline);
+  ctx.fillStyle = t.failFg; ctx.beginPath(); ctx.moveTo(bx, by - 4.5); ctx.lineTo(bx + 4.5, by); ctx.lineTo(bx, by + 4.5); ctx.lineTo(bx - 4.5, by); ctx.closePath(); ctx.fill();
+  for (const p of pts) {
+    const cx = sx(p.objectiveValue), cy = pyOf(p), isAct = Boolean(activeId && p.id === activeId);
+    const col = p.passingGates < p.totalGates ? t.failFg : p.worstMarginPct < 10 ? t.amberFg : t.passFg;
+    if (isAct) { ctx.save(); ctx.strokeStyle = t.accent; ctx.lineWidth = 1; ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(cx, vy + padT); ctx.lineTo(cx, vy + padT + ph); ctx.moveTo(vx + padL, cy); ctx.lineTo(vx + padL + pw, cy); ctx.stroke(); ctx.setLineDash([]); ctx.beginPath(); ctx.arc(cx, cy, 7.5, 0, Math.PI * 2); ctx.lineWidth = 1.8; ctx.stroke(); ctx.restore(); }
+    ctx.fillStyle = col; ctx.strokeStyle = t.cardBg; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.arc(cx, cy, isAct ? 4.8 : 3.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  const hdr = dual ? `${res.primaryMaximize ? "↑" : "↓"}${res.objectiveSymbol} vs ${res.secondaryMaximize ? "↑" : "↓"}${res.secondarySymbol} · ${pts.length} trade-offs` : `${res.primaryMaximize ? "↑" : "↓"}${res.objectiveSymbol} · ${pts.length} frontier`;
+  ctx.font = `600 9px ${MONO_FAMILY}`; ctx.fillStyle = t.inkMuted; ctx.textAlign = "left"; ctx.fillText(fmtNum(minO, 3), vx + padL, vy + vh - 8);
+  ctx.textAlign = "right"; ctx.fillText(fmtNum(maxO, 3), vx + padL + pw, vy + vh - 8);
+  ctx.textAlign = "left"; ctx.fillStyle = t.inkSecondary; ctx.fillText(truncateToWidth(ctx, hdr, pw), vx + padL, vy + 10);
+  ctx.restore();
+}
+
+export function drawTornadoViewCard(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, res: TornadoResult, t: ThemePalette): void {
+  const vx = x + 8, vy = y + 38, vw = Math.max(40, w - 16), vh = Math.max(40, h - 46);
+  ctx.save(); drawPill(ctx, vx, vy, vw, vh, 5, t.plotBg); ctx.clip();
+  if (!res.drivers.length) {
+    ctx.font = FONT_SMALL; ctx.fillStyle = t.inkSubtle; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("Add ± uncertainty + gate for 3σ tornado", vx + vw / 2, vy + vh / 2); ctx.restore(); return;
+  }
+  ctx.font = `600 9px ${MONO_FAMILY}`; ctx.fillStyle = t.inkMuted; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  ctx.fillText(truncateToWidth(ctx, `3σ · ${res.gateCardName}: ${res.gateRaw}`, vw - 12), vx + 6, vy + 10);
+  const maxRows = Math.max(1, Math.floor((vh - 24) / 26));
+  let ry = vy + 24;
+  for (const d of res.drivers.slice(0, maxRows)) {
+    const swing = `${Math.round(d.varianceSharePct)}% · ${Math.round(d.lowMarginPct)}→${Math.round(d.highMarginPct)}%`;
+    ctx.font = FONT_SMALL; ctx.fillStyle = t.ink; ctx.textAlign = "left";
+    ctx.fillText(truncateToWidth(ctx, `${d.cardName.split(" ")[0]}.${d.symbol}`, vw * 0.56), vx + 6, ry + 5);
+    ctx.font = `600 9px ${MONO_FAMILY}`; ctx.fillStyle = d.lowMarginPct < 0 ? t.failFg : t.amberFg; ctx.textAlign = "right";
+    ctx.fillText(swing, vx + vw - 6, ry + 5);
+    drawPill(ctx, vx + 6, ry + 13, vw - 12, 6, 3, t.gaugeTrack);
+    drawPill(ctx, vx + 6, ry + 13, Math.max(4, (vw - 12) * clamp(d.varianceSharePct / 100, 0.03, 1)), 6, 3, d.lowMarginPct < 0 ? t.failFg : t.amberFg);
+    ry += 26;
   }
   ctx.restore();
 }

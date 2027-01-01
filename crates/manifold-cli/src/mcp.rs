@@ -154,12 +154,12 @@ pub fn mcp_tools_list() -> JsonValue {
     });
     let explore = json!({
         "name": "explore",
-        "description": "Run Rust physics & layout queries: impact, sensitivity, sweep, solve_for, pareto, feasible_map_2d, back_solve, adversarial_stress, calibrate, tornado, or auto_organize.",
+        "description": "Run Rust physics & layout queries: impact, sensitivity, sweep, solve_for, pareto, feasible_map_2d, feasible_map_3d, back_solve, adversarial_stress, bound, calibrate, tornado, or auto_organize.",
         "inputSchema": {
             "type": "object",
             "required": ["action"],
             "properties": {
-                "action": { "type": "string", "enum": ["impact", "sensitivity", "sweep", "solve_for", "pareto", "feasible_map_2d", "back_solve", "adversarial_stress", "calibrate", "tornado", "auto_organize"] },
+                "action": { "type": "string", "enum": ["impact", "sensitivity", "sweep", "solve_for", "pareto", "feasible_map_2d", "feasible_map_3d", "back_solve", "adversarial_stress", "bound", "calibrate", "tornado", "auto_organize"] },
                 "cardId": { "type": "string" },
                 "cardIds": { "type": "array", "items": { "type": "string" } },
                 "symbol": { "type": "string" },
@@ -283,6 +283,7 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
             "symbolMeta": {
                 "unit?": "string",
                 "lock": "tunable|sacred",
+                "optimize?": "minimize|maximize",
                 "rollup": "sum|max|min",
                 "busOp": "sum|max|min",
                 "scaleBy": "none|installedCount|activeCount"
@@ -293,7 +294,7 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 { "kind": "linked", "cardId": "referenced-card-id" }
             ],
             "uncertaintySyntax": "x = 10 ± 0.5 kW or x = 25 mOhm ± 10%",
-            "visualViewKinds": ["plot", "feasibleMap2D", "blueprint2D", "compareMatrix"],
+            "visualViewKinds": ["plot", "feasibleMap2D", "feasibleMap3D", "pareto", "tornado", "blueprint2D", "compareMatrix"],
             "implicitSolverSyntax": "x = solve(residual_expr, x, guess_with_unit)"
         }),
         "link" => json!({
@@ -341,8 +342,10 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "solve_for": { "required": ["cardId", "gateLineIndex", "inputCardId", "inputSymbol", "min", "max"], "optional": ["unit", "caseIds"] },
                 "pareto": { "optional": ["symbol", "maximize", "caseIds"] },
                 "feasible_map_2d": { "optional": ["xCardId", "xSymbol", "xMin", "xMax", "xUnit", "yCardId", "ySymbol", "yMin", "yMax", "yUnit", "resolution", "caseIds"] },
+                "feasible_map_3d": { "optional": ["xCardId", "xSymbol", "xMin", "xMax", "xUnit", "yCardId", "ySymbol", "yMin", "yMax", "yUnit", "zCardId", "zSymbol", "zMin", "zMax", "zUnit", "resolution", "caseIds"] },
                 "back_solve": { "optional": ["cardId", "gateLineIndex", "targetMarginPct", "maxDeltaPct", "caseIds"] },
                 "adversarial_stress": { "optional": ["caseIds"] },
+                "bound": { "optional": ["cardId", "gateLineIndex", "maxBoxes", "caseIds"] },
                 "calibrate": { "required": ["targets"], "optional": ["knobs", "maxDeltaPct", "caseIds"] },
                 "tornado": { "optional": ["cardId", "gateLineIndex", "caseIds"] },
                 "auto_organize": { "optional": ["cardIds"], "returns": "CommandBatch ready for prepare_edit" }
@@ -794,6 +797,39 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                     );
                     Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
                 }
+                "feasible_map_3d" => {
+                    let conv = |raw: Option<f64>, u: Option<&str>| -> Result<Option<f64>, String> {
+                        match (raw, u) {
+                            (Some(v), Some(unit)) if !unit.trim().is_empty() => {
+                                let q = Quantity::from_unit(v, unit).map_err(|e| e.to_string())?;
+                                Ok(Some(if q.absolute { q.value - 273.15 } else { q.value }))
+                            }
+                            (other, _) => Ok(other),
+                        }
+                    };
+                    let xu = args.get("xUnit").and_then(JsonValue::as_str);
+                    let yu = args.get("yUnit").and_then(JsonValue::as_str);
+                    let zu = args.get("zUnit").and_then(JsonValue::as_str);
+                    let res = manifold_eval::feasible_map_3d_with_plugins(
+                        ctx.engine.document(),
+                        args.get("xCardId").and_then(JsonValue::as_str),
+                        args.get("xSymbol").and_then(JsonValue::as_str),
+                        conv(args.get("xMin").and_then(JsonValue::as_f64), xu)?,
+                        conv(args.get("xMax").and_then(JsonValue::as_f64), xu)?,
+                        args.get("yCardId").and_then(JsonValue::as_str),
+                        args.get("ySymbol").and_then(JsonValue::as_str),
+                        conv(args.get("yMin").and_then(JsonValue::as_f64), yu)?,
+                        conv(args.get("yMax").and_then(JsonValue::as_f64), yu)?,
+                        args.get("zCardId").and_then(JsonValue::as_str),
+                        args.get("zSymbol").and_then(JsonValue::as_str),
+                        conv(args.get("zMin").and_then(JsonValue::as_f64), zu)?,
+                        conv(args.get("zMax").and_then(JsonValue::as_f64), zu)?,
+                        args.get("resolution").and_then(JsonValue::as_u64).map(|v| v as usize),
+                        case_ids.as_deref(),
+                        &ctx.plugin_cache,
+                    );
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
+                }
                 "back_solve" => {
                     let gate_cid = args
                         .get("cardId")
@@ -821,6 +857,18 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                         ctx.engine.document(),
                         case_ids.as_deref(),
                         &ctx.plugin_cache,
+                    );
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
+                }
+                "bound" => {
+                    let card_id = args.get("cardId").and_then(JsonValue::as_str);
+                    let gate_line = args.get("gateLineIndex").and_then(JsonValue::as_u64).map(|v| v as usize);
+                    let max_boxes = args.get("maxBoxes").and_then(JsonValue::as_u64).map(|v| v as u32).unwrap_or(64);
+                    let res = manifold_eval::verify_bounds(
+                        ctx.engine.document(),
+                        case_ids.as_deref(),
+                        card_id.zip(gate_line),
+                        max_boxes,
                     );
                     Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
                 }

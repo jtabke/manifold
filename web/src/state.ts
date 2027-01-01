@@ -1,7 +1,7 @@
 import { EngineClient, type RegisteredPluginInfo } from "./engine/client.ts";
 import type {
   BackSolveResult, Card, CardEval, Case, Command, CommandBatch,
-  DispatchResponse, Document, EvaluatedSnapshot, FeasibleMap2DResult, ImpactGraph, PlaneState, Proposal, Rect, SweepResult,
+  DispatchResponse, Document, EvaluatedSnapshot, FeasibleMap2DResult, FeasibleMap3DResult, ImpactGraph, ParetoResult, PlaneState, Proposal, Rect, SweepResult, TornadoResult,
 } from "./engine/generated/index.ts";
 import {
   ASSIGN_SYM_RE, parseAssignSym, parseQtyText, parseScrubLiteral, patchAssignmentLine, splitInlineComment,
@@ -21,9 +21,20 @@ export const ERR_LINK_STATUS = new Set(["error", "cycle", "unit-mismatch", "miss
 const AFFINE_TEMP_RE = /^(?:°|deg)[CF]$/;
 
 export interface CachedViewMap { key: string; res: FeasibleMap2DResult; offscreen: HTMLCanvasElement; }
+export interface CachedViewMap3D { key: string; res: FeasibleMap3DResult; }
+export interface CachedViewPareto { key: string; res: ParetoResult; }
+export interface CachedViewTornado { key: string; res: TornadoResult; }
 export const DEFAULT_PLANES: [PlaneState, PlaneState, PlaneState] = [{ visible: true, opacity: 1 }, { visible: true, opacity: 1 }, { visible: true, opacity: 1 }];
 export const LENSES: ShadingLens[] = ["schematic", "margin"];
 export type ToolMode = "select" | "card" | "link" | "ink" | "pan";
+export type InkTool = "pen" | "line" | "rect" | "circle" | "eraser";
+export interface DraftInkState {
+  tool: Exclude<InkTool, "eraser">;
+  color: string;
+  width: number;
+  points: Array<{ x: number; y: number }>;
+}
+export interface KnobEnvelope { min: number; max: number; passMask: boolean[]; curFrac: number; }
 export interface BackSolvePreview { key: string; result: BackSolveResult; overrides: Record<string, string>; }
 export interface BlueprintTemplate {
   id: string; name: string;
@@ -90,13 +101,17 @@ export interface AppState {
   selectedCardIds: Set<string>; selectedLinkId: string | null; hoveredCardId: string | null;
   hoveredSubsystemTag: string | null; hoveredBundleKey: string | null; selectedBundleLinkIds: string[] | null;
   gateFlipRipples: Map<string, { startMs: number; pass: boolean }>; shadowPrices: Map<string, number> | null;
-  previewMutedCards: Set<string> | null; impact: ImpactGraph | null; activeTag: string | null;
+  failingLevers: Map<string, "up" | "down">; knobEnvelopes: Map<string, KnobEnvelope>; previewMutedCards: Set<string> | null; impact: ImpactGraph | null; activeTag: string | null;
   globalPlanes: [boolean, boolean, boolean]; theme: ThemeId; activeTool: ToolMode; showMinimap: boolean;
+  visualMode: boolean; expandedMathCards: Set<string>;
   outlinerTab: "tree" | "cases"; proposalIndex: number; cachedCaseStatusRev: number;
   cachedCaseStatus: Map<string, { passing: number; total: number }>; lensIdx: number; inkMode: boolean;
+  inkTool: InkTool; inkColor: string; inkWidth: number; draftInk: DraftInkState | null;
   blinkActive: boolean; hoverPreviewCase: string | null; plotEnabledCards: Set<string>;
   cardPlots: Map<string, CardPlotData>; plotCursorX: Map<string, number>; imageCache: Map<string, HTMLImageElement>;
-  viewMapCache: Map<string, CachedViewMap>; map2dCursors: Map<string, { x: number; y: number }>;
+  viewMapCache: Map<string, CachedViewMap>; viewMap3DCache: Map<string, CachedViewMap3D>;
+  viewParetoCache: Map<string, CachedViewPareto>; viewTornadoCache: Map<string, CachedViewTornado>;
+  map2dCursors: Map<string, { x: number; y: number }>; map3dAngles: Map<string, { yaw: number; pitch: number }>;
   benchResiduals: Map<string, Array<{ symbol: string; errorPct: number }>>; proposalQueue: Map<string, Proposal>;
   proposalPreviewActive: boolean; registeredPlugins: RegisteredPluginInfo[]; activeSeqStepIndex: number | null;
   activeSeqStepCaseId: string | null; hoveredError: { text: string; screenX: number; screenY: number } | null;
@@ -357,13 +372,13 @@ export function createAppState(
     baselineSnap: null, deltaFadeUntil: 0, backSolvePreview: null, dragGhosts: null, hitRegions: [],
     selectedCardIds: new Set(), selectedLinkId: null, selectedBundleLinkIds: null,
     hoveredCardId: null, hoveredSubsystemTag: null, hoveredBundleKey: null,
-    gateFlipRipples: new Map(), shadowPrices: null, previewMutedCards: null, impact: null, activeTag: null,
+    gateFlipRipples: new Map(), shadowPrices: null, failingLevers: new Map(), knobEnvelopes: new Map(), previewMutedCards: null, impact: null, activeTag: null,
     globalPlanes: [true, true, true], theme: loadSavedThemeId(), activeTool: "select",
-    showMinimap: false, outlinerTab: "tree", proposalIndex: 0,
+    showMinimap: false, visualMode: true, expandedMathCards: new Set(), outlinerTab: "tree", proposalIndex: 0,
     cachedCaseStatusRev: -1, cachedCaseStatus: new Map(),
-    lensIdx: 0, inkMode: false, blinkActive: false, hoverPreviewCase: null,
+    lensIdx: 0, inkMode: false, inkTool: "pen", inkColor: "#ef4444", inkWidth: 2.4, draftInk: null, blinkActive: false, hoverPreviewCase: null,
     plotEnabledCards: new Set(), cardPlots: new Map(), plotCursorX: new Map(),
-    imageCache: new Map(), viewMapCache: new Map(), map2dCursors: new Map(), benchResiduals: new Map(),
+    imageCache: new Map(), viewMapCache: new Map(), viewMap3DCache: new Map(), viewParetoCache: new Map(), viewTornadoCache: new Map(), map2dCursors: new Map(), map3dAngles: new Map(), benchResiduals: new Map(),
     proposalQueue: new Map(), proposalPreviewActive: false, registeredPlugins: [],
     activeSeqStepIndex: null, activeSeqStepCaseId: null, hoveredError: null, xrayTarget: null, isDirty: false, daemonConnected: false,
     collapsedParents: new Set(), activeBlueprint: null, blueprintCursor: null,
@@ -374,140 +389,66 @@ export function createAppState(
     refresh(caseOverride) { onRefresh(caseOverride); if (state.isDirty && !state.daemonConnected) scheduleAutosave(state); },
     scheduleDraw() { onScheduleDraw(); },
     showToast(msg, durationMs = 2400) {
-      toastEl.textContent = msg;
-      toastEl.classList.remove("hidden");
+      toastEl.textContent = msg; toastEl.classList.remove("hidden");
       if (toastTimer !== null) window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => toastEl.classList.add("hidden"), durationMs);
     },
     previewBackSolve(opts) {
       state.onCloseExplore?.();
-      const hasGate = opts?.gateCardId !== undefined && opts.gateLineIndex !== undefined;
-      const key = hasGate ? `${opts!.gateCardId}:${opts!.gateLineIndex}` : "all";
+      const hasGate = opts?.gateCardId !== undefined && opts.gateLineIndex !== undefined, key = hasGate ? `${opts!.gateCardId}:${opts!.gateLineIndex}` : "all";
       if (state.backSolvePreview?.key === key) { state.applyBackSolvePreview(); return true; }
-      const res = state.engine.backSolve({
-        ...(opts?.gateCardId !== undefined ? { gateCardId: opts.gateCardId, gateLineIndex: opts.gateLineIndex } : {}),
-        targetMarginPct: 2,
-        caseIds: activeCaseStack(state),
-      });
-      if (res.adjustments.length === 0) return false;
-      state.baselineSnap = state.baselineSnap ?? state.snap;
-      state.deltaFadeUntil = 0;
+      const res = state.engine.backSolve({ ...(opts?.gateCardId !== undefined ? { gateCardId: opts.gateCardId, gateLineIndex: opts.gateLineIndex } : {}), targetMarginPct: 2, caseIds: activeCaseStack(state) });
+      if (!res.adjustments.length) return false;
+      state.baselineSnap = state.baselineSnap ?? state.snap; state.deltaFadeUntil = 0;
       state.backSolvePreview = { key, result: res, overrides: res.overrides };
       state.snap = state.engine.previewCaseOverlay({ overrides: res.overrides });
-      const parts = res.adjustments.slice(0, 3).map((a) =>
-        `${a.symbol} ${a.beforeFormatted} → ${a.afterFormatted} (${a.deltaPct >= 0 ? "+" : ""}${a.deltaPct.toFixed(0)}%)`,
-      );
+      const parts = res.adjustments.slice(0, 3).map((a) => `${a.symbol} ${a.beforeFormatted} → ${a.afterFormatted} (${a.deltaPct >= 0 ? "+" : ""}${a.deltaPct.toFixed(0)}%)`);
       const more = res.adjustments.length > 3 ? ` +${res.adjustments.length - 3} more` : "";
-      const hint = key === "all" ? "press Enter to apply, Esc to cancel" : "click gate again or press Enter to apply, Esc to cancel";
-      state.showToast(`Back-Solve Preview: ${parts.join(", ")}${more} — ${hint}`, 5500);
-      state.scheduleDraw();
-      return true;
+      state.showToast(`Back-Solve Preview: ${parts.join(", ")}${more} — ${key === "all" ? "press Enter to apply, Esc to cancel" : "click gate again or press Enter to apply, Esc to cancel"}`, 5500);
+      state.scheduleDraw(); return true;
     },
     applyBackSolvePreview() {
-      const prev = state.backSolvePreview;
-      if (!prev) return;
-      const prevBaseline = state.baselineSnap;
-      state.backSolvePreview = null;
+      const prev = state.backSolvePreview; if (!prev) return;
+      const prevBaseline = state.baselineSnap; state.backSolvePreview = null;
       const activeCase = state.getOverlayCase();
-      if (activeCase) {
-        state.commit([{ op: "upsertCase", case: { ...activeCase, overrides: { ...activeCase.overrides, ...prev.overrides } } }], `Back-Solve (${activeCase.name})`);
-      } else {
+      if (activeCase) state.commit([{ op: "upsertCase", case: { ...activeCase, overrides: { ...activeCase.overrides, ...prev.overrides } } }], `Back-Solve (${activeCase.name})`);
+      else {
         const byCard = new Map<string, Array<{ sym: string; rhs: string }>>();
-        for (const [k, rhs] of Object.entries(prev.overrides)) {
-          const dot = k.indexOf(".");
-          if (dot > 0) (byCard.get(k.slice(0, dot)) ?? byCard.set(k.slice(0, dot), []).get(k.slice(0, dot))!).push({ sym: k.slice(dot + 1), rhs });
-        }
+        for (const [k, rhs] of Object.entries(prev.overrides)) { const dot = k.indexOf("."); if (dot > 0) (byCard.get(k.slice(0, dot)) ?? byCard.set(k.slice(0, dot), []).get(k.slice(0, dot))!).push({ sym: k.slice(dot + 1), rhs }); }
         const cmds: Command[] = [];
         for (const [cardId, items] of byCard) {
-          const tab = activeTabOf(state.doc.cards[cardId], state.snap.cards[cardId]);
-          if (!tab) continue;
-          const nextLines = [...tab.lines];
-          let changed = false;
+          const tab = activeTabOf(state.doc.cards[cardId], state.snap.cards[cardId]); if (!tab) continue;
+          const nextLines = [...tab.lines]; let changed = false;
           for (const { sym, rhs } of items) {
-            const idx = nextLines.findIndex((l) => parseScrubLiteral(l)?.sym === sym);
-            if (idx < 0) continue;
+            const idx = nextLines.findIndex((l) => parseScrubLiteral(l)?.sym === sym); if (idx < 0) continue;
             const lit = parseScrubLiteral(nextLines[idx])!, parsed = parseQtyText(rhs);
-            const patched = parsed
-              ? patchAssignmentLine(nextLines[idx], convertValueToUnit(state, parsed.num, parsed.unit || lit.unit || "1", lit.unit || parsed.unit || "1", cardId, sym, 6), lit.unit ? undefined : { unit: parsed.unit })
-              : `${lit.sym} ${lit.op} ${rhs}${lit.comment ? ` ${lit.comment}` : ""}`;
+            const patched = parsed ? patchAssignmentLine(nextLines[idx], convertValueToUnit(state, parsed.num, parsed.unit || lit.unit || "1", lit.unit || parsed.unit || "1", cardId, sym, 6), lit.unit ? undefined : { unit: parsed.unit }) : `${lit.sym} ${lit.op} ${rhs}${lit.comment ? ` ${lit.comment}` : ""}`;
             if (patched) { nextLines[idx] = patched; changed = true; }
           }
           if (changed) cmds.push({ op: "patchTabLines", cardId, tabId: tab.id, lines: nextLines });
         }
-        if (cmds.length > 0) state.commit(cmds, "Apply Back-Solve");
-        else state.refresh();
+        if (cmds.length) state.commit(cmds, "Apply Back-Solve"); else state.refresh();
       }
-      if (prevBaseline) {
-        state.baselineSnap = prevBaseline;
-        state.deltaFadeUntil = performance.now() + 800;
-        state.scheduleDraw();
-      }
+      if (prevBaseline) { state.baselineSnap = prevBaseline; state.deltaFadeUntil = performance.now() + 800; state.scheduleDraw(); }
       const n = prev.result.adjustments.length;
       state.showToast(`Applied Back-Solve (${n} knob${n === 1 ? "" : "s"}, ${prev.result.afterPassingGates}/${prev.result.totalGates} gates passing)`);
     },
-    cancelBackSolvePreview() {
-      if (!state.backSolvePreview) return;
-      state.backSolvePreview = null;
-      state.baselineSnap = null;
-      state.deltaFadeUntil = 0;
-      state.refresh();
-      state.showToast("Back-Solve preview cancelled");
-    },
-    setTheme(id, silent = false) {
-      const def = applyTheme(id);
-      state.theme = def.id;
-      state.syncViewCards();
-      if (!silent) state.showToast(`Theme: ${def.name}`);
-      state.scheduleDraw();
-    },
+    cancelBackSolvePreview() { if (!state.backSolvePreview) return; state.backSolvePreview = null; state.baselineSnap = null; state.deltaFadeUntil = 0; state.refresh(); state.showToast("Back-Solve preview cancelled"); },
+    setTheme(id, silent = false) { const def = applyTheme(id); state.theme = def.id; state.syncViewCards(); if (!silent) state.showToast(`Theme: ${def.name}`); state.scheduleDraw(); },
     organizeLayout(cardIds) {
       const target = cardIds && cardIds.length >= 2 ? cardIds : state.selectedCardIds.size >= 2 ? Array.from(state.selectedCardIds) : undefined;
-      const batch = state.engine.autoOrganizeBatch(target);
-      if (batch.commands.length === 0) return;
-      state.dispatch(batch);
-      state.refresh();
-      if (!target) state.fitCameraToCards();
+      const batch = state.engine.autoOrganizeBatch(target); if (!batch.commands.length) return;
+      state.dispatch(batch); state.refresh(); if (!target) state.fitCameraToCards();
       state.showToast(target ? `Organized ${target.length} selected cards` : "Organized workspace by signal flow");
     },
-    closeAllPopovers() {
-      const paretoWasOpen = popovers.some((p) => p.id === "pareto-popover" && !p.classList.contains("hidden"));
-      for (const p of popovers) p.classList.add("hidden");
-      if (paretoWasOpen) state.onCloseExplore?.();
-    },
-    togglePopover(target) {
-      const wasHidden = target.classList.contains("hidden");
-      state.closeAllPopovers();
-      if (wasHidden) target.classList.remove("hidden");
-    },
-    dispatch(batch) {
-      const res = state.engine.dispatch(batch);
-      state.isDirty = true;
-      state.daemonBridge?.onDispatch(batch);
-      scheduleAutosave(state);
-      return res;
-    },
-    commit(commands, summary) {
-      const res = state.dispatch({ expectedRevision: state.engine.revision(), ...(summary ? { summary } : {}), commands });
-      state.refresh();
-      return res;
-    },
+    closeAllPopovers() { for (const p of popovers) p.classList.add("hidden"); },
+    togglePopover(target) { const wasHidden = target.classList.contains("hidden"); state.closeAllPopovers(); if (wasHidden) target.classList.remove("hidden"); },
+    dispatch(batch) { const res = state.engine.dispatch(batch); state.isDirty = true; state.daemonBridge?.onDispatch(batch); scheduleAutosave(state); return res; },
+    commit(commands, summary) { const res = state.dispatch({ expectedRevision: state.engine.revision(), ...(summary ? { summary } : {}), commands }); state.refresh(); return res; },
     undo() { const changed = state.engine.undo(); if (changed) { state.isDirty = true; state.daemonBridge?.onUndo(); scheduleAutosave(state); } return changed; },
     redo() { const changed = state.engine.redo(); if (changed) { state.isDirty = true; state.daemonBridge?.onRedo(); scheduleAutosave(state); } return changed; },
-    selectCard(id, fit = false) {
-      state.selectedCardIds.clear();
-      state.selectedCardIds.add(id);
-      state.selectedLinkId = null;
-      state.selectionChangedAt = performance.now();
-      state.impact = state.engine.impactGraph(id);
-      if (fit) state.fitCameraToCards([id]);
-      else state.scheduleDraw();
-    },
-    toggleCardPlot(id) {
-      if (state.plotEnabledCards.has(id)) state.plotEnabledCards.delete(id);
-      else state.plotEnabledCards.add(id);
-      state.recomputeCardPlots();
-      state.scheduleDraw();
-    },
+    selectCard(id, fit = false) { state.selectedCardIds.clear(); state.selectedCardIds.add(id); state.selectedLinkId = null; state.selectionChangedAt = performance.now(); state.impact = state.engine.impactGraph(id); if (fit) state.fitCameraToCards([id]); else state.scheduleDraw(); },
+    toggleCardPlot(id) { if (state.plotEnabledCards.has(id)) state.plotEnabledCards.delete(id); else state.plotEnabledCards.add(id); state.recomputeCardPlots(); state.scheduleDraw(); },
     getOverlayCase() { return getOverlayCase(state); },
     screenToWorld(sx, sy) { return { x: (sx - state.camera.x) / state.camera.zoom, y: (sy - state.camera.y) / state.camera.zoom }; },
     worldToScreen(wx, wy) { return { x: wx * state.camera.zoom + state.camera.x, y: wy * state.camera.zoom + state.camera.y }; },
@@ -524,11 +465,8 @@ export function createAppState(
       let target: Camera = { x: 40, y: 30, zoom: 1 };
       if (cards.length > 0) {
         const { minX, minY, maxX, maxY } = cardsBounds(cards);
-        let rightInset = 0;
-        for (const id of ["pareto-popover", "proposal-bar"]) {
-          const node = document.getElementById(id);
-          if (node && !node.classList.contains("hidden")) rightInset = Math.max(rightInset, (node.offsetWidth || 320) + 24);
-        }
+        const propBar = document.getElementById("proposal-bar");
+        const rightInset = propBar && !propBar.classList.contains("hidden") ? (propBar.offsetWidth || 320) + 24 : 0;
         const availW = Math.max(320, state.canvas.clientWidth - rightInset);
         const zoom = Math.min(1.0, Math.max(0.12, Math.min(Math.max(240, availW - 152) / Math.max(1, maxX - minX), Math.max(240, state.canvas.clientHeight - 184) / Math.max(1, maxY - minY))));
         target = { zoom, x: availW / 2 - ((minX + maxX) / 2) * zoom, y: state.canvas.clientHeight / 2 - ((minY + maxY) / 2) * zoom };
@@ -590,22 +528,44 @@ export function createAppState(
       }
     },
     syncViewCards() {
-      const activeIds = new Set<string>(), rev = state.engine.revision(), caseStack = activeCaseStack(state), caseKey = (caseStack ?? []).join(","), dpr = window.devicePixelRatio || 1;
+      const activeIds = new Set<string>(), active3d = new Set<string>(), activeP = new Set<string>(), activeT = new Set<string>();
+      const rev = state.engine.revision(), caseStack = activeCaseStack(state), caseKey = (caseStack ?? []).join(","), dpr = window.devicePixelRatio || 1;
       for (const card of Object.values(state.doc.cards)) {
-        if (card.visual?.type !== "view" || card.visual.viewKind.kind !== "feasibleMap2D") continue;
-        activeIds.add(card.id);
-        const vk = card.visual.viewKind, w = Math.max(80, Math.round(card.bounds.width - 12));
-        const h = Math.max(60, Math.round(computeCardHeight(card, state.snap.cards[card.id], state.cardPlots.has(card.id)) - 42));
-        const key = `${rev}:${caseKey}:${state.theme}:${vk.xCard}:${vk.xSymbol}:${vk.yCard}:${vk.ySymbol}:${w}x${h}`;
-        if (state.viewMapCache.get(card.id)?.key === key) continue;
-        const res = state.engine.feasibleMap2D({ xCardId: vk.xCard || undefined, xSymbol: vk.xSymbol || undefined, yCardId: vk.yCard || undefined, ySymbol: vk.ySymbol || undefined, resolution: 21, caseIds: caseStack });
-        const offscreen = state.viewMapCache.get(card.id)?.offscreen ?? document.createElement("canvas");
-        offscreen.width = Math.round(w * dpr); offscreen.height = Math.round(h * dpr);
-        const offCtx = offscreen.getContext("2d");
-        if (offCtx) { offCtx.setTransform(dpr, 0, 0, dpr, 0, 0); drawMap2DCanvas(offCtx, w, h, res, { doc: state.doc, snap: state.snap, theme: state.theme, showCrosshair: false }); }
-        state.viewMapCache.set(card.id, { key, res, offscreen });
+        if (card.visual?.type !== "view") continue;
+        const vk = card.visual.viewKind;
+        if (vk.kind === "feasibleMap2D") {
+          activeIds.add(card.id);
+          const w = Math.max(80, Math.round(card.bounds.width - 12)), h = Math.max(60, Math.round(computeCardHeight(card, state.snap.cards[card.id], state.cardPlots.has(card.id)) - 42));
+          const key = `${rev}:${caseKey}:${state.theme}:${vk.xCard}:${vk.xSymbol}:${vk.yCard}:${vk.ySymbol}:${w}x${h}`;
+          if (state.viewMapCache.get(card.id)?.key === key) continue;
+          const res = state.engine.feasibleMap2D({ xCardId: vk.xCard || undefined, xSymbol: vk.xSymbol || undefined, yCardId: vk.yCard || undefined, ySymbol: vk.ySymbol || undefined, resolution: 21, caseIds: caseStack });
+          const offscreen = state.viewMapCache.get(card.id)?.offscreen ?? document.createElement("canvas");
+          offscreen.width = Math.round(w * dpr); offscreen.height = Math.round(h * dpr);
+          const offCtx = offscreen.getContext("2d");
+          if (offCtx) { offCtx.setTransform(dpr, 0, 0, dpr, 0, 0); drawMap2DCanvas(offCtx, w, h, res, { doc: state.doc, snap: state.snap, theme: state.theme, showCrosshair: false }); }
+          state.viewMapCache.set(card.id, { key, res, offscreen });
+        } else if (vk.kind === "feasibleMap3D") {
+          active3d.add(card.id);
+          const key = `${rev}:${caseKey}:${vk.xCard}:${vk.xSymbol}:${vk.yCard}:${vk.ySymbol}:${vk.zCard}:${vk.zSymbol}`;
+          if (state.viewMap3DCache.get(card.id)?.key === key) continue;
+          const res = state.engine.feasibleMap3D({ xCardId: vk.xCard || undefined, xSymbol: vk.xSymbol || undefined, yCardId: vk.yCard || undefined, ySymbol: vk.ySymbol || undefined, zCardId: vk.zCard || undefined, zSymbol: vk.zSymbol || undefined, resolution: 9, caseIds: caseStack });
+          state.viewMap3DCache.set(card.id, { key, res });
+        } else if (vk.kind === "pareto") {
+          activeP.add(card.id);
+          const key = `${rev}:${caseKey}:${vk.objective ?? ""}:${vk.maximize}`;
+          if (state.viewParetoCache.get(card.id)?.key === key) continue;
+          state.viewParetoCache.set(card.id, { key, res: state.engine.paretoExplore(caseStack, vk.objective ?? undefined, vk.maximize) });
+        } else if (vk.kind === "tornado") {
+          activeT.add(card.id);
+          const key = `${rev}:${caseKey}:${vk.gateCard ?? ""}:${vk.gateLineIndex ?? ""}`;
+          if (state.viewTornadoCache.get(card.id)?.key === key) continue;
+          state.viewTornadoCache.set(card.id, { key, res: state.engine.varianceTornado({ gateCardId: vk.gateCard ?? undefined, gateLineIndex: vk.gateLineIndex ?? undefined, caseIds: caseStack }) });
+        }
       }
       for (const id of state.viewMapCache.keys()) if (!activeIds.has(id)) { state.viewMapCache.delete(id); state.map2dCursors.delete(id); }
+      for (const id of state.viewMap3DCache.keys()) if (!active3d.has(id)) { state.viewMap3DCache.delete(id); state.map3dAngles.delete(id); }
+      for (const id of state.viewParetoCache.keys()) if (!activeP.has(id)) state.viewParetoCache.delete(id);
+      for (const id of state.viewTornadoCache.keys()) if (!activeT.has(id)) state.viewTornadoCache.delete(id);
     },
     toggleCollapseParent(cardId) { if (state.collapsedParents.has(cardId)) state.collapsedParents.delete(cardId); else state.collapsedParents.add(cardId); state.refresh(); },
     groupSelectionIntoChip(name) {

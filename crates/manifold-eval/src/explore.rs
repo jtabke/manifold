@@ -8,7 +8,7 @@ use manifold_math::{
 use manifold_protocol::{
     AdversarialStressResult, BackSolveAdjustment, BackSolveResult, CalibrateResidual,
     CalibrateResult, CalibrateTarget, Card, CardId, Case, CaseId, CaseKind, CaseStatus, Document,
-    FeasibleMap2DResult, GateRef, GoalSeekResult, LinkKind, MultiplicityScale, ParetoCandidate,
+    FeasibleMap2DResult, FeasibleMap3DResult, GateRef, GoalSeekResult, LinkKind, MultiplicityScale, ParetoCandidate,
     ParetoResult, RollupKind, SensitivityEntry, ShadowPriceDriver, StressScenario,
     StressScenarioKind, SweepResult, SymbolLock, TornadoResult, Value, VarianceDriver,
 };
@@ -451,13 +451,19 @@ pub fn pareto_explore_configured(
     let fast = FastEvalContext::new(doc, active, plugins);
     let base_fast = fast.eval_fast(None);
 
-    // 0. Discover available domain-agnostic objectives (all `rollup` symbols first, then shared
-    //    evaluated symbols ranked by card frequency descending, lifted to 24 extra symbols).
+    // 0. Discover available domain-agnostic objectives (explicit `optimize` goals first, then
+    //    `rollup`, then shared evaluated symbols ranked by card frequency descending).
+    let mut opt_goals: Vec<(String, bool)> = Vec::new();
     let mut rollup_syms: Vec<String> = Vec::new();
     let mut other_sym_counts: BTreeMap<String, usize> = BTreeMap::new();
     for card in doc.cards.values() {
         if let Some(m) = &card.model {
             for (sym, meta) in &m.symbols {
+                if let Some(dir) = meta.optimize {
+                    if !opt_goals.iter().any(|(s, _)| s == sym) {
+                        opt_goals.push((sym.clone(), dir == manifold_protocol::OptimizeDir::Maximize));
+                    }
+                }
                 if meta.rollup.is_some() && !rollup_syms.contains(sym) {
                     rollup_syms.push(sym.clone());
                 }
@@ -477,11 +483,23 @@ pub fn pareto_explore_configured(
     let mut available_objectives = rollup_syms.clone();
     available_objectives.extend(other_syms.into_iter().take(24).map(|(s, _)| s));
 
+    let dual_mode = objective_symbol.is_none() && opt_goals.len() >= 2;
+    let maximize = if objective_symbol.is_none() && !maximize {
+        opt_goals.first().map(|(_, m)| *m).unwrap_or(maximize)
+    } else {
+        maximize
+    };
     let obj_sym = objective_symbol
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
+        .or_else(|| opt_goals.first().map(|(s, _)| s.clone()))
         .or_else(|| available_objectives.first().cloned())
         .unwrap_or_else(|| "total".to_string());
+    let (sec_sym, sec_maximize) = if dual_mode {
+        (Some(opt_goals[1].0.clone()), opt_goals[1].1)
+    } else {
+        (None, false)
+    };
 
     // Determine canonical reading unit, dimension, affine flag, and rollup mode of the chosen
     // objective from baseline (preferring cards that explicitly declare `SymbolMeta.rollup`).
@@ -536,6 +554,77 @@ pub fn pareto_explore_configured(
             RollupKind::Sum
         });
 
+    let aggregate_sym = |raw_vals: &BTreeMap<CardId, BTreeMap<String, Quantity>>,
+                         muted: &[String],
+                         act_counts: &BTreeMap<String, f64>,
+                         sym: &str|
+     -> (f64, manifold_units::Dimension, bool) {
+        let mut acc: Option<f64> = None;
+        let mut f_dim = manifold_units::Dimension::SCALAR;
+        let mut f_abs = false;
+        let mut locked = false;
+        // Prefer the dimension of a card that explicitly declares `SymbolMeta.rollup` for `sym`.
+        for (cid, card) in &doc.cards {
+            if card.model.as_ref().and_then(|m| m.symbols.get(sym)).is_some_and(|s| s.rollup.is_some()) {
+                if let Some(&q) = raw_vals.get(cid).and_then(|m| m.get(sym)) {
+                    if q.value.is_finite() {
+                        f_dim = q.dimension;
+                        f_abs = q.absolute;
+                        locked = true;
+                        break;
+                    }
+                }
+            }
+        }
+        let rollup = doc
+            .cards
+            .values()
+            .filter_map(|c| c.model.as_ref())
+            .filter_map(|m| m.symbols.get(sym))
+            .find_map(|s| s.rollup)
+            .unwrap_or(RollupKind::Sum);
+        for (cid, val_map) in raw_vals {
+            if muted.contains(cid) || doc.cards.get(cid).map(|c| c.muted).unwrap_or(false) {
+                continue;
+            }
+            if let Some(&q) = val_map.get(sym) {
+                if !q.value.is_finite() { continue; }
+                if locked {
+                    if !q.dimension.same(f_dim) || q.absolute != f_abs { continue; }
+                } else {
+                    f_dim = q.dimension; f_abs = q.absolute; locked = true;
+                }
+                let card_opt = doc.cards.get(cid);
+                let scale_by = card_opt.and_then(|c| c.model.as_ref()).and_then(|m| m.symbols.get(sym)).map(|s| s.scale_by).unwrap_or(MultiplicityScale::None);
+                let val = if !q.absolute && scale_by == MultiplicityScale::InstalledCount {
+                    let installed = card_opt.map(|c| c.count.max(1.0)).unwrap_or(1.0);
+                    let active_c = act_counts.get(cid).copied().unwrap_or(installed);
+                    if active_c > installed { q.value * (active_c / installed) } else { q.value }
+                } else { q.value };
+                acc = Some(match (rollup, acc) {
+                    (RollupKind::Sum, None) | (RollupKind::Max, None) | (RollupKind::Min, None) => val,
+                    (RollupKind::Sum, Some(p)) => if f_abs { p.max(val) } else { p + val },
+                    (RollupKind::Max, Some(p)) => p.max(val),
+                    (RollupKind::Min, Some(p)) => p.min(val),
+                });
+            }
+        }
+        (acc.unwrap_or(0.0), f_dim, f_abs)
+    };
+    let sec_unit: Option<String> = sec_sym.as_ref().map(|s| {
+        let (v, d, a) = aggregate_sym(&base_eval.raw_card_values, &[], &BTreeMap::new(), s);
+        reading_unit(Quantity { value: v, dimension: d, absolute: a })
+    });
+    let eval_sec_from = |raw_vals: &BTreeMap<CardId, BTreeMap<String, Quantity>>,
+                         muted: &[String],
+                         act_counts: &BTreeMap<String, f64>|
+     -> (Option<f64>, Option<String>) {
+        let Some(ref s) = sec_sym else { return (None, None); };
+        let (v, d, a) = aggregate_sym(raw_vals, muted, act_counts, s);
+        let q = Quantity { value: v, dimension: d, absolute: a };
+        (Some(v), Some(display(q, None)))
+    };
+
     let eval_overlay = |id: String,
                         summary: String,
                         overrides: BTreeMap<String, String>,
@@ -563,71 +652,9 @@ pub fn pareto_explore_configured(
         let ev = evaluate_core(&temp_doc, &probe_cases, None, plugins, 0, 1);
         let worst_margin = worst_margin_from_snapshot(&ev.snapshot, false);
 
-        // Domain-agnostic objective aggregation across non-muted cards, enforcing strict
-        // dimensional compatibility (`q.dimension == sum.dimension`), respecting `SymbolMeta.rollup`,
-        // and avoiding double-scaling when `SymbolMeta.scale_by` already scaled the symbol.
-        let mut obj_acc: Option<f64> = None;
-        let mut found_dim = obj_dim;
-        let mut found_abs = obj_abs;
-        let mut acc_dim_locked = obj_dim_set;
-        for (cid, val_map) in &ev.raw_card_values {
-            if muted_cards.contains(cid) || doc.cards.get(cid).map(|c| c.muted).unwrap_or(false) {
-                continue;
-            }
-            if let Some(&q) = val_map.get(&obj_sym) {
-                if q.value.is_finite() {
-                    if acc_dim_locked {
-                        if !q.dimension.same(found_dim) || q.absolute != found_abs {
-                            continue;
-                        }
-                    } else {
-                        found_dim = q.dimension;
-                        found_abs = q.absolute;
-                        acc_dim_locked = true;
-                    }
-                    let card_opt = doc.cards.get(cid);
-                    let scale_by = card_opt
-                        .and_then(|c| c.model.as_ref())
-                        .and_then(|m| m.symbols.get(&obj_sym))
-                        .map(|s| s.scale_by)
-                        .unwrap_or(MultiplicityScale::None);
-                    // Only scale InstalledCount symbols when Family B probes active_c > installed;
-                    // ActiveCount symbols were already scaled by evaluate_core, and None symbols
-                    // explicitly opted out of multiplicity scaling.
-                    let val = if !q.absolute && scale_by == MultiplicityScale::InstalledCount {
-                        let installed = card_opt.map(|c| c.count.max(1.0)).unwrap_or(1.0);
-                        let active_c = active_counts.get(cid).copied().unwrap_or(installed);
-                        if active_c > installed {
-                            q.value * (active_c / installed)
-                        } else {
-                            q.value
-                        }
-                    } else {
-                        q.value
-                    };
-                    obj_acc = Some(match (obj_rollup, obj_acc) {
-                        (RollupKind::Sum, None) => val,
-                        (RollupKind::Sum, Some(prev)) => {
-                            if found_abs {
-                                prev.max(val)
-                            } else {
-                                prev + val
-                            }
-                        }
-                        (RollupKind::Max, None) => val,
-                        (RollupKind::Max, Some(prev)) => prev.max(val),
-                        (RollupKind::Min, None) => val,
-                        (RollupKind::Min, Some(prev)) => prev.min(val),
-                    });
-                }
-            }
-        }
-        let obj_val = obj_acc.unwrap_or(0.0);
-        let obj_qty = Quantity {
-            value: obj_val,
-            dimension: found_dim,
-            absolute: found_abs && (obj_rollup != RollupKind::Sum || obj_acc.is_some()),
-        };
+        let (val, f_dim, f_abs) = aggregate_sym(&ev.raw_card_values, &muted_cards, &active_counts, &obj_sym);
+        let qty = Quantity { value: val, dimension: f_dim, absolute: f_abs && obj_rollup != RollupKind::Sum };
+        let (secondary_value, secondary_formatted) = eval_sec_from(&ev.raw_card_values, &muted_cards, &active_counts);
 
         ParetoCandidate {
             id,
@@ -636,8 +663,10 @@ pub fn pareto_explore_configured(
             passing_gates: ev.snapshot.passing_gates,
             total_gates: ev.snapshot.total_gates,
             worst_margin_pct: round1(worst_margin),
-            objective_value: obj_val,
-            objective_formatted: display(obj_qty, None),
+            objective_value: val,
+            objective_formatted: display(qty, None),
+            secondary_value,
+            secondary_formatted,
             overrides,
             tab_selections,
             muted_cards,
@@ -1052,6 +1081,17 @@ pub fn pareto_explore_configured(
                 dimension: found_dim,
                 absolute: found_abs && (obj_rollup != RollupKind::Sum || obj_acc.is_some()),
             };
+            let (secondary_value, secondary_formatted) = if let Some(ref s) = sec_sym {
+                let mut merged = base_eval.raw_card_values.clone();
+                for (cid, vm) in &ev.raw_card_values {
+                    merged.insert(cid.clone(), vm.clone());
+                }
+                let muted_vec: Vec<String> = overlay.muted_cards.iter().cloned().collect();
+                let (sv, sd, sa) = aggregate_sym(&merged, &muted_vec, &overlay.active_counts, s);
+                (Some(sv), Some(display(Quantity { value: sv, dimension: sd, absolute: sa }, None)))
+            } else {
+                (None, None)
+            };
             let cand = ParetoCandidate {
                 id,
                 archetype: None,
@@ -1061,6 +1101,8 @@ pub fn pareto_explore_configured(
                 worst_margin_pct: round1(worst_margin),
                 objective_value: obj_val,
                 objective_formatted: display(obj_qty, None),
+                secondary_value,
+                secondary_formatted,
                 overrides: str_ov.clone(),
                 tab_selections: BTreeMap::new(),
                 muted_cards: Vec::new(),
@@ -1266,9 +1308,10 @@ pub fn pareto_explore_configured(
 
     let evaluated_count = all_candidates.len() as u32;
 
-    // 3. Non-dominated Pareto filtering (maximize pass_ratio & worst_margin_pct, minimize or maximize
-    //    objective_value) using scale-relative tolerances so micro/nano/giga physics never collapse!
+    // 3. Non-dominated Pareto filtering (maximize pass_ratio & worst_margin_pct, optimize
+    //    primary objective, plus secondary objective when dual-goal mode is active).
     let obj_dir = if maximize { 1.0_f64 } else { -1.0_f64 };
+    let sec_dir = if sec_maximize { 1.0_f64 } else { -1.0_f64 };
     let pass_ratio = |c: &ParetoCandidate| -> f64 {
         if c.total_gates == 0 {
             1.0
@@ -1280,21 +1323,32 @@ pub fn pareto_explore_configured(
     for (i, a) in all_candidates.iter().enumerate() {
         let ra = pass_ratio(a);
         let oa = a.objective_value * obj_dir;
+        let sa = a.secondary_value.map(|v| v * sec_dir);
         let dominated = all_candidates.iter().enumerate().any(|(j, b)| {
             if i == j {
                 return false;
             }
             let rb = pass_ratio(b);
             let ob = b.objective_value * obj_dir;
+            let sb = b.secondary_value.map(|v| v * sec_dir);
             let pair_scale = oa.abs().max(ob.abs()).max(1e-30);
             let tie_eps = 1e-9 * pair_scale;
             let imp_eps = 1e-4 * pair_scale;
+            let (sec_ge, sec_gt) = match (sa, sb) {
+                (Some(va), Some(vb)) => {
+                    let s_scale = va.abs().max(vb.abs()).max(1e-30);
+                    (vb >= va - 1e-9 * s_scale, vb > va + 1e-4 * s_scale)
+                }
+                _ => (true, false),
+            };
             let ge_all = rb >= ra - 1e-6
                 && b.worst_margin_pct >= a.worst_margin_pct - 1e-6
-                && ob >= oa - tie_eps;
+                && ob >= oa - tie_eps
+                && sec_ge;
             let gt_any = rb > ra + 1e-6
                 || b.worst_margin_pct > a.worst_margin_pct + 0.5
-                || ob > oa + imp_eps;
+                || ob > oa + imp_eps
+                || sec_gt;
             ge_all && gt_any
         });
         if !dominated {
@@ -1304,10 +1358,15 @@ pub fn pareto_explore_configured(
                     .abs()
                     .max(a.objective_value.abs())
                     .max(1e-30);
+                let sec_close = match (f.secondary_value, a.secondary_value) {
+                    (Some(vf), Some(va)) => (vf - va).abs() < 1e-4 * vf.abs().max(va.abs()).max(1e-30),
+                    _ => true,
+                };
                 f.passing_gates == a.passing_gates
                     && f.total_gates == a.total_gates
                     && (f.worst_margin_pct - a.worst_margin_pct).abs() < 0.5
                     && (f.objective_value - a.objective_value).abs() < 1e-4 * pair_scale
+                    && sec_close
             });
             if !dup {
                 frontier.push(a.clone());
@@ -1328,14 +1387,31 @@ pub fn pareto_explore_configured(
     });
     frontier.truncate(15);
 
-    // 4. Tag 3 intuitive Archetypes on the Pareto frontier
+    // 4. Tag intuitive Archetypes on the Pareto frontier
     if !frontier.is_empty() {
         let best_obj_idx = 0;
-        frontier[best_obj_idx].archetype = Some(if maximize {
+        frontier[best_obj_idx].archetype = Some(if sec_sym.is_some() {
+            format!("{} {}", if maximize { "Max" } else { "Min" }, obj_sym)
+        } else if maximize {
             "Peak Output".to_string()
         } else {
             "Minimalist".to_string()
         });
+        if let Some(ref s_name) = sec_sym {
+            if let Some((sec_idx, _)) = frontier.iter().enumerate().max_by(|(_, a), (_, b)| {
+                let va = a.secondary_value.unwrap_or(0.0) * sec_dir;
+                let vb = b.secondary_value.unwrap_or(0.0) * sec_dir;
+                va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal)
+            }) {
+                if sec_idx != best_obj_idx {
+                    frontier[sec_idx].archetype = Some(format!(
+                        "{} {}",
+                        if sec_maximize { "Max" } else { "Min" },
+                        s_name
+                    ));
+                }
+            }
+        }
         if let Some((fort_idx, _)) = frontier.iter().enumerate().max_by(|(_, a), (_, b)| {
             pass_ratio(a)
                 .partial_cmp(&pass_ratio(b))
@@ -1346,7 +1422,7 @@ pub fn pareto_explore_configured(
                         .unwrap_or(std::cmp::Ordering::Equal)
                 })
         }) {
-            if fort_idx != best_obj_idx {
+            if fort_idx != best_obj_idx && frontier[fort_idx].archetype.is_none() {
                 frontier[fort_idx].archetype = Some("High-Margin".to_string());
             }
             if frontier.len() >= 3 {
@@ -1361,6 +1437,10 @@ pub fn pareto_explore_configured(
     ParetoResult {
         objective_symbol: obj_sym,
         objective_unit: obj_unit,
+        primary_maximize: maximize,
+        secondary_symbol: sec_sym,
+        secondary_unit: sec_unit,
+        secondary_maximize: sec_maximize,
         available_objectives,
         baseline,
         frontier,
@@ -2133,6 +2213,178 @@ pub fn feasible_map_2d_with_plugins(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn feasible_map_3d(
+    doc: &Document,
+    x_card_id: Option<&str>,
+    x_symbol: Option<&str>,
+    x_min: Option<f64>,
+    x_max: Option<f64>,
+    y_card_id: Option<&str>,
+    y_symbol: Option<&str>,
+    y_min: Option<f64>,
+    y_max: Option<f64>,
+    z_card_id: Option<&str>,
+    z_symbol: Option<&str>,
+    z_min: Option<f64>,
+    z_max: Option<f64>,
+    resolution: Option<usize>,
+    case_ids: Option<&[CaseId]>,
+) -> FeasibleMap3DResult {
+    feasible_map_3d_with_plugins(
+        doc,
+        x_card_id,
+        x_symbol,
+        x_min,
+        x_max,
+        y_card_id,
+        y_symbol,
+        y_min,
+        y_max,
+        z_card_id,
+        z_symbol,
+        z_min,
+        z_max,
+        resolution,
+        case_ids,
+        &PluginResultStore::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn feasible_map_3d_with_plugins(
+    doc: &Document,
+    x_card_id: Option<&str>,
+    x_symbol: Option<&str>,
+    x_min: Option<f64>,
+    x_max: Option<f64>,
+    y_card_id: Option<&str>,
+    y_symbol: Option<&str>,
+    y_min: Option<f64>,
+    y_max: Option<f64>,
+    z_card_id: Option<&str>,
+    z_symbol: Option<&str>,
+    z_min: Option<f64>,
+    z_max: Option<f64>,
+    resolution: Option<usize>,
+    case_ids: Option<&[CaseId]>,
+    plugins: &PluginResultStore,
+) -> FeasibleMap3DResult {
+    let active = case_ids.unwrap_or(&doc.active_cases);
+    let res = resolution.unwrap_or(9).clamp(4, 15);
+    let fast = FastEvalContext::new(doc, active, plugins);
+    let base = fast.eval_fast(None);
+    let all_explicit = [x_card_id, x_symbol, y_card_id, y_symbol, z_card_id, z_symbol]
+        .iter()
+        .all(|o| o.is_some_and(|s| !s.trim().is_empty()));
+
+    let (ranked_knobs, available_knobs) = if all_explicit {
+        let knobs = collect_tunable_knobs(doc, &fast, &base);
+        let drivers = knobs
+            .iter()
+            .map(|k| ShadowPriceDriver {
+                card_id: k.card_id.clone(),
+                card_name: k.card_name.clone(),
+                symbol: k.symbol.clone(),
+                impact_pct: 0.0,
+                binding_gate: String::new(),
+            })
+            .collect();
+        (knobs, drivers)
+    } else {
+        rank_knobs_by_shadow_price(doc, &fast, &base)
+    };
+
+    let resolve_knob = |cid: Option<&str>, sym: Option<&str>| -> Option<TunableKnob> {
+        let c = cid.filter(|s| !s.trim().is_empty())?;
+        let s = sym.filter(|s| !s.trim().is_empty())?;
+        if let Some(found) = ranked_knobs.iter().find(|k| k.card_id == c && k.symbol == s) {
+            return Some(found.clone());
+        }
+        let raw_q = base.raw_card_values.get(c).and_then(|m| m.get(s)).copied()?;
+        let overlay = fast.overlay();
+        let card = overlay.added_cards.iter().rev().find(|card| card.id == c).or_else(|| doc.cards.get(c));
+        let q = card.map(|card| unscale_symbol_quantity(card, s, raw_q, overlay)).unwrap_or(raw_q);
+        if !q.value.is_finite() {
+            return None;
+        }
+        Some(TunableKnob {
+            card_id: c.to_string(),
+            card_name: card.map(|card| card.name.clone()).unwrap_or_else(|| c.to_string()),
+            symbol: s.to_string(),
+            base_qty: q,
+            reading: quantity_reading(q),
+        })
+    };
+
+    let x_knob = resolve_knob(x_card_id, x_symbol).or_else(|| ranked_knobs.first().cloned());
+    let y_knob = resolve_knob(y_card_id, y_symbol).or_else(|| {
+        ranked_knobs.iter().find(|k| x_knob.as_ref().is_none_or(|xk| k.card_id != xk.card_id || k.symbol != xk.symbol)).cloned()
+    });
+    let z_knob = resolve_knob(z_card_id, z_symbol).or_else(|| {
+        ranked_knobs.iter().find(|k| {
+            x_knob.as_ref().is_none_or(|xk| k.card_id != xk.card_id || k.symbol != xk.symbol)
+                && y_knob.as_ref().is_none_or(|yk| k.card_id != yk.card_id || k.symbol != yk.symbol)
+        }).cloned()
+    });
+
+    let mut gates: Vec<GateRef> = base.gates.iter().map(|g| GateRef {
+        card_id: g.card_id.clone(),
+        card_name: doc.cards.get(&g.card_id).map(|c| c.name.clone()).unwrap_or_else(|| g.card_id.clone()),
+        line_index: g.line_index,
+        raw: g.raw.clone(),
+    }).collect();
+    gates.sort_by(|a, b| a.card_id.cmp(&b.card_id).then_with(|| a.line_index.cmp(&b.line_index)));
+
+    let (Some(xk), Some(yk), Some(zk)) = (x_knob, y_knob, z_knob) else {
+        return FeasibleMap3DResult {
+            x_card_id: String::new(), x_card_name: String::new(), x_symbol: String::new(), x_unit: String::new(), x_current: 0.0, x_values: Vec::new(),
+            y_card_id: String::new(), y_card_name: String::new(), y_symbol: String::new(), y_unit: String::new(), y_current: 0.0, y_values: Vec::new(),
+            z_card_id: String::new(), z_card_name: String::new(), z_symbol: String::new(), z_unit: String::new(), z_current: 0.0, z_values: Vec::new(),
+            resolution: 0, gates, passing_gates: Vec::new(), total_gates: base.total_gates, worst_margin_pct: Vec::new(), available_knobs,
+        };
+    };
+
+    let (x_lo, x_hi) = normalize_bounds(x_min, x_max, xk.base_qty);
+    let (y_lo, y_hi) = normalize_bounds(y_min, y_max, yk.base_qty);
+    let (z_lo, z_hi) = normalize_bounds(z_min, z_max, zk.base_qty);
+    let linspace = |lo: f64, hi: f64| -> Vec<f64> {
+        (0..res).map(|i| lo + (i as f64 / (res - 1) as f64) * (hi - lo)).collect()
+    };
+    let (x_values, y_values, z_values) = (linspace(x_lo, x_hi), linspace(y_lo, y_hi), linspace(z_lo, z_hi));
+
+    let total_cells = res * res * res;
+    let mut passing_gates = Vec::with_capacity(total_cells);
+    let mut worst_margin_pct = Vec::with_capacity(total_cells);
+    let dirty_mask = fast.dirty_scc_mask_for_cards([xk.card_id.as_str(), yk.card_id.as_str(), zk.card_id.as_str()]);
+    let mut ov: BTreeMap<String, BTreeMap<String, Quantity>> = BTreeMap::new();
+
+    for &zv in &z_values {
+        for &yv in &y_values {
+            for &xv in &x_values {
+                ov.clear();
+                ov.entry(xk.card_id.clone()).or_default().insert(xk.symbol.clone(), quantity_from_reading(xk.base_qty, xv));
+                ov.entry(yk.card_id.clone()).or_default().insert(yk.symbol.clone(), quantity_from_reading(yk.base_qty, yv));
+                ov.entry(zk.card_id.clone()).or_default().insert(zk.symbol.clone(), quantity_from_reading(zk.base_qty, zv));
+                let ev = fast.eval_fast_pruned(&ov, &dirty_mask);
+                passing_gates.push(ev.passing_gates);
+                let mut worst_m = f64::INFINITY;
+                for g in &ev.gates {
+                    worst_m = worst_m.min(gate_margin_fallback(g.margin_pct, g.pass));
+                }
+                worst_margin_pct.push(if worst_m.is_finite() { round2(worst_m) } else { 0.0 });
+            }
+        }
+    }
+
+    FeasibleMap3DResult {
+        x_card_id: xk.card_id, x_card_name: xk.card_name, x_symbol: xk.symbol, x_unit: reading_unit(xk.base_qty), x_current: xk.reading, x_values,
+        y_card_id: yk.card_id, y_card_name: yk.card_name, y_symbol: yk.symbol, y_unit: reading_unit(yk.base_qty), y_current: yk.reading, y_values,
+        z_card_id: zk.card_id, z_card_name: zk.card_name, z_symbol: zk.symbol, z_unit: reading_unit(zk.base_qty), z_current: zk.reading, z_values,
+        resolution: res as u32, gates, passing_gates, total_gates: base.total_gates, worst_margin_pct, available_knobs,
+    }
+}
+
 // ============================================================================
 // Breakthrough 2: Multi-Variable Inverse Design (`back_solve`)
 // ============================================================================
@@ -2306,11 +2558,32 @@ pub fn back_solve_with_plugins(
         out
     };
 
+    let knob_dirs: Vec<Option<manifold_protocol::OptimizeDir>> = ranked_knobs
+        .iter()
+        .map(|k| {
+            doc.cards
+                .get(&k.card_id)
+                .and_then(|c| c.model.as_ref())
+                .and_then(|m| m.symbols.get(&k.symbol))
+                .and_then(|s| s.optimize)
+        })
+        .collect();
     let reg = 1e-3_f64;
     let merit = |ev: &FastEvalOut, u: &[f64]| -> f64 {
         let res = active_residuals(ev);
         let r_sq: f64 = res.iter().map(|(_, r)| r * r).sum();
-        let u_sq: f64 = u.iter().map(|v| v * v).sum();
+        let u_sq: f64 = u
+            .iter()
+            .enumerate()
+            .map(|(j, &v)| {
+                let w = match knob_dirs[j] {
+                    Some(manifold_protocol::OptimizeDir::Maximize) => if v < 0.0 { 6.0 } else { 0.25 },
+                    Some(manifold_protocol::OptimizeDir::Minimize) => if v > 0.0 { 6.0 } else { 0.25 },
+                    None => 1.0,
+                };
+                w * v * v
+            })
+            .sum();
         0.5 * r_sq + 0.5 * reg * u_sq
     };
 
@@ -5600,5 +5873,70 @@ mod tests {
             "expected z_98/z_99 to be prioritized over a_00..a_79, got {:?}",
             bs.overrides
         );
+    }
+
+    #[test]
+    fn pareto_multi_objective_combines_all_optimize_tagged_symbols() {
+        let mut doc = GraphEngine::new("multi-opt").document().clone();
+        let mut syms = BTreeMap::new();
+        syms.insert(
+            "m_batt".to_string(),
+            SymbolMeta {
+                optimize: Some(manifold_protocol::OptimizeDir::Minimize),
+                ..Default::default()
+            },
+        );
+        syms.insert(
+            "endurance".to_string(),
+            SymbolMeta {
+                optimize: Some(manifold_protocol::OptimizeDir::Maximize),
+                ..Default::default()
+            },
+        );
+        doc.cards.insert(
+            "c1".to_string(),
+            Card {
+                id: "c1".to_string(),
+                name: "Drone".to_string(),
+                parent_id: None,
+                revision: 1,
+                bounds: Rect { x: 0.0, y: 0.0, width: 220.0, height: 140.0 },
+                planes: default_planes(),
+                tags: vec![],
+                muted: false,
+                count: 1.0,
+                active_count: None,
+                visual: None,
+                model: Some(ModelLayer {
+                    active_tab: "t1".to_string(),
+                    tabs: vec![Tab {
+                        id: "t1".to_string(),
+                        name: "Base".to_string(),
+                        fidelity: TabFidelity::Equations,
+                        lines: vec![
+                            "m_batt = 10 kg".into(),
+                            "p_cruise = 500 W".into(),
+                            "e_batt = m_batt * 200 Wh/kg".into(),
+                            "endurance = e_batt / p_cruise".into(),
+                            "endurance >= 3 hr".into(),
+                        ],
+                        note: None,
+                    }],
+                    symbols: syms,
+                    iterative: false,
+                }),
+                data: None,
+                markup: vec![],
+                metadata: BTreeMap::new(),
+            },
+        );
+
+        let res = pareto_explore(&doc, None, None);
+        assert_eq!(res.objective_symbol, "endurance");
+        assert!(res.primary_maximize);
+        assert_eq!(res.secondary_symbol.as_deref(), Some("m_batt"));
+        assert!(!res.secondary_maximize);
+        assert!(res.frontier.len() >= 2, "expected multi-point trade-off frontier, got {}", res.frontier.len());
+        assert!(res.frontier.iter().all(|c| c.secondary_value.is_some() && c.secondary_formatted.is_some()));
     }
 }

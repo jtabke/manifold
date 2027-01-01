@@ -12,7 +12,29 @@ export interface CardPlotData {
   xs: number[]; ys: number[]; currentX: number; minX: number; maxX: number;
   limitY?: number; limitOp?: "<=" | ">=";
 }
-export interface PieMenuState { screenX: number; screenY: number; hovered: ShadingLens | null }
+export type PieActionId = "visual" | "explore" | "compare" | "draw" | "organize" | "margins";
+export interface PieMenuState { screenX: number; screenY: number; hovered: PieActionId | null }
+export const PIE_WEDGES: ReadonlyArray<[PieActionId, string, number, number]> = [
+  ["visual", "Visual / Math", 0, -76], ["explore", "Mission Rail", 78, -38], ["compare", "Compare", 78, 38],
+  ["draw", "Freehand Draw", 0, 76], ["organize", "Auto-Flow", -78, 38], ["margins", "Margins", -78, -38],
+];
+let audioCtx: AudioContext | null = null;
+export function playGameTone(kind: "pass" | "fail" | "tick"): void {
+  try {
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state === "suspended") void audioCtx.resume();
+    const t = audioCtx.currentTime, freqs = kind === "pass" ? [523.25, 659.25, 783.99] : kind === "fail" ? [220, 174.6] : [760];
+    freqs.forEach((f, idx) => {
+      const osc = audioCtx!.createOscillator(), g = audioCtx!.createGain();
+      osc.type = kind === "tick" ? "triangle" : "sine"; osc.frequency.setValueAtTime(f, t + idx * 0.045);
+      g.gain.setValueAtTime(kind === "tick" ? 0.025 : 0.04, t + idx * 0.045);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + idx * 0.045 + (kind === "tick" ? 0.03 : 0.22));
+      osc.connect(g); g.connect(audioCtx!.destination); osc.start(t + idx * 0.045); osc.stop(t + idx * 0.045 + 0.24);
+    });
+  } catch { /* audio optional */ }
+}
 export interface ProbeHudState {
   worldX: number; worldY: number; title: string; lines: string[]; targetSymbol?: string;
   sensitivities?: { label: string; elasticity: number }[];
@@ -133,43 +155,22 @@ export function drawCardSweepPlot(ctx: CanvasRenderingContext2D, rect: Rect, plo
   ctx.restore();
 }
 
-export function drawProbeHud(
-  ctx: CanvasRenderingContext2D, probe: ProbeHudState, screenX: number, screenY: number, viewW: number, viewH: number, theme?: ThemePalette,
-): void {
-  const t = theme ?? getTheme("studio-slate").palette, sens = probe.sensitivities ?? [];
-  const targetSym = probe.targetSymbol ?? probe.lines[0]?.split("=")[0]?.trim() ?? "";
-  const pw = 252, ph = 30 + probe.lines.length * 16 + (sens.length ? 20 + sens.length * 16 : 0);
-  const px = clamp(screenX + 16, 12, viewW - pw - 12), py = clamp(screenY - ph / 2, 54, viewH - ph - 58);
-
-  ctx.save();
-  ctx.shadowColor = t.cardShadow; ctx.shadowBlur = 16;
-  drawPill(ctx, px, py, pw, ph, 9, t.cardBg, t.cardBorder, 1.1);
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = t.ink; ctx.font = FONT_SANS; ctx.textBaseline = "top";
-  ctx.fillText(truncateToWidth(ctx, probe.title, pw - 20), px + 10, py + 8);
-
-  let curY = py + 26;
-  ctx.font = FONT_MONO; ctx.fillStyle = t.inkSecondary;
-  for (const raw of probe.lines) {
-    const eq = raw.indexOf("=");
-    const txt = eq > 0 ? `${raw.slice(0, eq + 1)} ${compactValueText(raw.slice(eq + 1).trim())}` : compactValueText(raw);
-    ctx.fillText(truncateToWidth(ctx, txt, pw - 20), px + 10, curY); curY += 16;
-  }
+export function drawProbeHud(ctx: CanvasRenderingContext2D, probe: ProbeHudState, screenX: number, screenY: number, viewW: number, viewH: number, theme?: ThemePalette): void {
+  const t = theme ?? getTheme("studio-slate").palette, sens = probe.sensitivities ?? [], targetSym = probe.targetSymbol ?? probe.lines[0]?.split("=")[0]?.trim() ?? "";
+  const pw = 252, ph = 30 + probe.lines.length * 16 + (sens.length ? 20 + sens.length * 16 : 0), px = clamp(screenX + 16, 12, viewW - pw - 12), py = clamp(screenY - ph / 2, 54, viewH - ph - 58);
+  ctx.save(); ctx.shadowColor = t.cardShadow; ctx.shadowBlur = 16; drawPill(ctx, px, py, pw, ph, 9, t.cardBg, t.cardBorder, 1.1); ctx.shadowBlur = 0;
+  ctx.fillStyle = t.ink; ctx.font = FONT_SANS; ctx.textBaseline = "top"; ctx.fillText(truncateToWidth(ctx, probe.title, pw - 20), px + 10, py + 8);
+  let curY = py + 26; ctx.font = FONT_MONO; ctx.fillStyle = t.inkSecondary;
+  for (const raw of probe.lines) { const eq = raw.indexOf("="); ctx.fillText(truncateToWidth(ctx, eq > 0 ? `${raw.slice(0, eq + 1)} ${compactValueText(raw.slice(eq + 1).trim())}` : compactValueText(raw), pw - 20), px + 10, curY); curY += 16; }
   if (sens.length) {
     ctx.strokeStyle = t.divider; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px + 10, curY + 2); ctx.lineTo(px + pw - 10, curY + 2); ctx.stroke();
-    ctx.font = FONT_KEYCAP; ctx.fillStyle = t.inkSubtle;
-    ctx.fillText(truncateToWidth(ctx, `SENSITIVITY · ${targetSym || "output"}`, pw - 20), px + 10, (curY += 6));
-    curY += 14;
+    ctx.font = FONT_KEYCAP; ctx.fillStyle = t.inkSubtle; ctx.fillText(truncateToWidth(ctx, `SENSITIVITY · ${targetSym || "output"}`, pw - 20), px + 10, (curY += 6)); curY += 14;
     for (const s of sens) {
-      const eStr = `${s.elasticity >= 0 ? "+" : ""}${s.elasticity.toFixed(2)}`;
-      ctx.font = FONT_MONO_BOLD;
+      const eStr = `${s.elasticity >= 0 ? "+" : ""}${s.elasticity.toFixed(2)}`; ctx.font = FONT_MONO_BOLD;
       const eW = ctx.measureText(eStr).width, barW = Math.min(54, Math.abs(s.elasticity) * 28);
-      ctx.fillStyle = s.elasticity >= 0 ? t.amberFg : t.accent;
-      drawAlignedText(ctx, eStr, px + pw - 10, curY + 1, "right", "top");
-      ctx.fillRect(px + pw - 14 - eW - barW, curY + 3, barW, 7);
-      ctx.font = FONT_MONO; ctx.fillStyle = t.inkMuted;
-      ctx.fillText(truncateToWidth(ctx, `∂ ${s.label}`, Math.max(40, pw - 28 - eW - barW)), px + 10, curY);
-      curY += 16;
+      ctx.fillStyle = s.elasticity >= 0 ? t.amberFg : t.accent; drawAlignedText(ctx, eStr, px + pw - 10, curY + 1, "right", "top");
+      ctx.fillRect(px + pw - 14 - eW - barW, curY + 3, barW, 7); ctx.font = FONT_MONO; ctx.fillStyle = t.inkMuted;
+      ctx.fillText(truncateToWidth(ctx, `∂ ${s.label}`, Math.max(40, pw - 28 - eW - barW)), px + 10, curY); curY += 16;
     }
   }
   ctx.restore();
@@ -241,46 +242,31 @@ export function drawXrayPopover(
   ctx.restore();
 }
 
-export function drawMinimap(
-  ctx: CanvasRenderingContext2D, doc: Document, snap: EvaluatedSnapshot, selectedIds: Set<string>,
-  camera: Camera, viewW: number, viewH: number, t: ThemePalette,
-): void {
-  const cards = Object.values(doc.cards);
-  if (!cards.length) return;
+export function drawMinimap(ctx: CanvasRenderingContext2D, doc: Document, snap: EvaluatedSnapshot, selectedIds: Set<string>, camera: Camera, viewW: number, viewH: number, t: ThemePalette): void {
+  const cards = Object.values(doc.cards); if (!cards.length) return;
   const mw = 168, mh = 104, mx = viewW - mw - 14, my = viewH - mh - 56, pad = 120;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const c of cards) {
-    minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y);
-    maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + c.bounds.height);
-  }
+  for (const c of cards) { minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + c.bounds.height); }
   const scale = Math.min((mw - 12) / Math.max(1, maxX - minX + pad * 2), (mh - 12) / Math.max(1, maxY - minY + pad * 2));
   const ox = mx + 6 - (minX - pad) * scale, oy = my + 6 - (minY - pad) * scale;
-  ctx.save();
-  roundRect(ctx, mx, my, mw, mh, 9);
-  ctx.fillStyle = t.cardBg; ctx.globalAlpha = 0.88; ctx.fill();
-  ctx.globalAlpha = 1; ctx.strokeStyle = t.cardBorder; ctx.lineWidth = 1; ctx.stroke(); ctx.clip();
+  ctx.save(); roundRect(ctx, mx, my, mw, mh, 9); ctx.fillStyle = t.cardBg; ctx.globalAlpha = 0.88; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = t.cardBorder; ctx.lineWidth = 1; ctx.stroke(); ctx.clip();
   for (const c of cards) {
-    const ce = snap.cards[c.id];
-    ctx.fillStyle = selectedIds.has(c.id) ? t.accent : ce?.gates.some((g) => !g.pass) ? t.failFg : ce?.gates.length ? t.passFg : t.inkMuted;
+    const ce = snap.cards[c.id]; ctx.fillStyle = selectedIds.has(c.id) ? t.accent : ce?.gates.some((g) => !g.pass) ? t.failFg : ce?.gates.length ? t.passFg : t.inkMuted;
     ctx.fillRect(ox + c.bounds.x * scale, oy + c.bounds.y * scale, Math.max(4, c.bounds.width * scale), Math.max(3, c.bounds.height * scale));
   }
-  ctx.strokeStyle = t.accent; ctx.lineWidth = 1.1;
-  ctx.strokeRect(ox + (-camera.x / camera.zoom) * scale, oy + (-camera.y / camera.zoom) * scale, (viewW / camera.zoom) * scale, (viewH / camera.zoom) * scale);
-  ctx.restore();
+  ctx.strokeStyle = t.accent; ctx.lineWidth = 1.1; ctx.strokeRect(ox + (-camera.x / camera.zoom) * scale, oy + (-camera.y / camera.zoom) * scale, (viewW / camera.zoom) * scale, (viewH / camera.zoom) * scale); ctx.restore();
 }
 
 export function drawRadialPieMenu(ctx: CanvasRenderingContext2D, pie: PieMenuState, theme?: ThemePalette): void {
-  const t = theme ?? getTheme("studio-slate").palette;
-  const wedges: ReadonlyArray<[ShadingLens, string, number, number]> = [["schematic", "Schematic", 0, -64], ["margin", "Margin", 82, 0], ["provenance", "Provenance", 0, 64], ["time", "Time / Axis", -82, 0]];
-  ctx.save();
-  ctx.beginPath(); ctx.arc(pie.screenX, pie.screenY, 18, 0, Math.PI * 2);
-  ctx.fillStyle = t.cardBg; ctx.fill(); ctx.strokeStyle = t.cardBorder; ctx.lineWidth = 1.1; ctx.stroke();
-  ctx.font = FONT_SANS;
-  for (const [lens, label, dx, dy] of wedges) {
-    const cx = pie.screenX + dx, cy = pie.screenY + dy, active = pie.hovered === lens;
-    drawPill(ctx, cx - 46, cy - 14, 92, 28, 14, active ? t.accent : t.cardBg, active ? t.accent : t.cardBorder, 1.2);
-    ctx.fillStyle = active ? t.cardBg : t.ink;
-    drawAlignedText(ctx, label, cx, cy, "center", "middle");
+  const t = theme ?? getTheme("studio-slate").palette; ctx.save();
+  ctx.beginPath(); ctx.arc(pie.screenX, pie.screenY, 96, 0, Math.PI * 2); ctx.strokeStyle = t.accent; ctx.globalAlpha = 0.22; ctx.lineWidth = 1.2; ctx.setLineDash([4, 4]); ctx.stroke(); ctx.setLineDash([]);
+  ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(pie.screenX, pie.screenY, 18, 0, Math.PI * 2); ctx.fillStyle = t.cardBg; ctx.fill(); ctx.strokeStyle = t.accent; ctx.lineWidth = 1.4; ctx.stroke();
+  ctx.font = FONT_KEYCAP; ctx.fillStyle = t.accent; drawAlignedText(ctx, "Q", pie.screenX, pie.screenY + 0.5, "center", "middle"); ctx.font = FONT_SANS;
+  for (const [id, label, dx, dy] of PIE_WEDGES) {
+    const cx = pie.screenX + dx, cy = pie.screenY + dy, active = pie.hovered === id;
+    if (active) { ctx.save(); ctx.shadowColor = t.accent; ctx.shadowBlur = 14; drawPill(ctx, cx - 50, cy - 14, 100, 28, 14, t.accent, t.accent, 1.4); ctx.restore(); }
+    else drawPill(ctx, cx - 50, cy - 14, 100, 28, 14, t.cardBg, t.cardBorder, 1.1);
+    ctx.fillStyle = active ? t.cardBg : t.ink; drawAlignedText(ctx, label, cx, cy, "center", "middle");
   }
   ctx.restore();
 }

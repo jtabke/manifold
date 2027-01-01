@@ -7,19 +7,15 @@ import { MONO_FAMILY, SANS_FAMILY, drawPill, drawTextPill, roundRect, truncateTo
 
 export interface SubsystemHull { tag: string; label: string; cardIds: string[]; rect: Rect; passing: number; failing: number; }
 
-const sansFont = (w: number, sz: number) => `${w} ${sz.toFixed(1)}px ${SANS_FAMILY}`;
-const monoFont = (w: number, sz: number) => `${w} ${sz.toFixed(1)}px ${MONO_FAMILY}`;
+export const FONT_SANS_FN = (w: number, sz: number) => `${w} ${sz.toFixed(1)}px ${SANS_FAMILY}`, FONT_MONO_FN = (w: number, sz: number) => `${w} ${sz.toFixed(1)}px ${MONO_FAMILY}`;
+const sansFont = FONT_SANS_FN, monoFont = FONT_MONO_FN;
 
 export function drawArrowhead(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, len: number, spread = 0.42): void {
-  ctx.beginPath(); ctx.moveTo(x, y);
-  ctx.lineTo(x - len * Math.cos(angle - spread), y - len * Math.sin(angle - spread));
-  ctx.lineTo(x - len * Math.cos(angle + spread), y - len * Math.sin(angle + spread));
-  ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - len * Math.cos(angle - spread), y - len * Math.sin(angle - spread)); ctx.lineTo(x - len * Math.cos(angle + spread), y - len * Math.sin(angle + spread)); ctx.closePath(); ctx.fill();
 }
 
 export function segmentIntersectsRect(x1: number, y1: number, x2: number, y2: number, rx: number, ry: number, rw: number, rh: number): boolean {
-  let t0 = 0, t1 = 1;
-  const dx = x2 - x1, dy = y2 - y1;
+  let t0 = 0, t1 = 1; const dx = x2 - x1, dy = y2 - y1;
   for (const [p, q] of [[-dx, x1 - rx], [dx, rx + rw - x1], [-dy, y1 - ry], [dy, ry + rh - y1]]) {
     if (Math.abs(p) < 1e-9) { if (q < 0) return false; }
     else { const t = q / p; if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; } }
@@ -37,10 +33,7 @@ export function drawRoundedPolyline(ctx: CanvasRenderingContext2D, pts: Point2D[
   ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
 }
 
-export function computeSubsystemHulls(
-  doc: Document, snap: EvaluatedSnapshot, cardPlots: Map<string, CardPlotData>,
-  heightOf: (card: Card, ce: CardEval | undefined, hasPlot: boolean) => number,
-): SubsystemHull[] {
+export function computeSubsystemHulls(doc: Document, snap: EvaluatedSnapshot, cardPlots: Map<string, CardPlotData>, heightOf: (card: Card, ce: CardEval | undefined, hasPlot: boolean) => number): SubsystemHull[] {
   const byTag = new Map<string, Card[]>();
   for (const card of Object.values(doc.cards)) if (card.tags[0]) (byTag.get(card.tags[0]) ?? byTag.set(card.tags[0], []).get(card.tags[0])!).push(card);
   const hulls: SubsystemHull[] = [];
@@ -49,8 +42,7 @@ export function computeSubsystemHulls(
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, passing = 0, failing = 0;
     for (const c of cards) {
       const ch = heightOf(c, snap.cards[c.id], cardPlots.has(c.id));
-      minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y);
-      maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + ch);
+      minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + ch);
       for (const g of snap.cards[c.id]?.gates ?? []) if (g.pass) passing++; else failing++;
     }
     hulls.push({ tag, label: tag.toUpperCase(), cardIds: cards.map((c) => c.id), passing, failing, rect: { x: minX - 28, y: minY - 26, width: maxX - minX + 56, height: maxY - minY + 52 } });
@@ -58,24 +50,15 @@ export function computeSubsystemHulls(
   return hulls;
 }
 
-/** Pick hero KPI: prioritize gated own symbol, then derived non-inbound, skipping boundSymbols unless none exist. */
 export function pickPrimarySymbol(card: Card, ce: CardEval | undefined): [string, SymbolEval] | undefined {
   if (!ce) return undefined;
-  const entries = Object.entries(ce.symbols);
-  if (!entries.length) return undefined;
-  const bound = new Set(ce.boundSymbols), own = entries.filter(([k]) => !bound.has(k));
-  const pool = own.length ? own : entries, poolMap = new Map(pool);
+  const entries = Object.entries(ce.symbols); if (!entries.length) return undefined;
+  const bound = new Set(ce.boundSymbols), own = entries.filter(([k]) => !bound.has(k)), pool = own.length ? own : entries, poolMap = new Map(pool);
   for (const g of [...ce.gates.filter((x) => !x.pass), ...ce.gates.filter((x) => x.pass)]) {
-    for (const m of splitInlineComment(g.raw)[0].matchAll(/\b([A-Za-z_][A-Za-z_0-9]*)\b/g)) {
-      const se = poolMap.get(m[1]); if (se) return [m[1], se];
-    }
+    for (const m of splitInlineComment(g.raw)[0].matchAll(/\b([A-Za-z_][A-Za-z_0-9]*)\b/g)) { const se = poolMap.get(m[1]); if (se) return [m[1], se]; }
   }
-  const tab = activeTabOf(card, ce);
-  let derived: [string, SymbolEval] | undefined;
-  for (const line of tab?.lines ?? []) {
-    const sym = parseAssignSym(line);
-    if (sym && poolMap.has(sym) && !parseScrubLiteral(line)) derived = [sym, poolMap.get(sym)!];
-  }
+  const tab = activeTabOf(card, ce); let derived: [string, SymbolEval] | undefined;
+  for (const line of tab?.lines ?? []) { const sym = parseAssignSym(line); if (sym && poolMap.has(sym) && !parseScrubLiteral(line)) derived = [sym, poolMap.get(sym)!]; }
   return derived ?? pool[0];
 }
 
