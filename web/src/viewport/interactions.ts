@@ -405,8 +405,24 @@ export function initInteractions(state: AppState, hud: HudController): void {
         }
       }
       cands.sort((a, b) => Number(b.exact) - Number(a.exact) || a.cardName.localeCompare(b.cardName) || a.symbol.localeCompare(b.symbol));
+      const bySym = new Map<string, typeof cands>();
+      for (const cand of cands) (bySym.get(cand.symbol) ?? bySym.set(cand.symbol, []).get(cand.symbol)!).push(cand);
+      const busGroups = Array.from(bySym.entries()).filter(([, list]) => list.length >= 2).sort((a, b) => b[1].length - a[1].length).slice(0, 3);
       const entries: ContextMenuEntry[] = [
         { kind: "header", text: "WIRE INPUT · ", sym: targetSym },
+        ...busGroups.map(([sym, list]) => ({
+          kind: "item" as const,
+          label: `Wire All ${sym} (${list.length} cards → Bus Sum)`,
+          onClick: () => {
+            const curMeta = state.doc.cards[targetCardId]?.model?.symbols[targetSym] ?? { scaleBy: "none" as const, lock: "tunable" as const };
+            state.commit([
+              { op: "setSymbolMeta", cardId: targetCardId, symbol: targetSym, meta: { ...curMeta, busOp: "sum" } },
+              ...list.map((cand) => ({ op: "addLink" as const, link: { id: "", kind: { type: "flow" as const }, muted: false, waypoints: [], from: { anchor: "symbol" as const, cardId: cand.cardId, symbol: cand.symbol }, to: { anchor: "symbol" as const, cardId: targetCardId, symbol: targetSym } } })),
+            ], `Bus-wire ${list.length}× ${sym} → ${targetSym}`);
+            state.showToast(`Wired ${list.length}× ${sym} into ${targetSym} (Bus Sum)`);
+          },
+        })),
+        ...(busGroups.length ? ["sep" as const] : []),
         ...(cands.length ? cands.slice(0, 12).map((cand) => ({
           kind: "item" as const,
           label: `${cand.cardName.split(" ").slice(0, 2).join(" ")} · ${cand.symbol}`,

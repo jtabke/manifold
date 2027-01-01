@@ -180,14 +180,44 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     };
     goalBar.append(goalPills, btnOpt); body.appendChild(goalBar);
     const cards = Object.values(state.doc.cards).filter((c) => c.model && !c.muted && c.visual?.type !== "view");
+    // Compact Derived Outputs & Goals section so users can tag ↓/↑ on outputs right inside Trade
+    const outRows: Array<{ cardId: string; cardName: string; sym: string; fmt: string; opt: "minimize" | "maximize" | null }> = [];
+    for (const c of cards) {
+      const ce = state.snap.cards[c.id], tab = activeTabOf(c, ce); if (!ce || !tab) continue;
+      const litSyms = new Set(tab.lines.map((l) => parseScrubLiteral(l)?.sym).filter(Boolean)), bound = new Set(ce.boundSymbols);
+      for (const [sym, se] of Object.entries(ce.symbols)) {
+        if (se.error || bound.has(sym) || litSyms.has(sym) || (se.value.kind !== "scalar" && se.value.kind !== "ensemble")) continue;
+        outRows.push({ cardId: c.id, cardName: c.name, sym, fmt: se.formatted, opt: c.model!.symbols[sym]?.optimize ?? null });
+      }
+    }
+    if (outRows.length) {
+      const oGrp = el("div", "ws-knob-group");
+      oGrp.appendChild(el("div", "ws-knob-hdr", "Outputs & Goals"));
+      for (const o of outRows.slice(0, 8)) {
+        const top = el("div", "ws-knob-top");
+        const optBtn = el("button", `ws-opt-btn${o.opt ? " active" : ""}`, o.opt === "minimize" ? "↓" : o.opt === "maximize" ? "↑" : "·");
+        optBtn.title = `Tag ${o.sym} as trade-off goal (↓ Min / ↑ Max / none)`;
+        optBtn.onclick = () => { const m = state.doc.cards[o.cardId]?.model?.symbols[o.sym] ?? { scaleBy: "none" as const, lock: "tunable" as const }; const next = o.opt === null ? "minimize" : o.opt === "minimize" ? "maximize" : null; state.commit([{ op: "setSymbolMeta", cardId: o.cardId, symbol: o.sym, meta: { ...m, optimize: next } }], `Set ${o.sym} goal → ${next ?? "none"}`); };
+        top.append(el("code", "ws-knob-sym", o.sym), el("span", "ws-knob-val", o.fmt), optBtn);
+        oGrp.appendChild(top);
+      }
+      body.appendChild(oGrp);
+    }
     let total = 0;
     for (const card of cards) {
       const ce = state.snap.cards[card.id], tab = activeTabOf(card, ce);
       if (!tab) continue;
       const rows = tab.lines.map((line, lineIndex) => ({ line, lineIndex, lit: parseScrubLiteral(line) })).filter((r) => Boolean(r.lit));
       if (!rows.length) continue;
-      const grp = el("div", "ws-knob-group");
-      grp.appendChild(el("div", "ws-knob-hdr", card.name));
+      const grp = el("div", "ws-knob-group"), hdrRow = el("div", "ws-knob-top");
+      hdrRow.appendChild(el("div", "ws-knob-hdr", card.name));
+      if (card.count > 1) {
+        const mWrap = el("div", "pill-row"), bDn = el("button", "ws-opt-btn", "−"), bUp = el("button", "ws-opt-btn", "+");
+        bDn.onclick = () => { if (card.count > 1) state.commit([{ op: "setCount", cardId: card.id, count: card.count - 1 }], `Count ${card.name} → ${card.count - 1}×`); };
+        bUp.onclick = () => state.commit([{ op: "setCount", cardId: card.id, count: card.count + 1 }], `Count ${card.name} → ${card.count + 1}×`);
+        mWrap.append(bDn, el("span", "ws-knob-val", `${card.count}×`), bUp); hdrRow.appendChild(mWrap);
+      }
+      grp.appendChild(hdrRow);
       for (const { line, lineIndex, lit } of rows) {
         if (!lit) continue; total++;
         const meta = card.model!.symbols[lit.sym], isSacred = meta?.lock === "sacred";

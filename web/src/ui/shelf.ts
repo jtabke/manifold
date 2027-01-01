@@ -14,8 +14,10 @@ export interface PhysicsBlock {
 }
 
 export const PHYSICS_BLOCKS: readonly PhysicsBlock[] = [
+  { id: "mission", name: "Mission & Gates", tag: "mission", desc: "Requirements · actual >= target", lines: ["target = 100", "actual = 115", "ratio = actual / target", "actual >= target"] },
   { id: "source", name: "Source / Supply", tag: "source", desc: "Capacity × efficiency → P_out", lines: ["capacity = 100 ± 5 W", "eta = 0.88", "P_out = capacity * eta"] },
   { id: "balance", name: "Load & Gate", tag: "load", desc: "Demand check · P_out >= demand", lines: ["demand = 75 W", "headroom = P_out - demand", "P_out >= demand"] },
+  { id: "bus", name: "Bus / Rollup Sum", tag: "bus", desc: "Multi-source sum <= budget limit", lines: ["limit = 55 lb", "total = bus_in", "total <= limit"] },
   { id: "storage", name: "Energy Storage", tag: "storage", desc: "Capacity / draw → runtime gate", lines: ["E_cap = 500 Wh", "P_draw = 120 W", "t_run = E_cap / P_draw", "t_run >= 3 hr"] },
   { id: "thermal", name: "Thermal Path", tag: "thermal", desc: "P_loss × R_th + T_amb <= T_max", lines: ["P_loss = 25 W", "R_th = 2.4 K/W", "T_amb = 25 degC", "T_j = T_amb + P_loss * R_th", "T_j <= 105 degC"] },
   { id: "structure", name: "Structural Margin", tag: "structure", desc: "Force / area <= allowable stress", lines: ["F_load = 1200 N", "area = 80 mm^2", "sigma = F_load / area", "sigma <= 25 MPa"] },
@@ -43,7 +45,10 @@ export function spawnPhysicsBlock(state: AppState, hud: HudController, block: Ph
     }
   }
   const id = state.commit(cmds, `Add ${block.name}`).aliases["blk"] ?? null;
-  if (id) { state.selectCard(id); hud.renderHud(); }
+  if (id) {
+    if (block.id === "bus") state.commit([{ op: "setSymbolMeta", cardId: id, symbol: "bus_in", meta: { scaleBy: "none", lock: "tunable", busOp: "sum" } }], "Configure bus sum");
+    state.expandedMathCards.add(id); state.selectCard(id); hud.renderHud();
+  }
   playGameTone("pass");
   state.showToast(wired ? `Added ${block.name} (auto-wired ${wired} signal${wired > 1 ? "s" : ""})` : `Added ${block.name}`);
   return id;

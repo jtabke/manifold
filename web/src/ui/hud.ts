@@ -18,6 +18,7 @@ export interface HudController {
   positionSelectionBar: () => void; duplicateSelectedCards: () => void;
   openTransientInput: (rect: Rect, initialValue: string, onCommit: (val: string) => void, opts?: InputOpts) => void;
   openEquationFlow: (cardId: string, tabId: string, lineIndex: number | "new") => void;
+  openBlockEditor: (cardId: string) => void;
   startNewCardFlow: (cardId: string) => void;
   openCsvEditor: (cardId: string) => void; openPalette: () => void; jumpToFirstError: () => void;
 }
@@ -420,11 +421,34 @@ export function initHud(state: AppState): HudController {
 
   function startNewCardFlow(cardId: string): void {
     const nc = state.doc.cards[cardId]; if (!nc) return;
+    state.expandedMathCards.add(cardId);
     state.selectCard(cardId);
     const titleRect: Rect = { x: nc.bounds.x + 8, y: nc.bounds.y + 5, width: Math.max(180, nc.bounds.width - 24), height: 24 };
     const commitName = (val: string) => { const name = val.trim(); if (name && name !== nc.name) state.commit([{ op: "updateCard", cardId, patch: { name } }], `Name card ${name}`); };
     const goEq = (val: string) => { commitName(val); const tab = activeTabOf(state.doc.cards[cardId]); if (tab) openEquationFlow(cardId, tab.id, 0); };
     openTransientInput(titleRect, nc.name, commitName, { placeholder: "Card name (Enter → equations)", onEnterNext: goEq, onTabCommit: goEq });
+  }
+
+  function openBlockEditor(cardId: string): void {
+    const card = state.doc.cards[cardId], tab = activeTabOf(card, state.snap.cards[cardId]);
+    if (!card || !tab) return;
+    document.getElementById("block-editor-popover")?.remove();
+    const pop = el("div", "popover csv-popover"); pop.id = "block-editor-popover";
+    const pos = state.worldToScreen(card.bounds.x + card.bounds.width + 10, card.bounds.y);
+    Object.assign(pop.style, { left: `${Math.max(12, Math.min(pos.x, window.innerWidth - 360))}px`, top: `${Math.max(54, Math.min(pos.y, window.innerHeight - 290))}px` });
+    const ta = el("textarea", "csv-textarea"); ta.spellcheck = false; ta.value = tab.lines.join("\n");
+    const close = () => pop.remove();
+    const save = () => {
+      const lines = ta.value.split(/\r?\n/).map((l) => l.trim().replaceAll("+-", "±")).filter(Boolean);
+      state.commit([{ op: "patchTabLines", cardId, tabId: tab.id, lines }], `Edit equations on ${card.name}`);
+      state.expandedMathCards.add(cardId); close();
+    };
+    ta.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } };
+    const head = el("div", "csv-head"); head.append(el("span", "csv-title", `Equations · ${card.name}`), el("span", "csv-count", tab.name));
+    const acts = el("div", "csv-actions"), bCan = el("button", "hud-btn", "Cancel"), bSav = el("button", "hud-btn primary-btn", "Save (⌘↵)");
+    bCan.onclick = close; bSav.onclick = save; acts.append(bCan, bSav);
+    pop.append(head, el("div", "csv-hint", "Paste or edit multi-line physics · +- auto-converts to ±"), ta, acts);
+    document.body.appendChild(pop); ta.focus();
   }
 
   function openCsvEditor(cardId: string): void {
@@ -614,8 +638,14 @@ export function initHud(state: AppState): HudController {
       });
     };
     renderRows();
-    const foot = el("div", "csv-actions"), btnAdd = el("button", "hud-btn", "+ Step"), btnCreate = el("button", "hud-btn primary-btn", "Create");
+    const foot = el("div", "csv-actions"), btnAdd = el("button", "hud-btn", "+ Step"), btnNewPhase = el("button", "hud-btn", "+ New Phase"), btnCreate = el("button", "hud-btn primary-btn", "Create");
     btnAdd.onclick = () => { steps.push({ caseId: overlays[0].id, dur: "1h" }); renderRows(); };
+    btnNewPhase.onclick = () => {
+      const pid = uniqueCaseId(state.doc, "phase"), pname = `Phase ${overlays.length + 1}`;
+      state.commit([{ op: "upsertCase", case: makeCase(pid, pname) }], `Add phase ${pname}`);
+      const nc = state.doc.cases.find((c) => c.id === pid);
+      if (nc) { overlays.push(nc); steps.push({ caseId: nc.id, dur: "5m" }); renderRows(); }
+    };
     btnCreate.onclick = () => {
       const id = uniqueCaseId(state.doc, "seq"), name = nameIn.value.trim() || `Sequence ${id.slice(4)}`;
       const seqSteps = steps.map((s) => ({ caseId: s.caseId, durationS: parseDurS(s.dur), label: overlays.find((c) => c.id === s.caseId)?.name ?? null }));
@@ -623,7 +653,7 @@ export function initHud(state: AppState): HudController {
       state.commit([{ op: "upsertCase", case: { ...makeCase(id, name), kind: { kind: "sequence", steps: seqSteps } } }, { op: "setActiveCases", caseIds: [id] }], `Create Sequence ${name}`);
       state.showToast(`Created Sequence: ${name}`);
     };
-    foot.append(btnAdd, btnCreate); wrap.append(nameIn, rowsEl, foot);
+    foot.append(btnAdd, btnNewPhase, btnCreate); wrap.append(nameIn, rowsEl, foot);
     casePopover.appendChild(wrap); casePopover.classList.remove("hidden"); nameIn.focus(); nameIn.select();
   }
 
@@ -724,7 +754,7 @@ export function initHud(state: AppState): HudController {
       const card = cards[0], hasModel = Boolean(card.model);
       $("sel-promote").classList.toggle("hidden", !(card.visual?.type === "sketch" && !hasModel));
       $("sel-crop").classList.toggle("hidden", card.visual?.type !== "media");
-      for (const id of ["sel-add-line", "sel-add-tab", "sel-inspect", "sel-plot"]) $(id).classList.toggle("hidden", !hasModel);
+      for (const id of ["sel-add-line", "sel-edit-block", "sel-add-tab", "sel-inspect", "sel-plot"]) $(id).classList.toggle("hidden", !hasModel);
     }
     let minX = Infinity, maxX = -Infinity, minY = Infinity;
     for (const c of cards) { minX = Math.min(minX, c.bounds.x); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); minY = Math.min(minY, c.bounds.y); }
@@ -822,7 +852,9 @@ export function initHud(state: AppState): HudController {
   }
   $("btn-cmd").onclick = $("empty-new-card").onclick = openPalette;
   for (const [id, fn] of [
-    ["btn-new", () => resetWorkspace(`blank-${Date.now()}`, undefined, "Blank canvas ready — press Shift+A to add a Card")],
+    ["btn-new", () => { void resetWorkspace(`blank-${Date.now()}`, undefined, "Blank canvas ready — pick or drag a block from the Shelf"); }],
+    ["empty-open-shelf", () => openWorkspaceView("shelf")],
+    ["btn-add-seq", () => { state.closeAllPopovers(); openSequenceBuilder(); }],
     ["btn-drone", () => resetWorkspace("evtol-quadrotor", seedDroneEvtol)],
     ["btn-demo", () => resetWorkspace("lunar-south-pole", seedLunarBase)],
     ["btn-outpost", () => resetWorkspace("lunar-outpost-22", seedFullOutpost)],
@@ -940,6 +972,7 @@ export function initHud(state: AppState): HudController {
   $("sel-group").onclick = () => state.groupSelectionIntoChip();
   $("sel-crop").onclick = () => { const card = selectedCardsOf(state)[0]; if (card?.visual?.type === "media") { state.cropCardId = card.id; state.closeAllPopovers(); state.showToast("Drag a crop box on the image · Esc to cancel", 3200); state.scheduleDraw(); } };
   $("sel-add-line").onclick = () => { const card = selectedCardsOf(state)[0], tab = activeTabOf(card); if (card && tab) openEquationFlow(card.id, tab.id, "new"); };
+  $("sel-edit-block").onclick = () => { const [id] = state.selectedCardIds; if (id) openBlockEditor(id); };
   $("sel-add-tab").onclick = () => { const [id] = state.selectedCardIds; if (id) addCardTab(state, id); };
   $("sel-plot").onclick = () => { const [id] = state.selectedCardIds; if (id) state.toggleCardPlot(id); };
   $("sel-mute").onclick = $("sel-multi-mute").onclick = () => { if (state.selectedCardIds.size) muteCards(state, Array.from(state.selectedCardIds)); };
@@ -948,6 +981,6 @@ export function initHud(state: AppState): HudController {
   for (const [id, m] of [["sel-align-left", "left"], ["sel-align-top", "top"], ["sel-dist-h", "distH"], ["sel-dist-v", "distV"]] as const) $(id).onclick = () => alignSelectedCards(m);
 
   const jumpToFirstError = () => { const first = activeErrors[0]; if (!first) return; if (first.cardId && state.doc.cards[first.cardId]) state.selectCard(first.cardId, true); state.showToast(first.message, 4000); };
-  const controller: HudController = { renderHud, renderOutliner, positionSelectionBar, duplicateSelectedCards, openTransientInput, openEquationFlow, startNewCardFlow, openCsvEditor, openPalette, jumpToFirstError };
+  const controller: HudController = { renderHud, renderOutliner, positionSelectionBar, duplicateSelectedCards, openTransientInput, openEquationFlow, openBlockEditor, startNewCardFlow, openCsvEditor, openPalette, jumpToFirstError };
   return controller;
 }
