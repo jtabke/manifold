@@ -378,6 +378,18 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     (effId === ep.cardId && ep.anchor === "symbol" && ep.symbol && portAnchors.get(card.id)?.[side].get(ep.symbol))
     || { x: card.bounds.x + (side === "out" ? card.bounds.width : 0), y: card.bounds.y + getCardHeight(card) * 0.5 };
 
+  // Group multi-source busOp:"sum" links (e.g. 3 mass -> m_total) into a visible Σ junction
+  const sumGroups = new Map<string, { toCard: Card; toSym: string; end: Point2D; count: number; drawn: boolean }>();
+  for (const l of Object.values(doc.links)) {
+    if (l.muted || l.kind.type !== "flow" || l.to.anchor !== "symbol") continue;
+    const fId = collapsedAncestorOf.get(l.from.cardId) ?? l.from.cardId, tId = collapsedAncestorOf.get(l.to.cardId) ?? l.to.cardId;
+    if (hiddenCards.has(fId) || hiddenCards.has(tId)) continue;
+    const tc = doc.cards[tId]; if (!tc?.model || tc.model.symbols[l.to.symbol]?.busOp !== "sum") continue;
+    const key = `${tId}:${l.to.symbol}`;
+    const cur = sumGroups.get(key) ?? { toCard: tc, toSym: l.to.symbol, end: portOrEdge(tc, tId, l.to, "in"), count: 0, drawn: false };
+    cur.count++; sumGroups.set(key, cur);
+  }
+
   let laneCounter = 0;
   for (const link of Object.values(doc.links)) {
     const effFromId = collapsedAncestorOf.get(link.from.cardId) ?? link.from.cardId, effToId = collapsedAncestorOf.get(link.to.cardId) ?? link.to.cardId;
@@ -389,7 +401,11 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
 
     const fromTag = fromCard.tags[0] ?? null, toTag = toCard.tags[0] ?? null;
     const isCrossSubsystem = Boolean(hulls.length >= 2 && fromTag && toTag && fromTag !== toTag);
-    const start = portOrEdge(fromCard, effFromId, link.from, "out"), end = portOrEdge(toCard, effToId, link.to, "in");
+    const start = portOrEdge(fromCard, effFromId, link.from, "out"), rawEnd = portOrEdge(toCard, effToId, link.to, "in");
+    const sumKey = link.kind.type === "flow" && link.to.anchor === "symbol" ? `${effToId}:${link.to.symbol}` : "";
+    const sumGrp = sumKey ? sumGroups.get(sumKey) : undefined;
+    const useSumHub = Boolean(sumGrp && sumGrp.count >= 2 && rawEnd.x - start.x > 156);
+    const end = useSumHub ? { x: rawEnd.x - 134, y: rawEnd.y } : rawEnd;
     const le = linkEvalMap.get(link.id), isLinkSelected = state.selectedLinkId === link.id;
     const inFocus = (id: string) => id === focusId || upstreamSet.has(id) || downstreamSet.has(id);
     const isUpLink = focusId !== null && (toCard.id === focusId || upstreamSet.has(toCard.id)) && upstreamSet.has(fromCard.id);
@@ -402,16 +418,17 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
 
     ctx.save();
     const isProvenance = link.kind.type === "provenance", isStale = isProvenance && staleLinkIds.has(link.id);
-    const baseAlpha = lod === 1 && !isHighlighted ? (isCrossSubsystem ? 0.34 : 0.2) : isStale ? 0.92 : isProvenance ? 0.6 : 0.92;
+    const baseAlpha = lod === 1 && !isHighlighted ? (isCrossSubsystem ? 0.34 : 0.2) : isStale ? 0.92 : isProvenance ? 0.6 : 0.88;
     ctx.globalAlpha = dimByFocus || dimByTag ? 0.1 : link.muted ? 0.25 : isHover1Hop ? 0.98 : (hoverId !== null && !isHighlighted) ? 0.28 : baseAlpha;
     const isErr = Boolean(le && ERR_LINK_STATUS.has(le.status));
+    const subCol = !isProvenance && fromCard.tags.length ? subsystemAccent(fromCard.tags) : theme.linkDefault;
     const stroke = isLinkSelected ? theme.ink : isErr ? theme.failFg : isStale ? theme.amberFg : isUpLink ? theme.amberFg
-      : isDownLink ? theme.accent : isHover1Hop ? (toCard.id === hoverId ? theme.amberFg : theme.accent) : isProvenance ? theme.inkSubtle : theme.linkDefault;
+      : isDownLink ? theme.accent : isHover1Hop ? (toCard.id === hoverId ? theme.amberFg : subCol) : isProvenance ? theme.inkSubtle : subCol;
 
     ctx.strokeStyle = stroke;
     const fm = flowMag.get(link.id), fUnit = link.from.anchor === "symbol" ? ((snap.cards[link.from.cardId]?.symbols[link.from.symbol]?.value as { unit?: string } | undefined)?.unit ?? "") : "";
     const fMax = unitMaxMag.get(fUnit) ?? 0;
-    const flowW = !isProvenance && fm !== undefined && fMax > 0 ? 1.0 + 1.9 * Math.sqrt(Math.min(1, fm / fMax)) : 1.3;
+    const flowW = !isProvenance && fm !== undefined && fMax > 0 ? 1.15 + 1.45 * Math.sqrt(Math.min(1, fm / fMax)) : 1.3;
     const screenW = isLinkSelected ? Math.max(2.6, flowW + 0.6) : isHover1Hop ? Math.max(2.1, flowW + 0.5) : isHighlighted ? Math.max(1.9, flowW + 0.3) : isProvenance ? 1.15 : flowW;
     ctx.lineWidth = lod === 0 ? screenW : screenW / camera.zoom;
     if (link.muted) ctx.setLineDash([5, 4]); else if (isProvenance) ctx.setLineDash([4, 4]);
@@ -432,40 +449,60 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(end.x, end.y); ctx.stroke();
       midpoint = { x: (start.x + end.x) * 0.5, y: start.y };
     } else {
-      const gap = end.x - start.x, laneShift = ((laneCounter++ % 5) - 2) * 7;
-      const busX = Math.max(start.x + 16, Math.min(end.x - 18, (gap >= 100 ? start.x + Math.min(gap * 0.36, 46) : (start.x + end.x) * 0.5) + laneShift));
-      drawRoundedPolyline(ctx, [start, { x: busX, y: start.y }, { x: busX, y: end.y }, end], 7);
+      const gap = end.x - start.x, slot = (laneCounter++ % 6) / 5;
+      const busX = Math.max(start.x + 18, Math.min(end.x - 24, start.x + (useSumHub ? gap * (0.35 + slot * 0.35) : gap * (0.14 + slot * 0.24))));
+      drawRoundedPolyline(ctx, [start, { x: busX, y: start.y }, { x: busX, y: end.y }, end], 8);
       ctx.stroke(); midpoint = { x: busX, y: (start.y + end.y) * 0.5 };
     }
 
     const shouldPulse = !isProvenance && !link.muted && !dimByFocus && !dimByTag && (fm === undefined || fm > 1e-9);
-    if (shouldPulse) drawSignalPulse(ctx, isErr ? theme.failFg : isUpLink || (hoverId && toCard.id === hoverId) ? theme.amberFg : theme.accent, theme.ink, lod, camera.zoom, state.nowMs ?? 0);
+    if (shouldPulse) drawSignalPulse(ctx, isErr ? theme.failFg : isUpLink || (hoverId && toCard.id === hoverId) ? theme.amberFg : stroke, theme.ink, lod, camera.zoom, state.nowMs ?? 0);
     ctx.setLineDash([]);
 
     if (lod === 0 || isHighlighted || (lod === 1 && isCrossSubsystem)) {
       const s = lod === 0 ? 1 : 1 / camera.zoom;
-      if (shouldPulse) { ctx.save(); ctx.globalAlpha = 0.45; ctx.strokeStyle = stroke; ctx.lineWidth = s; ctx.beginPath(); ctx.arc(start.x, start.y, 4.4 * s, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
-      ctx.fillStyle = stroke; ctx.beginPath(); ctx.arc(start.x, start.y, 2.6 * s, 0, Math.PI * 2); ctx.fill();
-      drawArrowhead(ctx, end.x, end.y, 0, 6.8 * s, 0.45);
+      ctx.fillStyle = stroke; ctx.beginPath(); ctx.arc(start.x, start.y, 2.8 * s, 0, Math.PI * 2); ctx.fill();
+      if (!useSumHub) drawArrowhead(ctx, end.x, end.y, 0, 6.8 * s, 0.45);
     }
 
-    if (isLinkSelected || isHighlighted || isHover1Hop || isErr || isStale) {
+    if (useSumHub && sumGrp && !sumGrp.drawn) {
+      sumGrp.drawn = true;
+      ctx.save(); ctx.globalAlpha = 0.94; ctx.strokeStyle = theme.accent; ctx.lineWidth = 2.0;
+      ctx.beginPath(); ctx.moveTo(end.x, end.y); ctx.lineTo(rawEnd.x, rawEnd.y); ctx.stroke();
+      drawArrowhead(ctx, rawEnd.x, rawEnd.y, 0, 6.8, 0.45);
+      // Σ junction badge
+      ctx.fillStyle = theme.cardBg; ctx.strokeStyle = theme.accent; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(end.x, end.y, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.font = FONT_MONO_BOLD; ctx.fillStyle = theme.accent; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("Σ", end.x, end.y + 0.5); ctx.textAlign = "left";
+      const sumFmt = snap.cards[sumGrp.toCard.id]?.symbols[sumGrp.toSym]?.formatted;
+      const sumLbl = sumFmt ? `${sumGrp.toSym} ${compactValueText(sumFmt).split("±")[0].trim()}` : sumGrp.toSym;
+      ctx.font = FONT_LINK_PILL; const sw = ctx.measureText(sumLbl).width + 10, sh = 15, sx = end.x + (rawEnd.x - end.x - sw) / 2, sy = end.y - sh / 2;
+      placedPills.push({ x: sx, y: sy, width: sw, height: sh });
+      deferredPills.push({ px: sx, py: sy, pw: sw, ph: sh, label: sumLbl, alpha: 0.96, bg: theme.linkPillBg, border: theme.accent, fg: theme.ink });
+      ctx.restore();
+    }
+
+    const showQuietPill = lod === 0 && !isProvenance && !link.muted && !useSumHub && !state.hideSharedRefs && end.x - start.x >= 96;
+    if (isLinkSelected || isHighlighted || isHover1Hop || isErr || isStale || showQuietPill) {
       const errLbl = le?.status === "cycle" ? "! CYCLE" : le?.status === "unit-mismatch" ? "! UNIT" : le?.status === "missing-source" ? "! MISSING"
         : le?.message ? `! ${le.message.slice(0, 18)}${le.message.length > 18 ? "…" : ""}` : "! ERR";
-      const label = isStale ? "! STALE" : isErr ? errLbl : le?.formatted && le.formatted !== "—" ? compactValueText(le.formatted) : "·";
+      const symName = link.from.anchor === "symbol" ? link.from.symbol : "";
+      const valShort = le?.formatted && le.formatted !== "—" ? compactValueText(le.formatted).split("±")[0].trim() : "";
+      const label = isStale ? "! STALE" : isErr ? errLbl : symName && valShort ? `${symName} ${valShort}` : valShort || symName || "·";
       ctx.font = FONT_LINK_PILL;
       const pw = Math.max(22, ctx.measureText(label).width + 10), ph = 15;
       const anchorNearInput = !isProvenance && !isStale && end.x - start.x >= pw + 28;
       const px = anchorNearInput ? end.x - pw - 13 : midpoint.x - pw / 2;
       let py = anchorNearInput ? end.y - ph / 2 : midpoint.y - ph / 2;
       const overlaps = (rx: number, ry: number) => placedPills.some((p) => rx < p.x + p.width + 2 && rx + pw + 2 > p.x && ry < p.y + p.height + 2 && ry + ph + 2 > p.y);
-      for (let step = 1; step <= 4 && overlaps(px, py); step++) {
+      for (let step = 1; step <= 5 && overlaps(px, py); step++) {
         const up = py - step * (ph + 3), dn = py + step * (ph + 3);
         if (!overlaps(px, up)) { py = up; break; } if (!overlaps(px, dn)) { py = dn; break; }
       }
       placedPills.push({ x: px, y: py, width: pw, height: ph });
       deferredPills.push({
-        px, py, pw, ph, label, alpha: ctx.globalAlpha,
+        px, py, pw, ph, label, alpha: showQuietPill && !isHighlighted && !isHover1Hop ? 0.88 : ctx.globalAlpha,
         bg: isLinkSelected ? theme.ink : isErr ? theme.failBg : isStale ? theme.amberBg : theme.linkPillBg,
         border: isLinkSelected ? theme.ink : isStale ? theme.amberFg : stroke,
         fg: isLinkSelected ? theme.cardBg : isErr ? theme.failFg : isStale ? theme.amberFg : theme.ink,
@@ -606,16 +643,40 @@ function computeCardPortAnchors(card: Card, ce: CardEval | undefined, visualMode
   const definedSyms = new Set(tab.lines.map(parseAssignSym).filter((s): s is string => Boolean(s)));
   const freeRhs = extractFreeRhsVars(tab.lines, definedSyms), gateLines = new Set(ce?.gates.map((g) => g.lineIndex) ?? []);
   const midY = card.bounds.y + 40 + (card.model.tabs.length > 1 ? 24 : 0) + 24;
+  // Pass 1: record visible row Ys and symbol->consumer-line graph so hidden Visual-mode inputs route to their target gate/row
+  const visYOfLine = new Map<number, number>(), symToLines = new Map<string, number[]>();
+  const lineSyms = tab.lines.map((l) => l.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []);
+  let scanY = curY;
+  for (let i = 0; i < tab.lines.length; i++) {
+    const line = tab.lines[i], sym = parseAssignSym(line);
+    const isVis = !inst || gateLines.has(i) || (Boolean(parseScrubLiteral(line)) && !(sym && card.model.symbols[sym]?.lock === "sacred"));
+    if (isVis) { visYOfLine.set(i, scanY + 9); scanY += 25 + (gateLines.has(i) ? 10 : 0) + (lineErrorOf(ce, line, i) ? 18 : 0); }
+    for (const id of lineSyms[i]) if (id !== sym) (symToLines.get(id) ?? symToLines.set(id, []).get(id)!).push(i);
+  }
+  const targetVisY = (startSym: string): number => {
+    const q = [startSym], seen = new Set<string>([startSym]);
+    while (q.length) {
+      const s = q.shift()!;
+      for (const li of symToLines.get(s) ?? []) {
+        const vy = visYOfLine.get(li); if (vy !== undefined) return vy;
+        const lhs = parseAssignSym(tab.lines[li]); if (lhs && !seen.has(lhs)) { seen.add(lhs); q.push(lhs); }
+      }
+    }
+    return midY;
+  };
+  const hiddenByY = new Map<number, string[]>();
   for (let i = 0; i < tab.lines.length; i++) {
     const line = tab.lines[i], sym = parseAssignSym(line), frees = freeRhs.get(i) ?? [];
-    const isVis = !inst || gateLines.has(i) || (Boolean(parseScrubLiteral(line)) && !(sym && card.model.symbols[sym]?.lock === "sacred"));
-    const py = isVis ? curY + 9 : midY;
-    if (sym) out.set(sym, { x: card.bounds.x + card.bounds.width, y: py });
-    frees.forEach((fs, k) => { if (!inn.has(fs)) inn.set(fs, { x: card.bounds.x, y: isVis ? (frees.length === 1 ? curY + 9 : curY + 4 + (k / (frees.length - 1)) * 12) : midY }); });
-    if (sym && !inn.has(sym)) inn.set(sym, { x: card.bounds.x, y: py });
-    if (isVis) curY += 25 + (gateLines.has(i) ? 10 : 0) + (lineErrorOf(ce, line, i) ? 18 : 0);
+    const vy = visYOfLine.get(i);
+    if (sym) out.set(sym, { x: card.bounds.x + card.bounds.width, y: vy ?? midY });
+    for (const fs of frees) if (!inn.has(fs)) {
+      if (vy !== undefined) inn.set(fs, { x: card.bounds.x, y: vy });
+      else { const ty = targetVisY(fs); (hiddenByY.get(ty) ?? hiddenByY.set(ty, []).get(ty)!).push(fs); }
+    }
+    if (sym && !inn.has(sym)) inn.set(sym, { x: card.bounds.x, y: vy ?? midY });
   }
-  if (!inst) for (const [sym] of extraCardSymbolRows(tab, ce, definedSyms)) { if (!out.has(sym)) out.set(sym, { x: card.bounds.x + card.bounds.width, y: curY + 9 }); curY += 25; }
+  for (const [ty, syms] of hiddenByY) syms.forEach((fs, k) => inn.set(fs, { x: card.bounds.x, y: syms.length === 1 ? ty : ty + (k - (syms.length - 1) / 2) * 10 }));
+  if (!inst) for (const [sym] of extraCardSymbolRows(tab, ce, definedSyms)) { if (!out.has(sym)) out.set(sym, { x: card.bounds.x + card.bounds.width, y: scanY + 9 }); scanY += 25; }
   return { out, in: inn };
 }
 
