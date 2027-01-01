@@ -464,7 +464,7 @@ export function createAppState(
       const cards = ids?.length ? ids.map((id) => state.doc.cards[id]).filter(Boolean) : Object.values(state.doc.cards);
       let target: Camera = { x: 40, y: 30, zoom: 1 };
       if (state.conceptBoardMode && state.doc.cases.length > 1 && cards.length > 0 && !ids?.length) {
-        const sharedRefs = cards.filter((c) => !c.model && c.visual?.type === "sketch"), sysCards = cards.filter((c) => !sharedRefs.includes(c));
+        const sharedRefs = cards.filter((c) => !c.model && c.visual?.type === "sketch" && !state.snap.cards[c.id]?.sketch), sysCards = cards.filter((c) => !sharedRefs.includes(c));
         const { minX, minY, maxX, maxY } = cardsBounds(sysCards.length ? sysCards : cards);
         const bw = Math.max(760, maxX - minX + 80), bh = Math.max(540, maxY - minY + 142), gap = 72;
         const topOff = sharedRefs.length ? Math.max(...sharedRefs.map((c) => c.bounds.height)) + 28 : 0;

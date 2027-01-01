@@ -3,4 +3,4 @@
 /**
  * Human-legible semantic change emitted inside `ProposalDiff` for visual blink-compare review.
  */
-export type SemanticChange = { "kind": "tabSwitched", cardId: string, fromTab: string, toTab: string, } | { "kind": "linesChanged", cardId: string, tabId: string, before: Array<string>, after: Array<string>, } | { "kind": "quantityChanged", cardId: string, symbol: string, before: string | null, after: string | null, } | { "kind": "cardMuted", cardId: string, muted: boolean, };
+export type SemanticChange = { "kind": "tabSwitched", cardId: string, fromTab: string, toTab: string, } | { "kind": "linesChanged", cardId: string, tabId: string, before: Array<string>, after: Array<string>, } | { "kind": "quantityChanged", cardId: string, symbol: string, before: string | null, after: string | null, } | { "kind": "cardMuted", cardId: string, muted: boolean, } | { "kind": "sketchChanged", cardId: string, markCountBefore: number, markCountAfter: number, modifierCountAfter: number, };

@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use manifold_protocol::{
     Card, CaseStatus, Command, CommandBatch, Document, Link, LinkAnchor, LinkKind, ModelLayer,
-    PlaneState, ProposalDiff, Rect, RevId, SemanticChange, Tab, TabFidelity, ViewKind, VisualLayer,
+    PlaneState, ProposalDiff, Rect, RevId, ScalarOrExpr, SemanticChange, SketchMark,
+    SketchModifier, Tab, TabFidelity, ViewKind, VisualLayer,
 };
 use manifold_units::{is_known_unit, parse_unit_expression};
 
@@ -658,7 +659,7 @@ pub fn execute_batch(
                             );
                         }
                     }
-                    // Cascade to VisualLayer::View (FeasibleMap2D / Plot) across all cards
+                    // Cascade to VisualLayer::View & VisualLayer::Sketch across all cards
                     for other_card in doc.cards.values_mut() {
                         rename_symbol_in_view(
                             other_card,
@@ -668,6 +669,9 @@ pub fn execute_batch(
                             &old_scoped,
                             &new_scoped,
                         );
+                        if other_card.id == id {
+                            rename_symbol_in_sketch(other_card, old_sym, new_sym);
+                        }
                     }
                 }
             }
@@ -763,6 +767,69 @@ pub fn execute_batch(
                 }
                 doc.id = trimmed.to_string();
             }
+            Command::PatchSketch {
+                card_id,
+                frame,
+                upsert,
+                remove,
+                modifiers,
+            } => {
+                let id = resolve_alias(card_id, &aliases)?;
+                let card = doc
+                    .cards
+                    .get_mut(&id)
+                    .ok_or_else(|| GraphError::CardNotFound(id.clone()))?;
+                if !matches!(card.visual, Some(VisualLayer::Sketch { .. })) {
+                    card.visual = Some(VisualLayer::Sketch {
+                        marks: Vec::new(),
+                        frame: None,
+                        modifiers: Vec::new(),
+                    });
+                }
+                if let Some(VisualLayer::Sketch {
+                    marks: marks_vec,
+                    frame: frame_opt,
+                    modifiers: mods_vec,
+                }) = &mut card.visual
+                {
+                    if let Some(f) = frame {
+                        *frame_opt = Some(f.clone());
+                    }
+                    if !remove.is_empty() {
+                        let rm: HashSet<&str> = remove.iter().map(String::as_str).collect();
+                        marks_vec.retain(|m| sketch_mark_id(m).is_none_or(|mid| !rm.contains(mid)));
+                    }
+                    for mark in upsert {
+                        if let Some(mid) = sketch_mark_id(mark) {
+                            if let Some(pos) =
+                                marks_vec.iter().position(|m| sketch_mark_id(m) == Some(mid))
+                            {
+                                marks_vec[pos] = mark.clone();
+                            } else {
+                                marks_vec.push(mark.clone());
+                            }
+                        } else {
+                            marks_vec.push(mark.clone());
+                        }
+                    }
+                    if marks_vec.len() > 256 {
+                        return Err(GraphError::InvalidModel {
+                            card_id: id,
+                            reason: "Sketch exceeds maximum of 256 marks.".to_string(),
+                        });
+                    }
+                    if let Some(m) = modifiers {
+                        if m.len() > 8 {
+                            return Err(GraphError::InvalidModel {
+                                card_id: id,
+                                reason: "Sketch exceeds maximum of 8 root modifiers.".to_string(),
+                            });
+                        }
+                        *mods_vec = m.clone();
+                    }
+                }
+                card.revision = next_rev;
+            }
         }
     }
 
@@ -797,6 +864,180 @@ fn model_mut<'a>(card_id: &str, card: &'a mut Card) -> Result<&'a mut ModelLayer
         card_id: card_id.to_string(),
         reason: "Card has no model layer.".to_string(),
     })
+}
+
+fn sketch_mark_id(m: &SketchMark) -> Option<&str> {
+    match m {
+        SketchMark::Pen { id, .. }
+        | SketchMark::Rect { id, .. }
+        | SketchMark::Circle { id, .. }
+        | SketchMark::Arc { id, .. }
+        | SketchMark::Line { id, .. }
+        | SketchMark::Path { id, .. }
+        | SketchMark::Dimension { id, .. }
+        | SketchMark::Text { id, .. }
+        | SketchMark::Group { id, .. } => id.as_deref(),
+    }
+}
+
+fn rename_ident_in_soe(v: &mut ScalarOrExpr, old_sym: &str, new_sym: &str) {
+    if let ScalarOrExpr::Expr(expr) = v {
+        *expr = rename_ident_in_expr(expr, old_sym, new_sym);
+    }
+}
+
+fn rename_in_modifiers(mods: &mut [SketchModifier], old_sym: &str, new_sym: &str) {
+    for m in mods {
+        match m {
+            SketchModifier::Array {
+                count,
+                count_y,
+                step_x,
+                step_y,
+                radius,
+                start_deg,
+                sweep_deg,
+                active,
+                ..
+            } => {
+                rename_ident_in_soe(count, old_sym, new_sym);
+                for o in [count_y, step_x, step_y, radius, start_deg, sweep_deg, active]
+                    .into_iter()
+                    .flatten()
+                {
+                    rename_ident_in_soe(o, old_sym, new_sym);
+                }
+            }
+            SketchModifier::Mirror { offset, .. } => {
+                if let Some(o) = offset {
+                    rename_ident_in_soe(o, old_sym, new_sym);
+                }
+            }
+            SketchModifier::Transform {
+                tx,
+                ty,
+                rot_deg,
+                scale,
+                ..
+            } => {
+                for o in [tx, ty, rot_deg, scale].into_iter().flatten() {
+                    rename_ident_in_soe(o, old_sym, new_sym);
+                }
+            }
+            SketchModifier::Stack { gap, .. } => {
+                if let Some(g) = gap {
+                    rename_ident_in_soe(g, old_sym, new_sym);
+                }
+            }
+            SketchModifier::Trim { progress, .. } => {
+                rename_ident_in_soe(progress, old_sym, new_sym);
+            }
+            SketchModifier::Colorize { gate, heatmap, .. } => {
+                if gate.as_deref() == Some(old_sym) {
+                    *gate = Some(new_sym.to_string());
+                }
+                if let Some(h) = heatmap {
+                    rename_ident_in_soe(h, old_sym, new_sym);
+                }
+            }
+        }
+    }
+}
+
+fn rename_in_marks(marks: &mut [SketchMark], old_sym: &str, new_sym: &str) {
+    for m in marks {
+        match m {
+            SketchMark::Pen { .. } => {}
+            SketchMark::Rect { u, v, w, h, fill, .. } => {
+                for val in [u, v, w, h] {
+                    rename_ident_in_soe(val, old_sym, new_sym);
+                }
+                if let Some(f) = fill {
+                    rename_ident_in_soe(f, old_sym, new_sym);
+                }
+            }
+            SketchMark::Circle { cu, cv, r, fill, .. } => {
+                for val in [cu, cv, r] {
+                    rename_ident_in_soe(val, old_sym, new_sym);
+                }
+                if let Some(f) = fill {
+                    rename_ident_in_soe(f, old_sym, new_sym);
+                }
+            }
+            SketchMark::Arc {
+                cu,
+                cv,
+                r,
+                start_deg,
+                end_deg,
+                ..
+            } => {
+                for val in [cu, cv, r, start_deg, end_deg] {
+                    rename_ident_in_soe(val, old_sym, new_sym);
+                }
+            }
+            SketchMark::Line { u1, v1, u2, v2, .. } => {
+                for val in [u1, v1, u2, v2] {
+                    rename_ident_in_soe(val, old_sym, new_sym);
+                }
+            }
+            SketchMark::Path { points, fill, .. } => {
+                for [px, py] in points {
+                    rename_ident_in_soe(px, old_sym, new_sym);
+                    rename_ident_in_soe(py, old_sym, new_sym);
+                }
+                if let Some(f) = fill {
+                    rename_ident_in_soe(f, old_sym, new_sym);
+                }
+            }
+            SketchMark::Dimension {
+                u1,
+                v1,
+                u2,
+                v2,
+                gate,
+                ..
+            } => {
+                for o in [u1, v1, u2, v2].into_iter().flatten() {
+                    rename_ident_in_soe(o, old_sym, new_sym);
+                }
+                if gate.as_deref() == Some(old_sym) {
+                    *gate = Some(new_sym.to_string());
+                }
+            }
+            SketchMark::Text { u, v, .. } => {
+                rename_ident_in_soe(u, old_sym, new_sym);
+                rename_ident_in_soe(v, old_sym, new_sym);
+            }
+            SketchMark::Group {
+                visible_if,
+                mate,
+                marks: inner,
+                modifiers,
+                ..
+            } => {
+                if let Some(v) = visible_if {
+                    rename_ident_in_soe(v, old_sym, new_sym);
+                }
+                if let Some([a, b]) = mate {
+                    rename_ident_in_soe(a, old_sym, new_sym);
+                    rename_ident_in_soe(b, old_sym, new_sym);
+                }
+                rename_in_marks(inner, old_sym, new_sym);
+                rename_in_modifiers(modifiers, old_sym, new_sym);
+            }
+        }
+    }
+}
+
+fn rename_symbol_in_sketch(card: &mut Card, old_sym: &str, new_sym: &str) {
+    if let Some(VisualLayer::Sketch {
+        marks, modifiers, ..
+    }) = &mut card.visual
+    {
+        rename_in_marks(marks, old_sym, new_sym);
+        rename_in_modifiers(modifiers, old_sym, new_sym);
+    }
 }
 
 fn active_tab_mut(model: &mut ModelLayer) -> Option<&mut Tab> {
@@ -1575,6 +1816,23 @@ pub fn compute_diff(before: &Document, after: &Document) -> ProposalDiff {
                         card_id: id.clone(),
                         muted: card.muted,
                     });
+                }
+                if prev.visual != card.visual {
+                    if let Some(VisualLayer::Sketch {
+                        marks, modifiers, ..
+                    }) = &card.visual
+                    {
+                        let before_ct = match &prev.visual {
+                            Some(VisualLayer::Sketch { marks: pm, .. }) => pm.len() as u32,
+                            _ => 0,
+                        };
+                        semantic_changes.push(SemanticChange::SketchChanged {
+                            card_id: id.clone(),
+                            mark_count_before: before_ct,
+                            mark_count_after: marks.len() as u32,
+                            modifier_count_after: modifiers.len() as u32,
+                        });
+                    }
                 }
                 if let (Some(bm), Some(am)) = (&prev.model, &card.model) {
                     if bm.active_tab != am.active_tab {

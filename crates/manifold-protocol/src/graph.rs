@@ -183,9 +183,184 @@ pub enum VisualLayer {
     },
     Sketch {
         marks: Vec<SketchMark>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<SketchFrame>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        modifiers: Vec<SketchModifier>,
     },
     View {
         view_kind: ViewKind,
+    },
+}
+
+/// Literal numeric value or live `manifold-math` expression string.
+/// Untagged so legacy numeric coordinates (`0.25`) deserialize transparently.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(untagged)]
+pub enum ScalarOrExpr {
+    Literal(f64),
+    Expr(String),
+}
+
+impl From<f64> for ScalarOrExpr {
+    fn from(v: f64) -> Self {
+        Self::Literal(v)
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_sketch_pad() -> f64 {
+    0.10
+}
+
+/// Optional physical coordinate frame for a Living 2D Sketch.
+/// When absent (`None`), coordinates remain normalized `[0..=1]` (legacy freehand sketches).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SketchFrame {
+    /// Physical length unit (e.g. `"m"`, `"mm"`, `"in"`). Empty or `"1"` = dimensionless.
+    #[serde(default)]
+    pub unit: String,
+    /// Lock 1:1 isotropic aspect ratio (true for physical packaging, false for mission plots).
+    #[serde(default = "default_true")]
+    pub aspect_lock: bool,
+    /// Physical Y-up coordinate system (true for CAD/mission profiles, false for screen Y-down).
+    #[serde(default = "default_true")]
+    pub y_up: bool,
+    /// Auto-fit padding fraction around evaluated geometry (default `0.10`).
+    #[serde(default = "default_sketch_pad")]
+    pub pad: f64,
+    /// Optional fixed world bounds `[x_min, y_min, x_max, y_max]`. When `None`, auto-fits!
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_bounds: Option<[f64; 4]>,
+    /// When true in `All Concepts`, shares union bounds across cases for true physical scale.
+    #[serde(default = "default_true")]
+    pub shared_auto_fit: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SketchArrow {
+    #[default]
+    None,
+    End,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SketchArrayMode {
+    #[default]
+    Linear,
+    Grid,
+    Radial,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SketchInactiveStyle {
+    #[default]
+    Fault,
+    Dimmed,
+    Hidden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SketchStackAlign {
+    #[default]
+    Origin,
+    Center,
+    Min,
+    Max,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SketchAxis {
+    X,
+    Y,
+    Xy,
+}
+
+/// Non-destructive Blender-inspired 2D CAD Modifier evaluated top-to-bottom in Rust `manifold-eval`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum SketchModifier {
+    /// Linear, 2D grid, or radial polar instancing with per-instance scope vars (`i, n, t, ix, iy, tx, ty`).
+    Array {
+        #[serde(default)]
+        mode: SketchArrayMode,
+        count: ScalarOrExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        count_y: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step_x: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step_y: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        radius: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_deg: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sweep_deg: Option<ScalarOrExpr>,
+        /// Optional active count or boolean condition (e.g. `active_count` or `i < active`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active: Option<ScalarOrExpr>,
+        #[serde(default)]
+        inactive_style: SketchInactiveStyle,
+        #[serde(default)]
+        muted: bool,
+    },
+    /// Mirror geometry across X, Y, or XY axes (never mirrors Text glyph orientation).
+    Mirror {
+        axis: SketchAxis,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<ScalarOrExpr>,
+        #[serde(default)]
+        muted: bool,
+    },
+    /// Rigid 2D transform (`tx`, `ty`, `rotDeg`, `scale`).
+    Transform {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tx: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ty: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rot_deg: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale: Option<ScalarOrExpr>,
+        #[serde(default)]
+        muted: bool,
+    },
+    /// Stack direct child groups/marks sequentially along X or Y with optional gap and centerline alignment.
+    Stack {
+        axis: SketchAxis,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gap: Option<ScalarOrExpr>,
+        #[serde(default)]
+        align: SketchStackAlign,
+        #[serde(default)]
+        muted: bool,
+    },
+    /// Live trajectory/path trim (`progress` in `0..=1`, e.g. `endurance / 28 min`); marks `< 1` with red `✕`.
+    Trim {
+        progress: ScalarOrExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default)]
+        muted: bool,
+    },
+    /// Semantic color override by gate health (LHS symbol or card gate) or continuous `0..1` heatmap.
+    Colorize {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gate: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        heatmap: Option<ScalarOrExpr>,
+        #[serde(default)]
+        muted: bool,
     },
 }
 
@@ -193,38 +368,125 @@ pub enum VisualLayer {
 #[serde(tag = "shape", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SketchMark {
     Pen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         color: String,
         width: f64,
         points: Vec<MarkupPoint>,
     },
     Rect {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         color: String,
         width: f64,
-        u: f64,
-        v: f64,
-        w: f64,
-        h: f64,
+        u: ScalarOrExpr,
+        v: ScalarOrExpr,
+        w: ScalarOrExpr,
+        h: ScalarOrExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill: Option<ScalarOrExpr>,
+        #[serde(default)]
+        dashed: bool,
     },
     Circle {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         color: String,
         width: f64,
-        cu: f64,
-        cv: f64,
-        r: f64,
+        cu: ScalarOrExpr,
+        cv: ScalarOrExpr,
+        r: ScalarOrExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill: Option<ScalarOrExpr>,
+        #[serde(default)]
+        dashed: bool,
+    },
+    Arc {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        color: String,
+        width: f64,
+        cu: ScalarOrExpr,
+        cv: ScalarOrExpr,
+        r: ScalarOrExpr,
+        start_deg: ScalarOrExpr,
+        end_deg: ScalarOrExpr,
+        #[serde(default)]
+        dashed: bool,
     },
     Line {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         color: String,
         width: f64,
-        u1: f64,
-        v1: f64,
-        u2: f64,
-        v2: f64,
+        u1: ScalarOrExpr,
+        v1: ScalarOrExpr,
+        u2: ScalarOrExpr,
+        v2: ScalarOrExpr,
+        #[serde(default)]
+        arrow: SketchArrow,
+        #[serde(default)]
+        dashed: bool,
+    },
+    Path {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        color: String,
+        width: f64,
+        points: Vec<[ScalarOrExpr; 2]>,
+        #[serde(default)]
+        closed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill: Option<ScalarOrExpr>,
+        #[serde(default)]
+        dashed: bool,
+    },
+    /// CAD Smart Dimension callout between two points (or post-modifier `boundsOf` group ID).
+    Dimension {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        u1: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        v1: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        u2: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        v2: Option<ScalarOrExpr>,
+        /// Optional group ID (or `"@all"`) whose post-modifier span is measured along `axis`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bounds_of: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        axis: Option<SketchAxis>,
+        /// Optional label template (e.g. `"{m_total} / 8.5 kg"`) or gate symbol name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gate: Option<String>,
     },
     Text {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         color: String,
-        u: f64,
-        v: f64,
+        u: ScalarOrExpr,
+        v: ScalarOrExpr,
         text: String,
+    },
+    /// Sub-assembly group with its own local modifiers, optional tab-sync, visibility, and stack mate bounds.
+    Group {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<TabId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visible_if: Option<ScalarOrExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mate: Option<[ScalarOrExpr; 2]>,
+        marks: Vec<SketchMark>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        modifiers: Vec<SketchModifier>,
     },
 }
 

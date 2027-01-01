@@ -8,7 +8,8 @@ use ts_rs::TS;
 
 use crate::graph::{
     Card, CardId, Case, CaseId, DataLayer, Link, LinkAnchor, LinkId, LinkKind, MarkupStroke,
-    ModelLayer, PlaneState, Point2D, Rect, RevId, RollupKind, SymbolMeta, Tab, TabId, VisualLayer,
+    ModelLayer, PlaneState, Point2D, Rect, RevId, RollupKind, SketchFrame, SketchMark,
+    SketchModifier, SymbolMeta, Tab, TabId, VisualLayer,
 };
 
 mod double_option {
@@ -210,6 +211,18 @@ pub enum Command {
     RenameDocument {
         id: String,
     },
+    /// Surgically upsert/remove parametric 2D sketch marks, frame, or modifiers without clobbering human ink.
+    PatchSketch {
+        card_id: CardId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<SketchFrame>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        upsert: Vec<SketchMark>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modifiers: Option<Vec<SketchModifier>>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -264,6 +277,12 @@ pub enum SemanticChange {
     CardMuted {
         card_id: CardId,
         muted: bool,
+    },
+    SketchChanged {
+        card_id: CardId,
+        mark_count_before: u32,
+        mark_count_after: u32,
+        modifier_count_after: u32,
     },
 }
 

@@ -2,7 +2,8 @@
 import type { ArtifactRef } from "./ArtifactRef";
 import type { CardStatus } from "./CardStatus";
 import type { CardTelemetry } from "./CardTelemetry";
+import type { EvaluatedSketch } from "./EvaluatedSketch";
 import type { GateEval } from "./GateEval";
 import type { SymbolEval } from "./SymbolEval";
 
-export type CardEval = { cardId: string, activeTab?: string | null, status: CardStatus, symbols: { [key in string]: SymbolEval }, gates: Array<GateEval>, errors: { [key in number]: string }, boundSymbols: Array<string>, telemetry: CardTelemetry, artifacts?: Array<ArtifactRef>, subtreeRollups?: { [key in string]: SymbolEval }, };
+export type CardEval = { cardId: string, activeTab?: string | null, status: CardStatus, symbols: { [key in string]: SymbolEval }, gates: Array<GateEval>, errors: { [key in number]: string }, boundSymbols: Array<string>, telemetry: CardTelemetry, artifacts?: Array<ArtifactRef>, subtreeRollups?: { [key in string]: SymbolEval }, sketch?: EvaluatedSketch | null, };

@@ -224,7 +224,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
 
   if (state.conceptBoardMode && doc.cases.length > 1 && state.conceptSnapshots?.size) {
     const cards = Object.values(doc.cards).filter((c) => !c.muted);
-    const sharedRefs = cards.filter((c) => !c.model && c.visual?.type === "sketch");
+    const sharedRefs = cards.filter((c) => !c.model && c.visual?.type === "sketch" && !snap.cards[c.id]?.sketch);
     const sysCards = cards.filter((c) => !sharedRefs.includes(c));
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const c of sysCards) { minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + computeCardHeight(c, snap.cards[c.id], false, state.visualMode, state.expandedMathCards)); }
@@ -319,7 +319,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
   }
 
   const collapsedParents = state.collapsedParents ?? new Set<string>(), hiddenCards = hiddenByCollapsedParent(doc, collapsedParents);
-  for (const c of Object.values(doc.cards)) if ((!c.muted && snap.cards[c.id]?.status.state === "muted") || (state.hideSharedRefs && !c.model && c.visual?.type === "sketch")) hiddenCards.add(c.id);
+  for (const c of Object.values(doc.cards)) if ((!c.muted && snap.cards[c.id]?.status.state === "muted") || (state.hideSharedRefs && !c.model && c.visual?.type === "sketch" && !snap.cards[c.id]?.sketch)) hiddenCards.add(c.id);
   const collapsedAncestorOf = new Map<string, string>(), collapsedDescendants = new Map<string, Card[]>();
   if (collapsedParents.size > 0) {
     for (const card of Object.values(doc.cards)) {
@@ -802,9 +802,14 @@ function drawCard(
       if (cropRect) { const [u, v, cw, ch] = cropRect; ctx.drawImage(img, u * img.naturalWidth, v * img.naturalHeight, Math.max(1, cw * img.naturalWidth), Math.max(1, ch * img.naturalHeight), x + 2, y + 34, w - 4, h - 36); }
       else ctx.drawImage(img, x + 2, y + 34, w - 4, h - 36);
       ctx.restore();
-    } else if (card.visual?.type === "sketch") {
-      ctx.save(); ctx.globalAlpha *= card.planes[0].opacity * 0.45;
-      drawSketchMarks(ctx, card.visual.marks, x + 4, y + 36, Math.max(1, w - 8), Math.max(1, h - 40));
+    } else if (ce?.sketch || card.visual?.type === "sketch") {
+      ctx.save(); ctx.globalAlpha *= card.planes[0].opacity * (ce?.sketch ? 0.92 : 0.45);
+      const sx = x + 4, sy = y + 36, sw = Math.max(1, w - 8), sh = Math.max(1, h - 40);
+      if (ce?.sketch) {
+        const baseSk = (state.blinkActive || state.proposalPreviewActive) ? state.baselineSnap?.cards[card.id]?.sketch : null;
+        if (baseSk) drawEvaluatedSketch(ctx, baseSk, sx, sy, sw, sh, t, true);
+        drawEvaluatedSketch(ctx, ce.sketch, sx, sy, sw, sh, t, false);
+      } else if (card.visual?.type === "sketch") drawSketchMarks(ctx, card.visual.marks, sx, sy, sw, sh);
       ctx.restore();
     }
   }
@@ -1178,23 +1183,76 @@ function drawResizeGrip(ctx: CanvasRenderingContext2D, x: number, y: number, w: 
   hitRegions.push({ kind: "resize", cardId, rect: { x: x + w - 14, y: y + h - 14, width: 16, height: 16 } });
 }
 
+function drawEvaluatedSketch(ctx: CanvasRenderingContext2D, sk: NonNullable<CardEval["sketch"]>, x: number, y: number, w: number, h: number, t: ThemePalette, ghost: boolean): void {
+  const iso = Math.min(w, h);
+  ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
+  if (ghost) ctx.globalAlpha *= 0.24;
+  for (const p of sk.primitives) {
+    ctx.strokeStyle = p.color; ctx.fillStyle = p.color;
+    if (p.kind === "polyline" && p.points.length >= 2) {
+      ctx.lineWidth = p.width; ctx.setLineDash(ghost || p.dashed ? [5, 4] : []);
+      ctx.beginPath(); p.points.forEach(([u, v], i) => (i === 0 ? ctx.moveTo(x + u * w, y + v * h) : ctx.lineTo(x + u * w, y + v * h)));
+      if (p.closed) ctx.closePath();
+      if (p.fillAlpha > 0 && !ghost) { ctx.save(); ctx.globalAlpha *= p.fillAlpha; ctx.fill(); ctx.restore(); }
+      ctx.stroke(); ctx.setLineDash([]);
+      if (p.arrowEnd && !ghost) { const a = p.points[p.points.length - 2], b = p.points[p.points.length - 1]; drawArrowhead(ctx, x + b[0] * w, y + b[1] * h, Math.atan2((b[1] - a[1]) * h, (b[0] - a[0]) * w), 7, 0.45); }
+      if (p.arrowStart && !ghost) { const a = p.points[1], b = p.points[0]; drawArrowhead(ctx, x + b[0] * w, y + b[1] * h, Math.atan2((b[1] - a[1]) * h, (b[0] - a[0]) * w), 7, 0.45); }
+    } else if (p.kind === "rect") {
+      const rx = x + p.u * w, ry = y + p.v * h, rw = p.w * w, rh = p.h * h;
+      if (p.fillFrac > 0 && !ghost) { ctx.save(); ctx.globalAlpha *= 0.26; ctx.fillRect(rx, ry + rh * (1 - p.fillFrac), rw, rh * p.fillFrac); ctx.restore(); }
+      ctx.lineWidth = p.width; ctx.setLineDash(ghost || p.dashed ? [5, 4] : []); ctx.strokeRect(rx, ry, rw, rh); ctx.setLineDash([]);
+    } else if (p.kind === "circle") {
+      const cx = x + p.cu * w, cy = y + p.cv * h, r = Math.max(0.8, p.rIso * iso);
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      if (p.fillAlpha > 0 && !ghost) { ctx.save(); ctx.globalAlpha *= p.fillAlpha; ctx.fill(); ctx.restore(); }
+      ctx.lineWidth = p.width; ctx.setLineDash(ghost || p.dashed ? [5, 4] : []); ctx.stroke(); ctx.setLineDash([]);
+    } else if (p.kind === "arc") {
+      ctx.beginPath(); ctx.arc(x + p.cu * w, y + p.cv * h, Math.max(0.8, p.rIso * iso), p.startRad, p.endRad);
+      ctx.lineWidth = p.width; ctx.setLineDash(ghost || p.dashed ? [5, 4] : []); ctx.stroke(); ctx.setLineDash([]);
+    } else if (p.kind === "text" && !ghost) {
+      ctx.font = FONT_SMALL_BOLD; ctx.textBaseline = "middle"; ctx.fillText(p.text, x + p.u * w, y + p.v * h);
+    } else if (p.kind === "dimCallout" && !ghost) {
+      const x1 = x + p.u1 * w, y1 = y + p.v1 * h, x2 = x + p.u2 * w, y2 = y + p.v2 * h, ang = Math.atan2(y2 - y1, x2 - x1), nx = -Math.sin(ang) * 4.5, ny = Math.cos(ang) * 4.5;
+      ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.moveTo(x1 - nx, y1 - ny); ctx.lineTo(x1 + nx, y1 + ny); ctx.moveTo(x2 - nx, y2 - ny); ctx.lineTo(x2 + nx, y2 + ny); ctx.stroke();
+      ctx.font = FONT_LINK_PILL; const lw = ctx.measureText(p.label).width + 10, mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      drawTextPill(ctx, mx - lw / 2, my - 7.5, lw, 15, 4, t.cardBg, p.color, p.label, mx - lw / 2 + 5, my, p.color, 0.9);
+    } else if (p.kind === "stopMarker" && !ghost) {
+      const sx = x + p.u * w, sy = y + p.v * h;
+      ctx.beginPath(); ctx.arc(sx, sy, 4.2, 0, Math.PI * 2); ctx.fill();
+      ctx.font = FONT_LINK_PILL; const lw = ctx.measureText(p.label).width + 10;
+      drawTextPill(ctx, sx - lw / 2, sy - 22, lw, 15, 4, t.failBg, p.color, p.label, sx - lw / 2 + 5, sy - 14.5, p.color, 1);
+    }
+  }
+  ctx.restore();
+}
+
 function drawSketchMarks(ctx: CanvasRenderingContext2D, marks: SketchMark[], x: number, y: number, w: number, h: number): void {
+  const num = (v: number | string) => (typeof v === "number" ? v : 0);
   ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
   for (const m of marks) {
+    if (m.shape === "group" || m.shape === "dimension" || m.shape === "arc" || m.shape === "path") continue;
     ctx.strokeStyle = m.color; ctx.fillStyle = m.color;
     if (m.shape === "pen" && m.points.length >= 2) { ctx.beginPath(); m.points.forEach((p, idx) => (idx === 0 ? ctx.moveTo(x + p.u * w, y + p.v * h) : ctx.lineTo(x + p.u * w, y + p.v * h))); ctx.lineWidth = m.width; ctx.stroke(); }
-    else if (m.shape === "line") { ctx.beginPath(); ctx.moveTo(x + m.u1 * w, y + m.v1 * h); ctx.lineTo(x + m.u2 * w, y + m.v2 * h); ctx.lineWidth = m.width; ctx.stroke(); }
-    else if (m.shape === "rect") { ctx.lineWidth = m.width; ctx.strokeRect(x + m.u * w, y + m.v * h, m.w * w, m.h * h); }
-    else if (m.shape === "circle") { ctx.beginPath(); ctx.ellipse(x + m.cu * w, y + m.cv * h, Math.max(0.5, m.r * w), Math.max(0.5, m.r * h), 0, 0, Math.PI * 2); ctx.lineWidth = m.width; ctx.stroke(); }
-    else if (m.shape === "text") { ctx.font = FONT_SANS; ctx.textBaseline = "top"; ctx.fillText(m.text, x + m.u * w, y + m.v * h); }
+    else if (m.shape === "line") { ctx.beginPath(); ctx.moveTo(x + num(m.u1) * w, y + num(m.v1) * h); ctx.lineTo(x + num(m.u2) * w, y + num(m.v2) * h); ctx.lineWidth = m.width; ctx.stroke(); }
+    else if (m.shape === "rect") { ctx.lineWidth = m.width; ctx.strokeRect(x + num(m.u) * w, y + num(m.v) * h, num(m.w) * w, num(m.h) * h); }
+    else if (m.shape === "circle") { ctx.beginPath(); ctx.arc(x + num(m.cu) * w, y + num(m.cv) * h, Math.max(0.5, num(m.r) * Math.min(w, h)), 0, Math.PI * 2); ctx.lineWidth = m.width; ctx.stroke(); }
+    else if (m.shape === "text") { ctx.font = FONT_SANS; ctx.textBaseline = "top"; ctx.fillText(m.text, x + num(m.u) * w, y + num(m.v) * h); }
   }
   ctx.restore();
 }
 
 function drawSketchCard(ctx: CanvasRenderingContext2D, state: RenderState, t: ThemePalette, card: Card, h: number, isSelected: boolean, isHovered: boolean, hitRegions: HitRegion[]): void {
   if (!state.globalPlanes[1] || !card.planes[1]?.visible) return;
-  const { x, y, width: w } = card.bounds;
-  if (card.visual?.type === "sketch") { ctx.save(); ctx.globalAlpha *= card.planes[1].opacity; drawSketchMarks(ctx, card.visual.marks, x, y, w, h); ctx.restore(); }
+  const { x, y, width: w } = card.bounds, ce = state.snap.cards[card.id];
+  if (ce?.sketch) {
+    ctx.save(); ctx.globalAlpha *= card.planes[1].opacity;
+    const baseSk = (state.blinkActive || state.proposalPreviewActive) ? state.baselineSnap?.cards[card.id]?.sketch : null;
+    if (baseSk) drawEvaluatedSketch(ctx, baseSk, x, y, w, h, t, true);
+    drawEvaluatedSketch(ctx, ce.sketch, x, y, w, h, t, false);
+    ctx.restore();
+  } else if (card.visual?.type === "sketch") {
+    ctx.save(); ctx.globalAlpha *= card.planes[1].opacity; drawSketchMarks(ctx, card.visual.marks, x, y, w, h); ctx.restore();
+  }
   if (card.markup.length > 0) drawCardMarkup(ctx, card.markup, x, y, w, h, card.planes[1].opacity);
   if (isSelected || isHovered) {
     ctx.save(); ctx.setLineDash(isSelected ? [] : [4, 3]); roundRect(ctx, x, y, w, h, 6);

@@ -9,6 +9,7 @@
 
 pub mod bound;
 pub mod explore;
+pub(crate) mod sketch;
 pub mod tables;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -267,6 +268,7 @@ pub fn evaluate_active(
 ) -> EvaluatedSnapshot {
     let active = case_ids.unwrap_or(&doc.active_cases);
     let mut internal = evaluate_with_ensemble(doc, active, None, plugins);
+    sketch::evaluate_sketches(doc, active, &mut internal);
     internal.snapshot.stale_links = detect_stale_links(doc);
     internal.snapshot
 }
@@ -283,6 +285,7 @@ pub fn evaluate_document_with_plugins(
 ) -> EvaluatedSnapshot {
     let active = case_ids.unwrap_or(&doc.active_cases);
     let mut internal = evaluate_with_ensemble(doc, active, None, plugins);
+    sketch::evaluate_sketches(doc, active, &mut internal);
     internal.snapshot.compare_matrix = evaluate_compare_matrix(doc, None, plugins);
     internal.snapshot.stale_links = detect_stale_links(doc);
     internal.snapshot
@@ -297,6 +300,7 @@ pub fn evaluate_with_overrides(
 ) -> EvaluatedSnapshot {
     let active = case_ids.unwrap_or(&doc.active_cases);
     let mut internal = evaluate_core(doc, active, Some(transient_overrides), plugins, 0, 1);
+    sketch::evaluate_sketches(doc, active, &mut internal);
     internal.snapshot.stale_links = detect_stale_links(doc);
     internal.snapshot
 }
@@ -2397,6 +2401,7 @@ fn populate_subtree_rollups(
                 telemetry: CardTelemetry::default(),
                 artifacts: Vec::new(),
                 subtree_rollups: BTreeMap::new(),
+                sketch: None,
             });
         entry.subtree_rollups = sym_map;
     }
@@ -2755,6 +2760,7 @@ fn eval_single_card(
                 telemetry: CardTelemetry::default(),
                 artifacts: Vec::new(),
                 subtree_rollups: BTreeMap::new(),
+                sketch: None,
             },
         );
         return;
@@ -3350,6 +3356,7 @@ fn eval_single_card(
             },
             artifacts: card_artifacts,
             subtree_rollups: BTreeMap::new(),
+            sketch: None,
         },
     );
 }

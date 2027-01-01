@@ -142,6 +142,97 @@ pub struct ArtifactRef {
     pub byte_length: u64,
 }
 
+/// Pre-projected, ready-to-paint 2D primitive emitted by Rust `manifold-eval` in `[0..=1]` card coords.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum EvaluatedPrimitive {
+    Polyline {
+        color: String,
+        width: f64,
+        points: Vec<[f64; 2]>,
+        #[serde(default)]
+        closed: bool,
+        #[serde(default)]
+        dashed: bool,
+        #[serde(default)]
+        fill_alpha: f64,
+        #[serde(default)]
+        arrow_end: bool,
+        #[serde(default)]
+        arrow_start: bool,
+    },
+    Rect {
+        color: String,
+        width: f64,
+        u: f64,
+        v: f64,
+        w: f64,
+        h: f64,
+        #[serde(default)]
+        dashed: bool,
+        #[serde(default)]
+        fill_frac: f64,
+    },
+    Circle {
+        color: String,
+        width: f64,
+        cu: f64,
+        cv: f64,
+        /// Isotropic radius normalized against `min(cardW, cardH)` so circles never squash!
+        r_iso: f64,
+        #[serde(default)]
+        dashed: bool,
+        #[serde(default)]
+        fill_alpha: f64,
+    },
+    Arc {
+        color: String,
+        width: f64,
+        cu: f64,
+        cv: f64,
+        r_iso: f64,
+        start_rad: f64,
+        end_rad: f64,
+        #[serde(default)]
+        dashed: bool,
+    },
+    Text {
+        color: String,
+        u: f64,
+        v: f64,
+        text: String,
+    },
+    DimCallout {
+        color: String,
+        u1: f64,
+        v1: f64,
+        u2: f64,
+        v2: f64,
+        label: String,
+    },
+    StopMarker {
+        color: String,
+        u: f64,
+        v: f64,
+        label: String,
+    },
+}
+
+/// Sparse evaluated 2D living sketch emitted ONLY for parametric/physical sketches (never duplicating static Pen ink).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EvaluatedSketch {
+    pub primitives: Vec<EvaluatedPrimitive>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox: Option<[f64; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CardEval {
@@ -160,6 +251,8 @@ pub struct CardEval {
     pub artifacts: Vec<ArtifactRef>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub subtree_rollups: BTreeMap<String, SymbolEval>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sketch: Option<EvaluatedSketch>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

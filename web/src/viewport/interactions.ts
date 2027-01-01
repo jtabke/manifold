@@ -250,13 +250,16 @@ export function initInteractions(state: AppState, hud: HudController): void {
   }
 
   function remapMark(m: SketchMark, o: Rect, n: Rect): SketchMark {
-    const rx = (u: number) => (o.x + u * o.width - n.x) / n.width;
-    const ry = (v: number) => (o.y + v * o.height - n.y) / n.height;
-    if (m.shape === "pen") return { ...m, points: m.points.map((p) => ({ u: rx(p.u), v: ry(p.v) })) };
+    const rx = (u: number | string) => typeof u === "number" ? (o.x + u * o.width - n.x) / n.width : u;
+    const ry = (v: number | string) => typeof v === "number" ? (o.y + v * o.height - n.y) / n.height : v;
+    const rw = (w: number | string) => typeof w === "number" ? (w * o.width) / n.width : w;
+    const rh = (h: number | string) => typeof h === "number" ? (h * o.height) / n.height : h;
+    if (m.shape === "pen") return { ...m, points: m.points.map((p) => ({ u: rx(p.u) as number, v: ry(p.v) as number })) };
     if (m.shape === "line") return { ...m, u1: rx(m.u1), v1: ry(m.v1), u2: rx(m.u2), v2: ry(m.v2) };
-    if (m.shape === "rect") return { ...m, u: rx(m.u), v: ry(m.v), w: (m.w * o.width) / n.width, h: (m.h * o.height) / n.height };
-    if (m.shape === "circle") return { ...m, cu: rx(m.cu), cv: ry(m.cv), r: (m.r * o.width) / n.width };
-    return { ...m, u: rx(m.u), v: ry(m.v) };
+    if (m.shape === "rect") return { ...m, u: rx(m.u), v: ry(m.v), w: rw(m.w), h: rh(m.h) };
+    if (m.shape === "circle") return { ...m, cu: rx(m.cu), cv: ry(m.cv), r: rw(m.r) };
+    if (m.shape === "text") return { ...m, u: rx(m.u), v: ry(m.v) };
+    return m;
   }
 
   function commitCanvasInk(tool: Exclude<InkTool, "eraser">, pts: Point2D[]): void {
@@ -274,13 +277,13 @@ export function initInteractions(state: AppState, hud: HudController): void {
     const makeMark = (b: Rect): SketchMark => {
       const nu = (x: number) => (x - b.x) / b.width, nv = (y: number) => (y - b.y) / b.height;
       if (tool === "pen") return { shape: "pen", color: state.inkColor, width: state.inkWidth, points: pts.map((p) => ({ u: nu(p.x), v: nv(p.y) })) };
-      if (tool === "line") return { shape: "line", color: state.inkColor, width: state.inkWidth, u1: nu(p0.x), v1: nv(p0.y), u2: nu(p1.x), v2: nv(p1.y) };
-      if (tool === "rect") return { shape: "rect", color: state.inkColor, width: state.inkWidth, u: nu(Math.min(p0.x, p1.x)), v: nv(Math.min(p0.y, p1.y)), w: Math.abs(p1.x - p0.x) / b.width, h: Math.abs(p1.y - p0.y) / b.height };
-      return { shape: "circle", color: state.inkColor, width: state.inkWidth, cu: nu((p0.x + p1.x) / 2), cv: nv((p0.y + p1.y) / 2), r: Math.hypot(p1.x - p0.x, p1.y - p0.y) / (2 * Math.max(b.width, b.height)) };
+      if (tool === "line") return { shape: "line", color: state.inkColor, width: state.inkWidth, u1: nu(p0.x), v1: nv(p0.y), u2: nu(p1.x), v2: nv(p1.y), arrow: "none", dashed: false };
+      if (tool === "rect") return { shape: "rect", color: state.inkColor, width: state.inkWidth, u: nu(Math.min(p0.x, p1.x)), v: nv(Math.min(p0.y, p1.y)), w: Math.abs(p1.x - p0.x) / b.width, h: Math.abs(p1.y - p0.y) / b.height, dashed: false };
+      return { shape: "circle", color: state.inkColor, width: state.inkWidth, cu: nu((p0.x + p1.x) / 2), cv: nv((p0.y + p1.y) / 2), r: Math.hypot(p1.x - p0.x, p1.y - p0.y) / (2 * Math.max(b.width, b.height)), dashed: false };
     };
-    // Merge into an existing pure Sketch card if this stroke overlaps or is within 24px of it
+    // Merge into an existing pure non-parametric Sketch card if this stroke overlaps or is within 24px
     const overlap = Object.values(state.doc.cards).find((c) => {
-      if (c.visual?.type !== "sketch" || c.model !== null) return false;
+      if (c.visual?.type !== "sketch" || c.model !== null || c.visual.frame || c.visual.modifiers?.length || state.snap.cards[c.id]?.sketch) return false;
       const b = c.bounds, m = 24;
       return rawBox.x <= b.x + b.width + m && rawBox.x + rawBox.width >= b.x - m && rawBox.y <= b.y + b.height + m && rawBox.y + rawBox.height >= b.y - m;
     });

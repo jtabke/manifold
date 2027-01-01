@@ -205,7 +205,7 @@
       "id": "perf",
       "name": "Flight Envelope",
       "revision": 0,
-      "bounds": { "x": 640, "y": 185, "width": 300, "height": 236 },
+      "bounds": { "x": 640, "y": 212, "width": 320, "height": 236 },
       "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
       "tags": ["mission"],
       "muted": false,
@@ -254,9 +254,9 @@
     "op": "addCard",
     "card": {
       "id": "mission_sketch",
-      "name": "Mission Profile Sketch",
+      "name": "Mission & Aircraft Blueprint",
       "revision": 0,
-      "bounds": { "x": 640, "y": 40, "width": 300, "height": 112 },
+      "bounds": { "x": 640, "y": 26, "width": 320, "height": 158 },
       "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
       "tags": ["mission"],
       "muted": false,
@@ -264,18 +264,62 @@
       "visual": {
         "type": "sketch",
         "marks": [
-          { "shape": "text", "u": 0.04, "v": 0.08, "text": "MISSION: VTOL LIFT & CRUISE (≥28 min · ≤8.5 kg)", "color": "#8b98a9" },
-          { "shape": "line", "u1": 0.06, "v1": 0.82, "u2": 0.94, "v2": 0.82, "color": "#475569", "width": 1.2 },
-          { "shape": "pen", "color": "#38bdf8", "width": 2.2, "points": [{ "u": 0.10, "v": 0.80 }, { "u": 0.14, "v": 0.36 }, { "u": 0.50, "v": 0.34 }, { "u": 0.86, "v": 0.36 }, { "u": 0.90, "v": 0.80 }] },
-          { "shape": "text", "u": 0.06, "v": 0.86, "text": "HOVER", "color": "#38bdf8" },
-          { "shape": "text", "u": 0.40, "v": 0.20, "text": "CRUISE + PAYLOAD", "color": "#22c55e" },
-          { "shape": "text", "u": 0.80, "v": 0.86, "text": "LAND", "color": "#38bdf8" }
+          { "shape": "text", "id": "hdr", "u": 0.03, "v": 0.09, "text": "LIVE 2D BLUEPRINT · {endurance} · {m_total}", "color": "#94a3b8" },
+          {
+            "shape": "group",
+            "id": "rotors",
+            "marks": [
+              { "shape": "line", "color": "#64748b", "width": 1.6, "u1": 0, "v1": 0, "u2": 0.125, "v2": 0 },
+              { "shape": "circle", "color": "#38bdf8", "width": 1.7, "cu": 0.125, "cv": 0, "r": 0.085, "fill": 0.16 }
+            ],
+            "modifiers": [
+              { "op": "array", "mode": "radial", "count": "count", "active": "active_count", "inactiveStyle": "fault", "radius": 0, "startDeg": 45, "sweepDeg": 360 },
+              { "op": "transform", "tx": 0.19, "ty": 0.56 }
+            ]
+          },
+          {
+            "shape": "group",
+            "id": "fuselage",
+            "marks": [
+              { "shape": "rect", "color": "#38bdf8", "width": 1.6, "u": 0.155, "v": 0.44, "w": 0.07, "h": 0.24, "fill": "m_total / (8.5 kg)" }
+            ],
+            "modifiers": [
+              { "op": "colorize", "gate": "m_total" }
+            ]
+          },
+          { "shape": "line", "id": "ground", "u1": 0.42, "v1": 0.72, "u2": 0.96, "v2": 0.72, "color": "#475569", "width": 1.1 },
+          {
+            "shape": "group",
+            "id": "climb",
+            "marks": [
+              { "shape": "line", "color": "#22c55e", "width": 2.4, "u1": 0.44, "v1": 0.71, "u2": 0.50, "v2": 0.32, "arrow": "end" }
+            ],
+            "modifiers": [
+              { "op": "colorize", "gate": "TWR" }
+            ]
+          },
+          {
+            "shape": "group",
+            "id": "cruise",
+            "marks": [
+              { "shape": "path", "color": "#22c55e", "width": 2.3, "points": [[0.50, 0.32], [0.88, 0.32], [0.94, 0.71]] }
+            ],
+            "modifiers": [
+              { "op": "trim", "progress": "endurance / (28 min)", "label": "{endurance}" }
+            ]
+          },
+          { "shape": "text", "u": 0.42, "v": 0.80, "text": "HOVER", "color": "#94a3b8" },
+          { "shape": "text", "u": 0.63, "v": 0.24, "text": "CRUISE ≥28m", "color": "#94a3b8" },
+          { "shape": "text", "u": 0.86, "v": 0.80, "text": "LAND", "color": "#94a3b8" },
+          { "shape": "dimension", "id": "mass_dim", "u1": 0.42, "v1": 0.92, "u2": 0.96, "v2": 0.92, "label": "MASS {m_total} / 8.5 kg", "gate": "m_total" }
         ]
       },
       "markup": [],
       "metadata": {}
     }
   },
+  { "op": "addLink", "link": { "id": "l-perf-sketch", "from": { "anchor": "card", "cardId": "perf" }, "to": { "anchor": "card", "cardId": "mission_sketch" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-prop-sketch", "from": { "anchor": "card", "cardId": "prop" }, "to": { "anchor": "card", "cardId": "mission_sketch" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
   {
     "op": "upsertCase",
     "case": { "id": "nominal", "name": "Electric Quad", "status": "adopted", "kind": { "kind": "overlay" }, "overrides": {}, "tabSelections": {}, "mutedCards": ["fuel_tank", "generator"], "activeCounts": {}, "addedCards": [], "addedLinks": [] }

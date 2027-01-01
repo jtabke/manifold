@@ -84,9 +84,9 @@ export function initDaemonSync(state: AppState): void {
   const uniqueSemanticDeltas = (p: Proposal, limit: number, prefix = ""): Array<{ text: string; cardId: string }> => {
     const seen = new Set<string>(), out: Array<{ text: string; cardId: string }> = [];
     for (const c of p.diff.semanticChanges) {
-      if (!("symbol" in c)) continue;
-      const text = `${prefix}${resolveCardName(p, c.cardId)} · ${c.symbol}: ${c.before ?? "∅"} → ${c.after ?? "∅"}`;
-      if (seen.has(text)) continue;
+      const text = c.kind === "sketchChanged" ? `${prefix}${resolveCardName(p, c.cardId)} · Sketch: ${c.markCountBefore}→${c.markCountAfter} marks (${c.modifierCountAfter} mod)`
+        : "symbol" in c ? `${prefix}${resolveCardName(p, c.cardId)} · ${c.symbol}: ${c.before ?? "∅"} → ${c.after ?? "∅"}` : "";
+      if (!text || seen.has(text)) continue;
       seen.add(text); out.push({ text, cardId: c.cardId });
       if (out.length >= limit) break;
     }

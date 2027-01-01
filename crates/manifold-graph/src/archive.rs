@@ -209,50 +209,92 @@ fn canonicalize_card_coords(card: &mut Card) {
     }
     match &mut card.visual {
         Some(VisualLayer::Crop { rect, .. }) => round_norm_rect(rect),
-        Some(VisualLayer::Sketch { marks }) => {
-            for mark in marks {
-                match mark {
-                    SketchMark::Pen { width, points, .. } => {
-                        *width = round_coord(*width);
-                        round_points(points);
-                    }
-                    SketchMark::Rect {
-                        width, u, v, w, h, ..
-                    } => {
-                        *width = round_coord(*width);
-                        for val in [u, v, w, h] {
-                            *val = round_norm(*val);
-                        }
-                    }
-                    SketchMark::Circle {
-                        width, cu, cv, r, ..
-                    } => {
-                        *width = round_coord(*width);
-                        for val in [cu, cv, r] {
-                            *val = round_norm(*val);
-                        }
-                    }
-                    SketchMark::Line {
-                        width,
-                        u1,
-                        v1,
-                        u2,
-                        v2,
-                        ..
-                    } => {
-                        *width = round_coord(*width);
-                        for val in [u1, v1, u2, v2] {
-                            *val = round_norm(*val);
-                        }
-                    }
-                    SketchMark::Text { u, v, .. } => {
-                        *u = round_norm(*u);
-                        *v = round_norm(*v);
-                    }
-                }
+        Some(VisualLayer::Sketch { marks, frame, .. }) => {
+            if let Some(f) = frame {
+                f.pad = round_norm(f.pad);
             }
+            canonicalize_sketch_marks(marks);
         }
         _ => {}
+    }
+}
+
+fn round_soe(v: &mut manifold_protocol::ScalarOrExpr) {
+    if let manifold_protocol::ScalarOrExpr::Literal(n) = v {
+        *n = round_norm(*n);
+    }
+}
+
+fn canonicalize_sketch_marks(marks: &mut [SketchMark]) {
+    for mark in marks {
+        match mark {
+            SketchMark::Pen { width, points, .. } => {
+                *width = round_coord(*width);
+                round_points(points);
+            }
+            SketchMark::Rect {
+                width, u, v, w, h, ..
+            } => {
+                *width = round_coord(*width);
+                for val in [u, v, w, h] {
+                    round_soe(val);
+                }
+            }
+            SketchMark::Circle {
+                width, cu, cv, r, ..
+            } => {
+                *width = round_coord(*width);
+                for val in [cu, cv, r] {
+                    round_soe(val);
+                }
+            }
+            SketchMark::Arc {
+                width,
+                cu,
+                cv,
+                r,
+                start_deg,
+                end_deg,
+                ..
+            } => {
+                *width = round_coord(*width);
+                for val in [cu, cv, r, start_deg, end_deg] {
+                    round_soe(val);
+                }
+            }
+            SketchMark::Line {
+                width,
+                u1,
+                v1,
+                u2,
+                v2,
+                ..
+            } => {
+                *width = round_coord(*width);
+                for val in [u1, v1, u2, v2] {
+                    round_soe(val);
+                }
+            }
+            SketchMark::Path { width, points, .. } => {
+                *width = round_coord(*width);
+                for [px, py] in points {
+                    round_soe(px);
+                    round_soe(py);
+                }
+            }
+            SketchMark::Dimension {
+                u1, v1, u2, v2, ..
+            } => {
+                for opt in [u1, v1, u2, v2].into_iter().flatten() {
+                    round_soe(opt);
+                }
+            }
+            SketchMark::Text { u, v, .. } => {
+                round_soe(u);
+                round_soe(v);
+            }
+            SketchMark::Group { marks: inner, .. } => canonicalize_sketch_marks(inner),
+        }
     }
 }
 

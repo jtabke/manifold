@@ -127,7 +127,7 @@ pub fn mcp_tools_list() -> JsonValue {
                 "tag": { "type": "string" },
                 "include": {
                     "type": "array",
-                    "items": { "type": "string", "enum": ["summary", "equations", "links", "cases", "compareMatrix", "assets", "data"] }
+                    "items": { "type": "string", "enum": ["summary", "equations", "links", "cases", "compareMatrix", "assets", "data", "sketch"] }
                 }
             }
         }
@@ -295,6 +295,8 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
             ],
             "uncertaintySyntax": "x = 10 ± 0.5 kW or x = 25 mOhm ± 10%",
             "visualViewKinds": ["plot", "feasibleMap2D", "feasibleMap3D", "pareto", "tornado", "blueprint2D", "compareMatrix"],
+            "sketchFrame": { "unit": "m|mm|in", "aspectLock": true, "yUp": true, "pad": 0.1, "sharedAutoFit": true },
+            "sketchModifiers": ["array (linear|grid|radial, count, active?, inactiveStyle)", "mirror (x|y|xy)", "transform (tx, ty, rotDeg, scale)", "stack (x|y, gap, align)", "trim (progress, label?)", "colorize (gate?|heatmap?)"],
             "implicitSolverSyntax": "x = solve(residual_expr, x, guess_with_unit)"
         }),
         "link" => json!({
@@ -383,7 +385,8 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "attachMarkup": { "cardId": "id", "strokes": ["MarkupStroke"] },
                 "clearMarkup": { "cardId": "id" },
                 "setCardData": { "cardId": "id", "data": { "asset": "", "columns": [{ "name": "mass", "unit": "kg" }], "inlineCsv": "part,mass [kg]\nA,1.2\nB,2.0", "keyColumn": "part" } },
-                "renameDocument": { "id": "new-doc-id" }
+                "renameDocument": { "id": "new-doc-id" },
+                "patchSketch": { "cardId": "id", "frame?": "SketchFrame", "upsert": ["SketchMark (ScalarOrExpr coords, id?)"], "remove": ["markId"], "modifiers?": ["SketchModifier"] }
             },
             "seriesAndTableFunctions": ["min(series)", "max(series)", "mean(series)", "at(series, x)", "lookup(table, keyOrIdx, col)", "interp(table, xCol, xVal, yCol)", "interp2d(table, xCol, xVal, yCol, yVal, zCol)"],
             "mathBuiltins": ["solve(residual, var, guess)", "state(init, rate)", "prev(sym, init)"],
@@ -474,6 +477,26 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                                         "keyColumn": data.key_column,
                                         "sampleRows": sample_rows,
                                         "truncated": tbl.row_count() > max_rows
+                                    }),
+                                );
+                            }
+                        }
+                        if include.contains("sketch") {
+                            if let Some(manifold_protocol::VisualLayer::Sketch { .. }) = &c.visual {
+                                map.insert("visual".into(), serde_json::to_value(&c.visual).unwrap_or(json!(null)));
+                            }
+                            if !c.markup.is_empty() {
+                                map.insert("markup".into(), serde_json::to_value(&c.markup).unwrap_or(json!([])));
+                            }
+                            if let Some(sk) = ce.and_then(|e| e.sketch.as_ref()) {
+                                map.insert(
+                                    "evaluatedSketch".into(),
+                                    json!({
+                                        "primitiveCount": sk.primitives.len(),
+                                        "bbox": sk.bbox,
+                                        "unit": sk.unit,
+                                        "errors": sk.errors,
+                                        "warnings": sk.warnings
                                     }),
                                 );
                             }
