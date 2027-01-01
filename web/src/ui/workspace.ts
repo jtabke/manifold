@@ -329,8 +329,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
         const se = sn.cards[c.id]?.symbols[metricSym]; if (!se) continue;
         const v = se.value; if (v.kind !== "scalar" && v.kind !== "ensemble") continue;
         const raw = v.kind === "scalar" ? v.value : v.nominal; if (!Number.isFinite(raw) || raw <= 0 || v.unit !== metricInfo.unit) continue;
-        const mult = c.model.symbols[metricSym]?.scaleBy === "installedCount" ? c.count : c.model.symbols[metricSym]?.scaleBy === "activeCount" ? (k.activeCounts[c.id] ?? c.activeCount ?? c.count) : 1;
-        segs.push({ cardId: c.id, name: c.name, tags: c.tags, val: raw * mult, fmt: se.formatted });
+        segs.push({ cardId: c.id, name: c.name, tags: c.tags, val: raw, fmt: se.formatted });
       }
       segs.sort((a, b) => b.val - a.val);
       return { k, sn, segs, total: segs.reduce((s, x) => s + x.val, 0) };
