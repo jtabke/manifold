@@ -1024,6 +1024,27 @@ fn unit_scale_expr_from_spread(spread: &Expr) -> Option<Expr> {
 /// - Rejects percentage tolerance on affine `°C`/`°F` temperatures (`25 °C ± 10%`) where
 ///   multiplicative percentage scaling is physically undefined (use Kelvin or an explicit `± ΔT`).
 /// - Lifts compound unit scales like `10 ± 2 km/h` and `1.2 ± 0.15 K/W` onto bare nominals.
+fn eval_unit_expr_scale(expr: &Expr) -> Option<Quantity> {
+    match expr {
+        Expr::Unit(u) | Expr::Name { name: u, .. } => lookup_unit(u),
+        Expr::Binary { op: BinaryOp::Mul, left, right, .. } => {
+            eval_unit_expr_scale(left)?.checked_mul(eval_unit_expr_scale(right)?).ok()
+        }
+        Expr::Binary { op: BinaryOp::Div, left, right, .. } => {
+            eval_unit_expr_scale(left)?.checked_div(eval_unit_expr_scale(right)?).ok()
+        }
+        Expr::Binary { op: BinaryOp::Pow, left, right, .. } => {
+            let exp = match right.as_ref() {
+                Expr::Number(n) => *n,
+                Expr::UnaryNeg(inner) => match inner.as_ref() { Expr::Number(n) => -*n, _ => return None },
+                _ => return None,
+            };
+            eval_unit_expr_scale(left)?.checked_pow(Quantity::scalar(exp)).ok()
+        }
+        _ => None,
+    }
+}
+
 fn eval_uncertain_with<E>(
     nominal: &Expr,
     spread: &Expr,
@@ -1096,8 +1117,7 @@ where
             && !sp.dimension.is_dimensionless()
         {
             if let Some(unit_expr) = unit_scale_expr_from_spread(spread) {
-                if is_unit_expression(&unit_expr) {
-                    let unit_q = eval_sub(&unit_expr, 2)?;
+                if let Some(unit_q) = eval_unit_expr_scale(&unit_expr) {
                     nom = nom.checked_mul(unit_q)?;
                 } else {
                     nom = Quantity::new(nom.value, sp.dimension);
