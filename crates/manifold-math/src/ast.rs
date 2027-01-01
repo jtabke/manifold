@@ -195,6 +195,7 @@ fn is_numeric_literal(expr: &Expr) -> bool {
 pub fn is_unit_expression(expr: &Expr) -> bool {
     match expr {
         Expr::Unit(_) => true,
+        Expr::Name { name, .. } => manifold_units::lookup_unit(name).is_some(),
         Expr::Binary {
             op: BinaryOp::Pow,
             left,

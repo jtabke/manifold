@@ -746,7 +746,7 @@ export function initHud(state: AppState): HudController {
 
   function positionSelectionBar(): void {
     const ctxOpen = !document.getElementById("context-menu")?.classList.contains("hidden"), cards = selectedCardsOf(state);
-    if (!cards.length || state.isDragging || ctxOpen) { selectionBar.classList.add("hidden"); return; }
+    if (!cards.length || state.isDragging || ctxOpen || state.canvas.classList.contains("hidden")) { selectionBar.classList.add("hidden"); return; }
     const isMulti = cards.length > 1;
     $("sel-single-group").classList.toggle("hidden", isMulti); $("sel-multi-group").classList.toggle("hidden", !isMulti);
     if (isMulti) $("sel-multi-count").textContent = `${cards.length} selected`;
