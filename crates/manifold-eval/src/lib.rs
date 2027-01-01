@@ -2732,6 +2732,16 @@ fn eval_single_card(
 
     let is_muted = card.muted || overlay.muted_cards.contains(cid);
     if is_muted {
+        if let Some(inc_indices) = incoming_links.get(cid) {
+            for &l_idx in inc_indices {
+                link_evals[l_idx] = Some(LinkEval {
+                    link_id: eff_links[l_idx].id.clone(),
+                    status: LinkStatus::Muted,
+                    formatted: "muted".to_string(),
+                    message: None,
+                });
+            }
+        }
         card_evals.insert(
             cid.to_string(),
             CardEval {

@@ -224,37 +224,45 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const c of cards) { minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + computeCardHeight(c, snap.cards[c.id], false, state.visualMode, state.expandedMathCards)); }
     if (!Number.isFinite(minX)) { minX = 0; minY = 0; maxX = 680; maxY = 420; }
-    const bw = Math.max(760, maxX - minX + 80), bh = Math.max(520, maxY - minY + 124), gap = 72;
+    const bw = Math.max(760, maxX - minX + 80), bh = Math.max(540, maxY - minY + 142), gap = 72;
     const cols = Math.min(2, doc.cases.length), activeId = snap.activeCases[0] ?? doc.cases[0]?.id;
     // Discover primary rollup symbol for proportional bars across all concept artboards
     let bSym = "", bUnit = "";
     for (const c of cards) for (const [s, m] of Object.entries(c.model?.symbols ?? {})) if (m.rollup) { const v = snap.cards[c.id]?.symbols[s]?.value; if (v && (v.kind === "scalar" || v.kind === "ensemble") && v.unit && v.unit !== "1") { bSym = s; bUnit = v.unit; break; } }
     const totals = doc.cases.map((k) => { const sn = state.conceptSnapshots!.get(k.id) ?? snap; return cards.reduce((sum, c) => { if (!c.model || k.mutedCards.includes(c.id)) return sum; const v = sn.cards[c.id]?.symbols[bSym]?.value; const n = v?.kind === "scalar" ? v.value : v?.kind === "ensemble" ? v.nominal : 0; return sum + (Number.isFinite(n) && n > 0 && v && "unit" in v && v.unit === bUnit ? n : 0); }, 0); });
     const maxTot = Math.max(1e-12, ...totals);
+    const baseSnap = state.conceptSnapshots!.get(doc.cases[0].id) ?? snap;
 
     doc.cases.forEach((k, idx) => {
       const bx = (idx % cols) * (bw + gap), by = Math.floor(idx / cols) * (bh + gap), isAct = k.id === activeId;
       const sn = state.conceptSnapshots!.get(k.id) ?? snap, ok = sn.passingGates >= sn.totalGates;
       drawCardShell(ctx, bx, by, bw, bh, 14, theme.cardBg, true, theme);
       roundRect(ctx, bx, by, bw, bh, 14); ctx.strokeStyle = isAct ? theme.cardSelectedBorder : !ok ? theme.failFg : theme.cardBorder; ctx.lineWidth = isAct ? 2.4 : 1.3; ctx.stroke();
-      // Artboard header
+      // Artboard header + active architecture stack subtitle
       ctx.font = `700 15px "Inter Variable", system-ui, sans-serif`; ctx.fillStyle = theme.ink; ctx.textBaseline = "middle"; ctx.textAlign = "left";
-      ctx.fillText(k.name, bx + 18, by + 26);
-      const gateLeft = drawRightBadge(ctx, bx + bw - 148, by + 26, `${sn.passingGates}/${sn.totalGates} ${ok ? "PASS" : "FAIL"}`, ok ? theme.passBg : theme.failBg, ok ? theme.passFg : theme.failFg);
-      if (bSym && totals[idx] > 0) drawRightBadge(ctx, gateLeft - 8, by + 26, `${fmtNum(totals[idx], 3)} ${bUnit}`, theme.pillBg, theme.inkSecondary, theme.divider);
-      const focusRect: Rect = { x: bx + bw - 134, y: by + 13, width: 60, height: 26 }, forkRect: Rect = { x: bx + bw - 68, y: by + 13, width: 54, height: 26 };
+      ctx.fillText(k.name, bx + 18, by + 22);
+      const stackLbl = cards.filter((c) => c.model && !k.mutedCards.includes(c.id) && c.visual?.type !== "view" && !(sn.cards[c.id]?.gates.length)).map((c) => {
+        const tab = activeTabOf(c, sn.cards[c.id]), cnt = k.activeCounts[c.id] ?? c.count;
+        const nm = c.model!.tabs.length > 1 && tab ? tab.name : c.name;
+        return cnt !== 1 ? `${cnt}× ${nm}` : nm;
+      }).join("  ·  ");
+      ctx.font = FONT_SMALL; ctx.fillStyle = theme.inkMuted;
+      ctx.fillText(truncateToWidth(ctx, stackLbl, bw - 36), bx + 18, by + 44);
+      const gateLeft = drawRightBadge(ctx, bx + bw - 148, by + 22, `${sn.passingGates}/${sn.totalGates} ${ok ? "PASS" : "FAIL"}`, ok ? theme.passBg : theme.failBg, ok ? theme.passFg : theme.failFg);
+      if (bSym && totals[idx] > 0) drawRightBadge(ctx, gateLeft - 8, by + 22, `${fmtNum(totals[idx], 3)} ${bUnit}`, theme.pillBg, theme.inkSecondary, theme.divider);
+      const focusRect: Rect = { x: bx + bw - 134, y: by + 9, width: 60, height: 26 }, forkRect: Rect = { x: bx + bw - 68, y: by + 9, width: 54, height: 26 };
       drawPill(ctx, focusRect.x, focusRect.y, focusRect.width, focusRect.height, 6, theme.accent);
       ctx.font = FONT_SMALL_BOLD; ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText("Focus", focusRect.x + focusRect.width / 2, focusRect.y + 13);
       drawPill(ctx, forkRect.x, forkRect.y, forkRect.width, forkRect.height, 6, theme.pillBg, theme.divider);
       ctx.fillStyle = theme.ink; ctx.fillText("Fork", forkRect.x + forkRect.width / 2, forkRect.y + 13);
       ctx.textAlign = "left";
       hitRegions.push({ kind: "artboardFocus", cardId: k.id, rect: { x: bx, y: by, width: bw, height: bh } }, { kind: "artboardFocus", cardId: k.id, rect: focusRect }, { kind: "artboardFork", cardId: k.id, rect: forkRect });
-      drawDivider(ctx, bx, by + 48, bw, theme.divider);
+      drawDivider(ctx, bx, by + 58, bw, theme.divider);
 
-      // Render live evaluated system inside artboard body
-      ctx.save(); ctx.beginPath(); ctx.rect(bx + 2, by + 50, bw - 4, bh - 92); ctx.clip();
-      ctx.translate(bx + 40 - minX, by + 62 - minY);
-      renderCanvas(ctx, bw, bh, { ...state, snap: sn, baselineSnap: null, conceptBoardMode: false, camera: { x: 0, y: 0, zoom: 1 }, selectedCardIds: new Set(), hoveredCardId: null, showMinimap: false, pieMenu: null, probe: null });
+      // Render live evaluated system inside artboard body (with diff highlight vs baseline concept)
+      ctx.save(); ctx.beginPath(); ctx.rect(bx + 2, by + 60, bw - 4, bh - 102); ctx.clip();
+      ctx.translate(bx + 40 - minX, by + 72 - minY);
+      renderCanvas(ctx, bw, bh, { ...state, snap: sn, baselineSnap: idx > 0 ? baseSnap : null, blinkActive: idx > 0, deltaAlpha: idx > 0 ? 0.9 : 0, conceptBoardMode: false, camera: { x: 0, y: 0, zoom: 1 }, selectedCardIds: new Set(), hoveredCardId: null, showMinimap: false, pieMenu: null, probe: null });
       ctx.restore();
 
       // Proportional stacked budget bar at artboard bottom
@@ -296,6 +304,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
   }
 
   const collapsedParents = state.collapsedParents ?? new Set<string>(), hiddenCards = hiddenByCollapsedParent(doc, collapsedParents);
+  for (const c of Object.values(doc.cards)) if (!c.muted && snap.cards[c.id]?.status.state === "muted") hiddenCards.add(c.id);
   const collapsedAncestorOf = new Map<string, string>(), collapsedDescendants = new Map<string, Card[]>();
   if (collapsedParents.size > 0) {
     for (const card of Object.values(doc.cards)) {
@@ -363,6 +372,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     const effFromId = collapsedAncestorOf.get(link.from.cardId) ?? link.from.cardId, effToId = collapsedAncestorOf.get(link.to.cardId) ?? link.to.cardId;
     if (lod2Bundled && hulledIds.has(effFromId) && hulledIds.has(effToId)) continue;
     if (effFromId === effToId && (hiddenCards.has(link.from.cardId) || hiddenCards.has(link.to.cardId))) continue;
+    if (hiddenCards.has(effFromId) || hiddenCards.has(effToId)) continue;
     const fromCard = doc.cards[effFromId], toCard = doc.cards[effToId];
     if (!fromCard || !toCard) continue;
 
@@ -763,15 +773,22 @@ function drawCard(
   } else { ctx.fillStyle = pipColor; ctx.fillRect(titleLeftX, y + 15, 4, 4); titleLeftX += 10; }
 
   ctx.font = FONT_SANS; ctx.fillStyle = t.ink; ctx.textBaseline = "middle";
-  ctx.fillText(truncateToWidth(ctx, card.name, Math.max(40, countX - titleLeftX - 8)), titleLeftX, y + 17);
+  const displayTitle = card.model && card.model.tabs.length > 1 && activeTabObj ? activeTabObj.name : card.name;
+  ctx.fillText(truncateToWidth(ctx, displayTitle, Math.max(40, countX - titleLeftX - 8)), titleLeftX, y + 17);
   c.hitRegions.push({ kind: "title", cardId: card.id, rect: { x: x + 8, y: y + 4, width: countX - x - 12, height: 26 } });
   drawDivider(ctx, x, y + 34, w, t.divider);
   if (instMode && card.model && ce) {
     let rSym = "", rVal = 0, rUnit = "", rTot = 0;
     for (const [s, m] of Object.entries(card.model.symbols)) if (m.rollup) { const v = ce.symbols[s]?.value; const n = v?.kind === "scalar" ? v.value : v?.kind === "ensemble" ? v.nominal : 0; if (Number.isFinite(n) && n > 0 && v && "unit" in v && v.unit && v.unit !== "1") { rSym = s; rVal = n; rUnit = v.unit; break; } }
     if (rSym) {
-      for (const oc of Object.values(state.doc.cards)) { if (!oc.model || oc.muted) continue; const v = state.snap.cards[oc.id]?.symbols[rSym]?.value; const n = v?.kind === "scalar" ? v.value : v?.kind === "ensemble" ? v.nominal : 0; if (Number.isFinite(n) && n > 0 && v && "unit" in v && v.unit === rUnit) rTot += n; }
-      if (rTot > rVal * 1.01) { ctx.fillStyle = pipColor; ctx.fillRect(x + 1, y + 32, Math.max(4, (w - 2) * (rVal / rTot)), 2.4); }
+      for (const oc of Object.values(state.doc.cards)) { if (!oc.model || oc.muted || state.snap.cards[oc.id]?.status.state === "muted") continue; const v = state.snap.cards[oc.id]?.symbols[rSym]?.value; const n = v?.kind === "scalar" ? v.value : v?.kind === "ensemble" ? v.nominal : 0; if (Number.isFinite(n) && n > 0 && v && "unit" in v && v.unit === rUnit) rTot += n; }
+      if (rTot > rVal * 1.01) {
+        const share = Math.min(1, rVal / rTot), fillColor = subsystemAccent(card.tags);
+        ctx.save(); roundRect(ctx, x + 1, y + 34, w - 2, h - 35, R - 1); ctx.clip();
+        ctx.globalAlpha = 0.085; ctx.fillStyle = fillColor; ctx.fillRect(x + 1, y + 34, (w - 2) * share, h - 35);
+        ctx.globalAlpha = 0.92; ctx.fillRect(x + 1, y + 32, Math.max(6, (w - 2) * share), 2.8);
+        ctx.restore();
+      }
     }
   }
 
