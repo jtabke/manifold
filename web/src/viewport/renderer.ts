@@ -262,7 +262,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       // Render live evaluated system inside artboard body (with diff highlight vs baseline concept)
       ctx.save(); ctx.beginPath(); ctx.rect(bx + 2, by + 60, bw - 4, bh - 102); ctx.clip();
       ctx.translate(bx + 40 - minX, by + 72 - minY);
-      renderCanvas(ctx, bw, bh, { ...state, snap: sn, baselineSnap: idx > 0 ? baseSnap : null, blinkActive: idx > 0, deltaAlpha: idx > 0 ? 0.9 : 0, conceptBoardMode: false, camera: { x: 0, y: 0, zoom: 1 }, selectedCardIds: new Set(), hoveredCardId: null, showMinimap: false, pieMenu: null, probe: null });
+      renderCanvas(ctx, bw, bh, { ...state, snap: sn, baselineSnap: idx > 0 ? baseSnap : null, blinkActive: false, deltaAlpha: idx > 0 ? 0.9 : 0, conceptBoardMode: false, camera: { x: 0, y: 0, zoom: 1 }, selectedCardIds: new Set(), hoveredCardId: null, showMinimap: false, pieMenu: null, probe: null });
       ctx.restore();
 
       // Proportional stacked budget bar at artboard bottom
