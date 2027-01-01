@@ -748,7 +748,7 @@ export function initHud(state: AppState): HudController {
 
   function positionSelectionBar(): void {
     const ctxOpen = !document.getElementById("context-menu")?.classList.contains("hidden"), cards = selectedCardsOf(state);
-    if (!cards.length || state.isDragging || ctxOpen || state.canvas.classList.contains("hidden")) { selectionBar.classList.add("hidden"); return; }
+    if (!cards.length || state.isDragging || ctxOpen || state.canvas.classList.contains("hidden") || state.conceptBoardMode) { selectionBar.classList.add("hidden"); return; }
     const isMulti = cards.length > 1;
     $("sel-single-group").classList.toggle("hidden", isMulti); $("sel-multi-group").classList.toggle("hidden", !isMulti);
     if (isMulti) $("sel-multi-count").textContent = `${cards.length} selected`;
@@ -817,6 +817,7 @@ export function initHud(state: AppState): HudController {
     state.selectedCardIds.clear(); state.selectedLinkId = null; state.impact = null; state.activeTag = null;
     state.cachedCaseStatusRev = -1; state.viewMapCache.clear(); state.map2dCursors.clear();
     state.benchResiduals.clear(); state.plotEnabledCards.clear(); state.cardPlots.clear(); state.collapsedParents.clear();
+    state.conceptBoardMode = false;
     state.onResetWorkspace?.();
   }
   async function resetWorkspace(docId: string, seed?: (e: EngineClient) => void, toast?: string): Promise<void> {
@@ -855,7 +856,7 @@ export function initHud(state: AppState): HudController {
   $("btn-cmd").onclick = openPalette;
   $("empty-sketch-problem").onclick = () => { state.activeTool = "ink"; state.inkMode = true; $("empty-state").classList.add("hidden"); renderHud(); state.showToast("Draw your problem or vehicle on the canvas · select any sketch to Crystallize into physics", 3800); };
   for (const [id, fn] of [
-    ["btn-new", () => { void resetWorkspace(`blank-${Date.now()}`, undefined, "Blank canvas ready — pick or drag a block from the Shelf"); }],
+    ["btn-new", () => { void resetWorkspace("untitled", undefined, "Blank canvas ready — pick or drag a block from the Shelf"); }],
     ["empty-open-shelf", () => openWorkspaceView("shelf")],
     ["btn-add-seq", () => { state.closeAllPopovers(); openSequenceBuilder(); }],
     ["btn-drone", () => resetWorkspace("evtol-quadrotor", seedDroneEvtol)],
@@ -866,7 +867,7 @@ export function initHud(state: AppState): HudController {
     ["btn-menu-review", () => { state.closeAllPopovers(); ACTIONS.find((a) => a.id === "toggle-presentation")?.run(state, controller); }],
     ["btn-view-visual", () => { state.visualMode = true; state.expandedMathCards.clear(); renderHud(); state.scheduleDraw(); }],
     ["btn-view-math", () => { state.visualMode = false; renderHud(); state.scheduleDraw(); }],
-    ["btn-mode-focus", () => { if (state.conceptBoardMode) { state.conceptBoardMode = false; renderHud(); state.fitCameraToCards(); } }],
+    ["btn-mode-focus", () => { state.conceptBoardMode = false; setWorkspacePreset("canvas"); renderHud(); state.fitCameraToCards(); }],
     ["btn-mode-board", () => { state.conceptBoardMode = true; setWorkspacePreset("canvas"); state.refresh(); state.fitCameraToCards(); }],
     ["empty-living-seed", () => {
       const res = state.commit([

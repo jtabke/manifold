@@ -346,6 +346,7 @@ body.presentation-mode .sequence-bar, body.presentation-mode .pareto-popover { b
 .cal-rm { appearance: none; border: none; background: transparent; color: var(--muted); font-size: 13px; line-height: 1; padding: 0 3px; cursor: pointer; border-radius: 4px; }
 .cal-rm:hover { color: var(--fail); background: var(--surface-elev); }
 .toast { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); background: var(--surface-solid); border: 1px solid var(--border); color: var(--ink); font-family: var(--font-mono); font-size: 11px; padding: 6px 12px; border-radius: 8px; box-shadow: var(--shadow-lg); pointer-events: none; z-index: 60; }
+body.ws-multi .toast { top: auto; bottom: 60px; }
 .ui-tooltip { position: fixed; z-index: 90; pointer-events: none; max-width: 280px; display: inline-flex; align-items: center; gap: 6px; background: var(--surface-solid); color: var(--ink); border: 1px solid var(--border); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 500; line-height: 1.3; box-shadow: var(--shadow-lg); }
 .ui-tooltip kbd { margin-left: 0; font-size: 9.5px; font-weight: 600; color: var(--ink); }
 .sequence-bar { position: fixed; bottom: 58px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: stretch; gap: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 5px 6px 4px; box-shadow: var(--shadow-lg); z-index: 26; max-width: calc(100vw - 24px); }
@@ -364,5 +365,12 @@ body:has(#pareto-popover:not(.hidden)) .sequence-bar { left: calc((100vw - 352px
 .doc-chip { max-width: 82px; font-size: 10px; } .hud-group .hud-btn { padding: 0 6px; font-size: 10.5px; } .hud-group .seg-btn { padding: 0 5px; font-size: 10px; }
 .hud-foot-left { gap: 2px; padding: 3px 4px; } .hud-foot-left .hud-btn { padding: 0 6px; font-size: 10.5px; } .hud-foot-left .hud-sep { margin: 0 2px; }
 .bottleneck-btn { max-width: 118px; } .zoom-btn { min-width: 40px; }
+}
+body.ws-multi #empty-state { display: none !important; }
+@media (max-width: 1280px) {
+#case-pills .pill-btn { max-width: 68px; font-size: 9.5px; padding: 0 4px; }
+#plane-pills .seg-btn, #view-mode-pills .seg-btn { padding: 0 4px; font-size: 9.5px; }
+.doc-chip { max-width: 68px; }
+.hud-group .hud-btn { padding: 0 5px; font-size: 10px; gap: 3px; }
 }
 @media (max-width: 1180px) { .hud-foot-right { gap: 2px; padding: 3px 4px; } .hud-foot-right .hud-btn { padding: 0 6px; font-size: 10.5px; } .bottleneck-btn { display: none !important; } }

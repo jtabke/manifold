@@ -336,7 +336,8 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       const piece = el("div", "ws-budget-seg");
       piece.style.width = `${Math.max(2, wPct).toFixed(1)}%`; piece.style.background = subsystemAccent(seg.tags);
       piece.title = `${seg.label}: ${fmtValUnit(seg.val, metricUnit)} (${share}%)`;
-      if (wPct >= 14) piece.textContent = `${seg.label.split(" ")[0]} ${share}%`;
+      const w0 = seg.label.split(/\s+/), shortLbl = /^\d/.test(w0[0] ?? "") && w0[1] ? `${w0[0]} ${w0[1]}` : (w0[0] ?? seg.label);
+      if (wPct >= 14) piece.textContent = `${shortLbl} ${share}%`;
       piece.onmouseenter = (e) => { e.stopPropagation(); state.hoveredCardId = seg.cardId; state.scheduleDraw(); };
       piece.onmouseleave = () => { if (state.hoveredCardId === seg.cardId) { state.hoveredCardId = null; state.scheduleDraw(); } };
       bar.appendChild(piece);
@@ -577,6 +578,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     rootEl.appendChild(buildDom(tree, total));
     if (!primaryCanvasMounted) { state.canvas.classList.add("hidden"); rootEl.appendChild(state.canvas); }
     else state.canvas.classList.remove("hidden");
+    if (btnSplit) btnSplit.classList.toggle("active", total > 1);
     saveWs(); hud.renderHud();
     requestAnimationFrame(() => { if (primaryCanvasMounted) state.fitCameraToCards(undefined, true); state.scheduleDraw(); });
   }

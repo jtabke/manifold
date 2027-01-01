@@ -321,16 +321,18 @@ export function drawCardSemanticPlate(
     drawTextPill(ctx, bx, y + padY, gw, gh, 4.5 / zoom, hasFail ? t.failBg : t.passBg, hasFail ? t.failFg : t.passFg, gText, bx + 5 / zoom, y + padY + gh / 2 + 0.5 / zoom);
     titleMaxW = Math.max(80, bx - (x + padX) - 8);
   }
+  const activeTab = card.model?.tabs.find((tb) => tb.id === (ce?.activeTab ?? card.model?.activeTab));
+  const plateTitle = card.model && card.model.tabs.length > 1 && activeTab ? activeTab.name : card.name;
   const titlePx = Math.min(20, 11.5 / zoom);
   ctx.font = sansFont(600, titlePx); ctx.fillStyle = t.inkSecondary; ctx.textBaseline = "top";
-  drawWrappedTitle(ctx, card.name, x + padX, y + padY, titleMaxW, titlePx * 1.24);
+  drawWrappedTitle(ctx, plateTitle, x + padX, y + padY, titleMaxW, titlePx * 1.24);
 
   const firstSym = pickPrimarySymbol(card, ce);
   if (firstSym) {
     const [symKey, symVal] = firstSym, nominalOnly = compactValueText(symVal.formatted).split("±")[0].trim();
-    const symPx = Math.min(16, 9.5 / zoom), valPx = Math.min(28, 15.5 / zoom), baseY = y + h - 16;
+    const symPx = Math.min(15, 9 / zoom), valPx = Math.min(26, 14.5 / zoom), baseY = y + h - 14;
     ctx.textBaseline = "bottom"; ctx.fillStyle = t.inkMuted;
-    drawFormattedMath(ctx, symKey, x + padX, baseY - valPx * 1.15, w - padX * 2, monoFont(500, symPx));
+    drawFormattedMath(ctx, symKey, x + padX, baseY - valPx * 1.38, w - padX * 2, monoFont(500, symPx));
     ctx.font = monoFont(600, valPx); ctx.fillStyle = t.ink;
     ctx.fillText(truncateToWidth(ctx, nominalOnly, w - padX * 2), x + padX, baseY);
   }

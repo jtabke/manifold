@@ -38,7 +38,8 @@
         "activeTab": "pack-21700",
         "symbols": {
           "E_bat": { "unit": "Wh", "scaleBy": "none", "lock": "tunable" },
-          "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum" }
+          "e_spec": { "unit": "Wh/kg", "scaleBy": "none", "lock": "tunable" },
+          "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum", "optimize": "minimize" }
         },
         "iterative": false
       },
@@ -73,6 +74,7 @@
         "activeTab": "fuel-v1",
         "symbols": {
           "E_fuel": { "unit": "Wh", "scaleBy": "none", "lock": "tunable" },
+          "e_fuel": { "unit": "Wh/kg", "scaleBy": "none", "lock": "tunable" },
           "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum" }
         },
         "iterative": false
@@ -108,7 +110,8 @@
         "activeTab": "gen-v1",
         "symbols": {
           "E_bat": { "unit": "Wh", "scaleBy": "none", "lock": "tunable" },
-          "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum" }
+          "e_spec": { "unit": "Wh/kg", "scaleBy": "none", "lock": "tunable" },
+          "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum", "optimize": "minimize" }
         },
         "iterative": false
       },
@@ -225,8 +228,9 @@
         ],
         "activeTab": "perf-v1",
         "symbols": {
+          "E_bat": { "unit": "Wh", "scaleBy": "none", "lock": "tunable" },
           "m_total": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "busOp": "sum" },
-          "endurance": { "unit": "min", "scaleBy": "none", "lock": "tunable" }
+          "endurance": { "unit": "min", "scaleBy": "none", "lock": "tunable", "optimize": "maximize" }
         },
         "iterative": false
       },

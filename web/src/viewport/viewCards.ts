@@ -374,7 +374,7 @@ export function drawParetoViewCard(ctx: CanvasRenderingContext2D, x: number, y: 
   ctx.save(); drawPill(ctx, vx, vy, vw, vh, 5, t.plotBg); ctx.clip();
   const pts = res.frontier, allPts = [res.baseline, ...pts], dual = Boolean(res.secondarySymbol);
   if (!allPts.length || (res.baseline.totalGates === 0 && !dual)) { ctx.font = FONT_SMALL; ctx.fillStyle = t.inkSubtle; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("Add ≥1 gate or 2 ↓/↑ goals to map trade-offs", vx + vw / 2, vy + vh / 2); ctx.restore(); return; }
-  const padL = dual ? 42 : 30, padR = 12, padT = 20, padB = 20, pw = Math.max(10, vw - padL - padR), ph = Math.max(10, vh - padT - padB);
+  const padL = dual ? 54 : 32, padR = 12, padT = 20, padB = 20, pw = Math.max(10, vw - padL - padR), ph = Math.max(10, vh - padT - padB);
   const objs = allPts.map((p) => p.objectiveValue), ys = dual ? allPts.map((p) => p.secondaryValue ?? 0) : allPts.map((p) => p.worstMarginPct);
   const minR = Math.min(...objs), maxR = Math.max(...objs), padO = Math.max((maxR - minR) * 0.14, Math.abs(minR) * 0.05, 1e-9), minO = minR - padO, maxO = maxR + padO;
   const minYr = Math.min(...ys), maxYr = Math.max(...ys), padY = dual ? Math.max((maxYr - minYr) * 0.14, Math.abs(minYr) * 0.05, 1e-9) : 6;
@@ -388,8 +388,9 @@ export function drawParetoViewCard(ctx: CanvasRenderingContext2D, x: number, y: 
     ctx.fillStyle = t.inkMuted; ctx.fillText("0%", vx + padL - 4, zY);
   } else {
     const su = res.secondaryUnit && res.secondaryUnit !== "1" ? res.secondaryUnit : "";
-    ctx.fillText(su ? formatScaledUnit(maxG, su) : fmtNum(maxG, 3), vx + padL - 4, vy + padT + 4);
-    ctx.fillText(su ? formatScaledUnit(minG, su) : fmtNum(minG, 3), vx + padL - 4, vy + padT + ph - 4);
+    const fmtY = (v: number) => su === "s" && Math.abs(maxG) >= 120 ? (Math.abs(maxG) >= 7200 ? `${fmtNum(v / 3600, 3)} h` : `${fmtNum(v / 60, 3)} min`) : su ? formatScaledUnit(v, su) : fmtNum(v, 3);
+    ctx.fillText(fmtY(maxG), vx + padL - 4, vy + padT + 4);
+    ctx.fillText(fmtY(minG), vx + padL - 4, vy + padT + ph - 4);
   }
   ctx.strokeStyle = t.divider; ctx.strokeRect(vx + padL, vy + padT, pw, ph);
   const sorted = [...pts].sort((a, b) => a.objectiveValue - b.objectiveValue);
@@ -402,8 +403,9 @@ export function drawParetoViewCard(ctx: CanvasRenderingContext2D, x: number, y: 
     if (isAct) { ctx.save(); ctx.strokeStyle = t.accent; ctx.lineWidth = 1; ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(cx, vy + padT); ctx.lineTo(cx, vy + padT + ph); ctx.moveTo(vx + padL, cy); ctx.lineTo(vx + padL + pw, cy); ctx.stroke(); ctx.setLineDash([]); ctx.beginPath(); ctx.arc(cx, cy, 7.5, 0, Math.PI * 2); ctx.lineWidth = 1.8; ctx.stroke(); ctx.restore(); }
     ctx.fillStyle = col; ctx.strokeStyle = t.cardBg; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.arc(cx, cy, isAct ? 4.8 : 3.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
-  const hdr = dual ? `${res.primaryMaximize ? "↑" : "↓"}${res.objectiveSymbol} vs ${res.secondaryMaximize ? "↑" : "↓"}${res.secondarySymbol} · ${pts.length} trade-offs` : `${res.primaryMaximize ? "↑" : "↓"}${res.objectiveSymbol} · ${pts.length} frontier`;
+  const hdr = dual ? `${res.primaryMaximize ? "↑" : "↓"}${res.objectiveSymbol} vs ${res.secondaryMaximize ? "↑" : "↓"}${res.secondarySymbol} · ${pts.length} trade-offs` : `${res.primaryMaximize ? "↑" : "↓"}${res.objectiveSymbol} vs Worst Margin · ${pts.length} frontier`;
   ctx.font = `600 9px ${MONO_FAMILY}`; ctx.fillStyle = t.inkMuted; ctx.textAlign = "left"; ctx.fillText(fmtNum(minO, 3), vx + padL, vy + vh - 8);
+  ctx.textAlign = "center"; ctx.fillText(res.objectiveUnit && res.objectiveUnit !== "1" ? `${res.objectiveSymbol} (${res.objectiveUnit})` : res.objectiveSymbol, vx + padL + pw / 2, vy + vh - 8);
   ctx.textAlign = "right"; ctx.fillText(fmtNum(maxO, 3), vx + padL + pw, vy + vh - 8);
   ctx.textAlign = "left"; ctx.fillStyle = t.inkSecondary; ctx.fillText(truncateToWidth(ctx, hdr, pw), vx + padL, vy + 10);
   ctx.restore();
