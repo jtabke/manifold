@@ -464,13 +464,15 @@ export function createAppState(
       const cards = ids?.length ? ids.map((id) => state.doc.cards[id]).filter(Boolean) : Object.values(state.doc.cards);
       let target: Camera = { x: 40, y: 30, zoom: 1 };
       if (state.conceptBoardMode && state.doc.cases.length > 1 && cards.length > 0 && !ids?.length) {
-        const { minX, minY, maxX, maxY } = cardsBounds(cards);
-        const bw = Math.max(760, maxX - minX + 80), bh = Math.max(520, maxY - minY + 124), gap = 72;
+        const sharedRefs = cards.filter((c) => !c.model && c.visual?.type === "sketch"), sysCards = cards.filter((c) => !sharedRefs.includes(c));
+        const { minX, minY, maxX, maxY } = cardsBounds(sysCards.length ? sysCards : cards);
+        const bw = Math.max(760, maxX - minX + 80), bh = Math.max(540, maxY - minY + 142), gap = 72;
+        const topOff = sharedRefs.length ? Math.max(...sharedRefs.map((c) => c.bounds.height)) + 28 : 0;
         const n = state.doc.cases.length, cols = Math.min(2, n), rows = Math.ceil(n / cols);
-        const totW = cols * bw + (cols - 1) * gap, totH = rows * bh + (rows - 1) * gap;
+        const totW = cols * bw + (cols - 1) * gap, totH = rows * bh + (rows - 1) * gap + topOff;
         const availW = Math.max(320, state.canvas.clientWidth), availH = Math.max(240, state.canvas.clientHeight);
         const zoom = Math.min(0.9, Math.max(0.1, Math.min((availW - 96) / totW, (availH - 136) / totH)));
-        target = { zoom, x: availW / 2 - (totW / 2) * zoom, y: availH / 2 - (totH / 2) * zoom };
+        target = { zoom, x: availW / 2 - (totW / 2) * zoom, y: availH / 2 - (totH / 2) * zoom + topOff * zoom };
         state.glideCameraTo(target, instant ? 0 : 220);
         return;
       }

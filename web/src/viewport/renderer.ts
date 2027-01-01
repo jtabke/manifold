@@ -49,7 +49,7 @@ export interface RenderState {
   cropCardId?: string | null; cropDragRect?: Rect | null; activeSeqStepIndex?: number | null; activeSeqStepCaseId?: string | null;
   hoveredError?: HoveredErrorState | null; xrayTarget?: XrayTargetState | null; draftInk?: DraftInkState | null;
   visualMode?: boolean; expandedMathCards?: Set<string>;
-  conceptBoardMode?: boolean; conceptSnapshots?: Map<string, EvaluatedSnapshot>;
+  conceptBoardMode?: boolean; conceptSnapshots?: Map<string, EvaluatedSnapshot>; hideSharedRefs?: boolean;
 }
 
 interface PortAnchors { out: Map<string, Point2D>; in: Map<string, Point2D> }
@@ -221,11 +221,22 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
 
   if (state.conceptBoardMode && doc.cases.length > 1 && state.conceptSnapshots?.size) {
     const cards = Object.values(doc.cards).filter((c) => !c.muted);
+    const sharedRefs = cards.filter((c) => !c.model && c.visual?.type === "sketch");
+    const sysCards = cards.filter((c) => !sharedRefs.includes(c));
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const c of cards) { minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + computeCardHeight(c, snap.cards[c.id], false, state.visualMode, state.expandedMathCards)); }
+    for (const c of sysCards) { minX = Math.min(minX, c.bounds.x); minY = Math.min(minY, c.bounds.y); maxX = Math.max(maxX, c.bounds.x + c.bounds.width); maxY = Math.max(maxY, c.bounds.y + computeCardHeight(c, snap.cards[c.id], false, state.visualMode, state.expandedMathCards)); }
     if (!Number.isFinite(minX)) { minX = 0; minY = 0; maxX = 680; maxY = 420; }
     const bw = Math.max(760, maxX - minX + 80), bh = Math.max(540, maxY - minY + 142), gap = 72;
     const cols = Math.min(2, doc.cases.length), activeId = snap.activeCases[0] ?? doc.cases[0]?.id;
+    const boardW = cols * bw + (cols - 1) * gap;
+    if (sharedRefs.length) {
+      const refW = sharedRefs.reduce((s, c) => s + c.bounds.width + 24, -24);
+      let rx = (boardW - refW) / 2;
+      for (const sc of sharedRefs) {
+        if (sc.visual?.type === "sketch") drawSketchMarks(ctx, sc.visual.marks, rx, -sc.bounds.height - 24, sc.bounds.width, sc.bounds.height);
+        rx += sc.bounds.width + 24;
+      }
+    }
     // Discover primary rollup symbol for proportional bars across all concept artboards
     let bSym = "", bUnit = "";
     for (const c of cards) for (const [s, m] of Object.entries(c.model?.symbols ?? {})) if (m.rollup) { const v = snap.cards[c.id]?.symbols[s]?.value; if (v && (v.kind === "scalar" || v.kind === "ensemble") && v.unit && v.unit !== "1") { bSym = s; bUnit = v.unit; break; } }
@@ -262,7 +273,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       // Render live evaluated system inside artboard body (with diff highlight vs baseline concept)
       ctx.save(); ctx.beginPath(); ctx.rect(bx + 2, by + 60, bw - 4, bh - 102); ctx.clip();
       ctx.translate(bx + 40 - minX, by + 72 - minY);
-      renderCanvas(ctx, bw, bh, { ...state, snap: sn, baselineSnap: idx > 0 ? baseSnap : null, blinkActive: false, deltaAlpha: idx > 0 ? 0.9 : 0, conceptBoardMode: false, camera: { x: 0, y: 0, zoom: 1 }, selectedCardIds: new Set(), hoveredCardId: null, showMinimap: false, pieMenu: null, probe: null });
+      renderCanvas(ctx, bw, bh, { ...state, snap: sn, baselineSnap: idx > 0 ? baseSnap : null, blinkActive: false, deltaAlpha: idx > 0 ? 0.9 : 0, conceptBoardMode: false, hideSharedRefs: true, camera: { x: 0, y: 0, zoom: 1 }, selectedCardIds: new Set(), hoveredCardId: null, showMinimap: false, pieMenu: null, probe: null });
       ctx.restore();
 
       // Proportional stacked budget bar at artboard bottom
@@ -304,7 +315,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
   }
 
   const collapsedParents = state.collapsedParents ?? new Set<string>(), hiddenCards = hiddenByCollapsedParent(doc, collapsedParents);
-  for (const c of Object.values(doc.cards)) if (!c.muted && snap.cards[c.id]?.status.state === "muted") hiddenCards.add(c.id);
+  for (const c of Object.values(doc.cards)) if ((!c.muted && snap.cards[c.id]?.status.state === "muted") || (state.hideSharedRefs && !c.model && c.visual?.type === "sketch")) hiddenCards.add(c.id);
   const collapsedAncestorOf = new Map<string, string>(), collapsedDescendants = new Map<string, Card[]>();
   if (collapsedParents.size > 0) {
     for (const card of Object.values(doc.cards)) {
