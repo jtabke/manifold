@@ -35,7 +35,7 @@ export function drawRoundedPolyline(ctx: CanvasRenderingContext2D, pts: Point2D[
 
 export function computeSubsystemHulls(doc: Document, snap: EvaluatedSnapshot, cardPlots: Map<string, CardPlotData>, heightOf: (card: Card, ce: CardEval | undefined, hasPlot: boolean) => number): SubsystemHull[] {
   const byTag = new Map<string, Card[]>();
-  for (const card of Object.values(doc.cards)) if (card.tags[0]) (byTag.get(card.tags[0]) ?? byTag.set(card.tags[0], []).get(card.tags[0])!).push(card);
+  for (const card of Object.values(doc.cards)) if (card.tags[0] && !card.muted && snap.cards[card.id]?.status.state !== "muted") (byTag.get(card.tags[0]) ?? byTag.set(card.tags[0], []).get(card.tags[0])!).push(card);
   const hulls: SubsystemHull[] = [];
   for (const [tag, cards] of byTag.entries()) {
     if (cards.length < 2) continue;
