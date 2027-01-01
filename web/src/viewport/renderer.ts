@@ -210,12 +210,15 @@ function drawSignalPulse(ctx: CanvasRenderingContext2D, pipeColor: string, ink: 
 /** Immediate-mode Canvas2D scene graph renderer. */
 export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, height: number, state: RenderState): HitRegion[] {
   const { doc, snap, camera } = state, theme = getTheme(state.theme).palette, hitRegions: HitRegion[] = [];
-  ctx.save(); ctx.fillStyle = theme.bg; ctx.fillRect(0, 0, width, height);
-  drawDraftingGrid(ctx, width, height, camera, theme);
-  if (getTheme(state.theme).polarity === "dark") {
-    const vig = ctx.createRadialGradient(width * 0.5, height * 0.48, Math.min(width, height) * 0.25, width * 0.5, height * 0.5, Math.max(width, height) * 0.78);
-    vig.addColorStop(0, "rgba(56, 189, 248, 0.035)"); vig.addColorStop(1, "rgba(0, 0, 0, 0.28)");
-    ctx.fillStyle = vig; ctx.fillRect(0, 0, width, height);
+  ctx.save();
+  if (!state.hideSharedRefs) {
+    ctx.fillStyle = theme.bg; ctx.fillRect(0, 0, width, height);
+    drawDraftingGrid(ctx, width, height, camera, theme);
+    if (getTheme(state.theme).polarity === "dark") {
+      const vig = ctx.createRadialGradient(width * 0.5, height * 0.48, Math.min(width, height) * 0.25, width * 0.5, height * 0.5, Math.max(width, height) * 0.78);
+      vig.addColorStop(0, "rgba(56, 189, 248, 0.035)"); vig.addColorStop(1, "rgba(0, 0, 0, 0.28)");
+      ctx.fillStyle = vig; ctx.fillRect(0, 0, width, height);
+    }
   }
   ctx.translate(camera.x, camera.y); ctx.scale(camera.zoom, camera.zoom);
 
@@ -270,8 +273,9 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       hitRegions.push({ kind: "artboardFocus", cardId: k.id, rect: { x: bx, y: by, width: bw, height: bh } }, { kind: "artboardFocus", cardId: k.id, rect: focusRect }, { kind: "artboardFork", cardId: k.id, rect: forkRect });
       drawDivider(ctx, bx, by + 58, bw, theme.divider);
 
-      // Render live evaluated system inside artboard body (with diff highlight vs baseline concept)
-      ctx.save(); ctx.beginPath(); ctx.rect(bx + 2, by + 60, bw - 4, bh - 102); ctx.clip();
+      // Render live evaluated system inside artboard body (seamless edge-to-edge fill)
+      ctx.save(); ctx.beginPath(); ctx.rect(bx + 2, by + 59, bw - 4, bh - 101); ctx.clip();
+      ctx.fillStyle = theme.bg; ctx.fillRect(bx + 2, by + 59, bw - 4, bh - 101);
       ctx.translate(bx + 40 - minX, by + 72 - minY);
       renderCanvas(ctx, bw, bh, { ...state, snap: sn, baselineSnap: idx > 0 ? baseSnap : null, blinkActive: false, deltaAlpha: idx > 0 ? 0.9 : 0, conceptBoardMode: false, hideSharedRefs: true, camera: { x: 0, y: 0, zoom: 1 }, selectedCardIds: new Set(), hoveredCardId: null, showMinimap: false, pieMenu: null, probe: null });
       ctx.restore();
