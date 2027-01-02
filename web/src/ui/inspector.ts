@@ -21,17 +21,20 @@ export function closeInspector(): void {
 export function openSketchEditPopover(state: AppState, cardId: string, anchor?: { x: number; y: number }): void {
   const card = state.doc.cards[cardId];
   if (!card || card.visual?.type !== "sketch") return;
-  const w = 336, scR = state.worldToScreen(card.bounds.x + card.bounds.width + 16, card.bounds.y);
-  const scL = state.worldToScreen(card.bounds.x - w - 16, card.bounds.y);
-  const scB = state.worldToScreen(card.bounds.x, card.bounds.y + card.bounds.height + 16);
-  const pos = anchor ?? (scR.x + w <= window.innerWidth - 12 ? scR : scL.x >= 12 ? scL : scB);
+  const w = 276, pos = anchor ?? { x: window.innerWidth - w - 16, y: 62 };
   const pop = mountPopover(pos.x, pos.y, w);
   state.editingSketchCardId = cardId; state.xrayModifierGroupId = null; state.selectCard(cardId);
+  const scRight = state.worldToScreen(card.bounds.x + card.bounds.width, card.bounds.y).x;
+  if (!anchor && scRight > pos.x - 20) {
+    const shift = scRight - (pos.x - 24);
+    if (state.camera.x - shift < 20 && state.camera.zoom > 0.72) { state.camera.zoom = Math.max(0.76, state.camera.zoom * 0.84); state.camera.x = 24; }
+    else state.camera.x -= shift;
+  }
   activeEditState = state;
   const redraw = () => openSketchEditPopover(state, cardId, pos);
-  const head = el("div", "insp-head"), doneBtn = el("button", "hud-btn primary-btn", "Done (Tab)");
-  doneBtn.onclick = closeInspector;
-  head.append(el("div", "insp-title", `Edit Sketch · ${card.name}`), doneBtn);
+  const head = el("div", "insp-head"), doneBtn = el("button", "hud-btn primary-btn", "Done");
+  doneBtn.title = "Exit Sketch Edit Mode (Tab / Esc)"; doneBtn.onclick = closeInspector;
+  head.append(el("div", "insp-title", card.name), doneBtn);
   pop.appendChild(head);
 
   // Driving upstream Flow links
@@ -81,10 +84,10 @@ export function openSketchEditPopover(state: AppState, cardId: string, anchor?: 
   const firstGate = drivers.flatMap((d) => state.snap.cards[d.id]?.gates ?? [])[0]?.raw.split(/[<>=≤≥]/)[0]?.trim() ?? "TWR";
   const addMod = (m: SketchModifier, desc: string) => commitSketch(vis.marks, [...(vis.modifiers ?? []), m], desc);
   const mkAdd = (lbl: string, fn: () => void) => { const b = el("button", "hud-btn", lbl); b.onclick = fn; addBar.appendChild(b); };
-  mkAdd("+ Radial Array", () => addMod({ op: "array", mode: "radial", count: 4, inactiveStyle: "fault", muted: false, radius: 0, startDeg: 0, sweepDeg: 360 }, "Add Radial Array"));
-  mkAdd("+ Mirror X", () => addMod({ op: "mirror", axis: "x", offset: 0.5, muted: false }, "Add Mirror X"));
+  mkAdd("+ Array", () => addMod({ op: "array", mode: "radial", count: 4, inactiveStyle: "fault", muted: false, radius: 0, startDeg: 0, sweepDeg: 360 }, "Add Radial Array"));
+  mkAdd("+ Mirror", () => addMod({ op: "mirror", axis: "x", offset: 0.5, muted: false }, "Add Mirror X"));
   mkAdd("+ Trim", () => { const e = window.prompt("Trim progress expression (0..1):", "endurance / (28 min)"); if (e?.trim()) addMod({ op: "trim", progress: e.trim(), muted: false }, "Add Trim modifier"); });
-  mkAdd("+ Colorize", () => addMod({ op: "colorize", gate: firstGate, muted: false }, `Colorize by ${firstGate}`));
+  mkAdd("+ Color", () => addMod({ op: "colorize", gate: firstGate, muted: false }, `Colorize by ${firstGate}`));
   pop.appendChild(addBar);
   state.scheduleDraw();
 }

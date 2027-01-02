@@ -399,22 +399,23 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     const useSumHub = Boolean(sumGrp && sumGrp.count >= 2 && rawEnd.x - start.x > 156);
     const end = useSumHub ? { x: rawEnd.x - 134, y: rawEnd.y } : rawEnd;
     const le = linkEvalMap.get(link.id), isLinkSelected = state.selectedLinkId === link.id;
+    const editSk = state.editingSketchCardId ?? null;
+    const isDirectEditLink = Boolean(editSk && toCard.id === editSk);
     const inFocus = (id: string) => id === focusId || upstreamSet.has(id) || downstreamSet.has(id);
-    const isUpLink = focusId !== null && (toCard.id === focusId || upstreamSet.has(toCard.id)) && upstreamSet.has(fromCard.id);
-    const isDownLink = focusId !== null && (fromCard.id === focusId || downstreamSet.has(fromCard.id)) && downstreamSet.has(toCard.id);
-    const isHighlighted = isLinkSelected || (focusId !== null && inFocus(fromCard.id) && inFocus(toCard.id));
+    const isUpLink = !editSk && focusId !== null && (toCard.id === focusId || upstreamSet.has(toCard.id)) && upstreamSet.has(fromCard.id);
+    const isDownLink = !editSk && focusId !== null && (fromCard.id === focusId || downstreamSet.has(fromCard.id)) && downstreamSet.has(toCard.id);
+    const isHighlighted = isLinkSelected || isDirectEditLink || (!editSk && focusId !== null && inFocus(fromCard.id) && inFocus(toCard.id));
     const isHover1Hop = hoverId !== null && (fromCard.id === hoverId || toCard.id === hoverId);
-    const dimByFocus = focusId !== null && !isHighlighted;
+    const dimByFocus = !editSk && focusId !== null && !isHighlighted;
     const dimByTag = state.activeTag !== null && !fromCard.tags.includes(state.activeTag) && !toCard.tags.includes(state.activeTag);
     const blockers = cardAabbs.filter((b) => b.id !== fromCard.id && b.id !== toCard.id && segmentIntersectsRect(start.x, start.y, end.x, end.y, b.x - 10, b.y - 10, b.w + 20, b.h + 20));
     ctx.save();
-    if (state.editingSketchCardId && toCard.id !== state.editingSketchCardId) ctx.globalAlpha *= 0.2;
     const isProvenance = link.kind.type === "provenance", isStale = isProvenance && staleLinkIds.has(link.id);
-    const baseAlpha = lod === 1 && !isHighlighted ? (isCrossSubsystem ? 0.34 : 0.2) : isStale ? 0.92 : isProvenance ? 0.6 : 0.88;
-    ctx.globalAlpha = dimByFocus || dimByTag ? 0.1 : link.muted ? 0.25 : isHover1Hop ? 0.98 : (hoverId !== null && !isHighlighted) ? 0.28 : baseAlpha;
+    const baseAlpha = lod === 1 && !isHighlighted ? (isCrossSubsystem ? 0.34 : 0.2) : isStale ? 0.92 : isProvenance ? 0.6 : 0.86;
+    ctx.globalAlpha = editSk ? (isDirectEditLink ? 0.95 : 0.14) : dimByFocus || dimByTag ? 0.1 : link.muted ? 0.25 : isHover1Hop ? 0.98 : (hoverId !== null && !isHighlighted) ? 0.28 : baseAlpha;
     const isErr = Boolean(le && ERR_LINK_STATUS.has(le.status));
     const subCol = !isProvenance && fromCard.tags.length ? subsystemAccent(fromCard.tags) : theme.linkDefault;
-    const stroke = isLinkSelected ? theme.ink : isErr ? theme.failFg : isStale ? theme.amberFg : isUpLink ? theme.amberFg
+    const stroke = isLinkSelected ? theme.ink : isDirectEditLink ? "#38bdf8" : isErr ? theme.failFg : isStale ? theme.amberFg : isUpLink ? theme.amberFg
       : isDownLink ? theme.accent : isHover1Hop ? (toCard.id === hoverId ? theme.amberFg : subCol) : isProvenance ? theme.inkSubtle : subCol;
     ctx.strokeStyle = stroke;
     const fm = flowMag.get(link.id), fUnit = link.from.anchor === "symbol" ? ((snap.cards[link.from.cardId]?.symbols[link.from.symbol]?.value as { unit?: string } | undefined)?.unit ?? "") : "";
@@ -444,7 +445,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       drawRoundedPolyline(ctx, [start, { x: busX, y: start.y }, { x: busX, y: end.y }, end], 8);
       ctx.stroke(); midpoint = { x: busX, y: (start.y + end.y) * 0.5 };
     }
-    const shouldPulse = !isProvenance && !link.muted && !dimByFocus && !dimByTag && (fm === undefined || fm > 1e-9);
+    const shouldPulse = !isProvenance && !link.muted && !dimByFocus && !dimByTag && (!editSk || isDirectEditLink) && (fm === undefined || fm > 1e-9);
     if (shouldPulse) drawSignalPulse(ctx, isErr ? theme.failFg : isUpLink || (hoverId && toCard.id === hoverId) ? theme.amberFg : stroke, theme.ink, lod, camera.zoom, state.nowMs ?? 0);
     ctx.setLineDash([]);
     if (lod === 0 || isHighlighted || (lod === 1 && isCrossSubsystem)) {
@@ -454,7 +455,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     }
     if (useSumHub && sumGrp && !sumGrp.drawn) {
       sumGrp.drawn = true;
-      ctx.save(); ctx.globalAlpha = 0.94; ctx.strokeStyle = theme.accent; ctx.lineWidth = 2.0;
+      ctx.save(); ctx.globalAlpha = editSk ? 0.16 : 0.94; ctx.strokeStyle = theme.accent; ctx.lineWidth = 2.0;
       ctx.beginPath(); ctx.moveTo(end.x, end.y); ctx.lineTo(rawEnd.x, rawEnd.y); ctx.stroke();
       drawArrowhead(ctx, rawEnd.x, rawEnd.y, 0, 6.8, 0.45);
       // Σ junction badge
@@ -466,24 +467,26 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       const sumLbl = sumFmt ? `${sumGrp.toSym} ${compactValueText(sumFmt).split("±")[0].trim()}` : sumGrp.toSym;
       ctx.font = FONT_LINK_PILL; const sw = ctx.measureText(sumLbl).width + 10, sh = 15, sx = end.x + (rawEnd.x - end.x - sw) / 2, sy = end.y - sh / 2;
       placedPills.push({ x: sx, y: sy, width: sw, height: sh });
-      deferredPills.push({ px: sx, py: sy, pw: sw, ph: sh, label: sumLbl, alpha: 0.96, bg: theme.linkPillBg, border: theme.accent, fg: theme.ink });
+      deferredPills.push({ px: sx, py: sy, pw: sw, ph: sh, label: sumLbl, alpha: editSk ? 0.16 : 0.96, bg: theme.linkPillBg, border: theme.accent, fg: theme.ink });
       ctx.restore();
     }
-    const showQuietPill = lod === 0 && !isProvenance && !link.muted && !useSumHub && !state.hideSharedRefs && end.x - start.x >= 96;
-    if (isLinkSelected || isHighlighted || isHover1Hop || isErr || isStale || showQuietPill) {
+    const symName = link.from.anchor === "symbol" ? link.from.symbol : "";
+    const valShort = le?.formatted && le.formatted !== "—" && le.formatted !== "live" ? compactValueText(le.formatted).split("±")[0].trim() : "";
+    const hasMeaningfulLabel = isErr || isStale || Boolean(symName || valShort);
+    const showQuietPill = lod === 0 && !editSk && !isProvenance && !link.muted && !useSumHub && !state.hideSharedRefs && hasMeaningfulLabel && end.x - start.x >= 120;
+    const showFocusedPill = hasMeaningfulLabel && !useSumHub && (isLinkSelected || isHover1Hop || isErr || isStale || (!editSk && isHighlighted));
+    if (showFocusedPill || showQuietPill || (useSumHub && (isLinkSelected || isHover1Hop))) {
       const errLbl = le?.status === "cycle" ? "! CYCLE" : le?.status === "unit-mismatch" ? "! UNIT" : le?.status === "missing-source" ? "! MISSING"
         : le?.message ? `! ${le.message.slice(0, 18)}${le.message.length > 18 ? "…" : ""}` : "! ERR";
-      const symName = link.from.anchor === "symbol" ? link.from.symbol : "";
-      const valShort = le?.formatted && le.formatted !== "—" ? compactValueText(le.formatted).split("±")[0].trim() : "";
       const label = isStale ? "! STALE" : isErr ? errLbl : symName && valShort ? `${symName} ${valShort}` : valShort || symName || "·";
       ctx.font = FONT_LINK_PILL;
       const pw = Math.max(22, ctx.measureText(label).width + 10), ph = 15;
       const anchorNearInput = !isProvenance && !isStale && end.x - start.x >= pw + 28;
       const px = anchorNearInput ? end.x - pw - 13 : midpoint.x - pw / 2;
       let py = anchorNearInput ? end.y - ph / 2 : midpoint.y - ph / 2;
-      const overlaps = (rx: number, ry: number) => placedPills.some((p) => rx < p.x + p.width + 2 && rx + pw + 2 > p.x && ry < p.y + p.height + 2 && ry + ph + 2 > p.y);
-      for (let step = 1; step <= 5 && overlaps(px, py); step++) {
-        const up = py - step * (ph + 3), dn = py + step * (ph + 3);
+      const overlaps = (rx: number, ry: number) => placedPills.some((p) => rx < p.x + p.width + 4 && rx + pw + 4 > p.x && ry < p.y + p.height + 5 && ry + ph + 5 > p.y);
+      for (let step = 1; step <= 6 && overlaps(px, py); step++) {
+        const up = py - step * (ph + 6), dn = py + step * (ph + 6);
         if (!overlaps(px, up)) { py = up; break; } if (!overlaps(px, dn)) { py = dn; break; }
       }
       placedPills.push({ x: px, y: py, width: pw, height: ph });
