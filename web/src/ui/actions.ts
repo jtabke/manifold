@@ -93,7 +93,7 @@ export const ACTIONS: ActionDef[] = [
     if (id) s.toggleCardPlot(id);
   }, { shortcut: "P", keywords: "chart graph curve trade", when: (s) => s.selectedCardIds.size === 1 }),
   act("duplicate-selected", "Duplicate Selected Card(s)", (_s, h) => h.duplicateSelectedCards(), { shortcut: "⌘D", keywords: "copy clone", when: (s) => s.selectedCardIds.size > 0 }),
-  act("stamp-blueprint", "Stamp Blueprint", (s) => {
+  act("stamp-blueprint", "Insert Blueprint", (s) => {
     const bps = s.listBlueprints();
     if (bps.length) startBlueprintStamp(s, bps[bps.length - 1]);
   }, { shortcut: "Shift+B", keywords: "blueprint template stamp module pattern" }),
@@ -104,7 +104,7 @@ export const ACTIONS: ActionDef[] = [
 export function matchActions(query: string, state: AppState): ActionDef[] {
   const q = query.trim().toLowerCase();
   const bpActions = state.listBlueprints().map((bp) =>
-    act(`stamp-bp-${bp.id}`, `Stamp Blueprint: ${bp.name}`, (s) => startBlueprintStamp(s, bp), {
+    act(`stamp-bp-${bp.id}`, `Insert Blueprint: ${bp.name}`, (s) => startBlueprintStamp(s, bp), {
       keywords: `blueprint template stamp ${bp.name.toLowerCase()}`,
     }),
   );

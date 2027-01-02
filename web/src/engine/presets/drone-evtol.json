@@ -3,7 +3,7 @@
     "op": "addCard",
     "card": {
       "id": "battery",
-      "name": "Li-Ion Battery Pack",
+      "name": "Battery Pack",
       "revision": 0,
       "bounds": { "x": 40, "y": 60, "width": 292, "height": 168 },
       "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
@@ -13,105 +13,33 @@
       "model": {
         "tabs": [
           {
-            "id": "pack-21700",
-            "name": "21700 Pack",
+            "id": "pack-360",
+            "name": "360 Wh/kg Pack",
             "fidelity": { "kind": "equations" },
             "lines": [
-              "E_bat = 420 ± 15 Wh",
-              "eta_pack = 0.88",
-              "e_spec = 190 Wh/kg",
-              "mass = E_bat / e_spec"
+              "E_bat = 1850 ± 50 Wh",
+              "eta_pack = 0.90",
+              "e_spec = 360 Wh/kg",
+              "mass = (E_bat / e_spec) in lb"
             ]
           },
           {
-            "id": "pack-ssb",
-            "name": "Solid-State",
+            "id": "pack-340",
+            "name": "340 Wh/kg High-C",
             "fidelity": { "kind": "equations" },
             "lines": [
-              "E_bat = 520 ± 15 Wh",
-              "eta_pack = 0.90",
-              "e_spec = 280 Wh/kg",
-              "mass = E_bat / e_spec"
+              "E_bat = 2100 ± 60 Wh",
+              "eta_pack = 0.89",
+              "e_spec = 340 Wh/kg",
+              "mass = (E_bat / e_spec) in lb"
             ]
           }
         ],
-        "activeTab": "pack-21700",
+        "activeTab": "pack-360",
         "symbols": {
           "E_bat": { "unit": "Wh", "scaleBy": "none", "lock": "tunable" },
           "e_spec": { "unit": "Wh/kg", "scaleBy": "none", "lock": "tunable" },
-          "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum", "optimize": "minimize" }
-        },
-        "iterative": false
-      },
-      "markup": [],
-      "metadata": {}
-    }
-  },
-  {
-    "op": "addCard",
-    "card": {
-      "id": "fuel_tank",
-      "name": "Fuel Tank (Avgas)",
-      "revision": 0,
-      "bounds": { "x": 40, "y": 40, "width": 250, "height": 146 },
-      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
-      "tags": ["thermal"],
-      "muted": false,
-      "count": 1,
-      "model": {
-        "tabs": [
-          {
-            "id": "fuel-v1",
-            "name": "Fuel Tank",
-            "fidelity": { "kind": "equations" },
-            "lines": [
-              "E_fuel = 1400 ± 40 Wh",
-              "e_fuel = 1200 Wh/kg",
-              "mass = E_fuel / e_fuel + 0.25 kg"
-            ]
-          }
-        ],
-        "activeTab": "fuel-v1",
-        "symbols": {
-          "E_fuel": { "unit": "Wh", "scaleBy": "none", "lock": "tunable" },
-          "e_fuel": { "unit": "Wh/kg", "scaleBy": "none", "lock": "tunable" },
-          "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum" }
-        },
-        "iterative": false
-      },
-      "markup": [],
-      "metadata": {}
-    }
-  },
-  {
-    "op": "addCard",
-    "card": {
-      "id": "generator",
-      "name": "IC Generator",
-      "revision": 0,
-      "bounds": { "x": 340, "y": 40, "width": 250, "height": 146 },
-      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
-      "tags": ["thermal"],
-      "muted": false,
-      "count": 1,
-      "model": {
-        "tabs": [
-          {
-            "id": "gen-v1",
-            "name": "2-Stroke Gen",
-            "fidelity": { "kind": "equations" },
-            "lines": [
-              "eta_pack = 0.34",
-              "E_bat = E_fuel",
-              "mass = 1.15 ± 0.05 kg"
-            ]
-          }
-        ],
-        "activeTab": "gen-v1",
-        "symbols": {
-          "E_bat": { "unit": "Wh", "scaleBy": "none", "lock": "tunable" },
-          "e_spec": { "unit": "Wh/kg", "scaleBy": "none", "lock": "tunable" },
-          "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum", "optimize": "minimize" }
+          "mass": { "unit": "lb", "scaleBy": "none", "lock": "tunable", "rollup": "sum", "optimize": "minimize" }
         },
         "iterative": false
       },
@@ -123,38 +51,56 @@
     "op": "addCard",
     "card": {
       "id": "prop",
-      "name": "Quad Propulsion (4×)",
+      "name": "Rotor & Drive System",
       "revision": 0,
-      "bounds": { "x": 40, "y": 270, "width": 292, "height": 150 },
+      "bounds": { "x": 40, "y": 266, "width": 292, "height": 152 },
       "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
       "tags": ["propulsion"],
       "muted": false,
-      "count": 4,
+      "count": 1,
       "model": {
         "tabs": [
           {
-            "id": "prop-16",
-            "name": "16 in Carbon",
+            "id": "heli-main",
+            "name": "Single Main Rotor",
             "fidelity": { "kind": "equations" },
             "lines": [
-              "T_motor = 34 ± 1.2 N",
-              "mass = 0.34 kg"
+              "T_motor = 1050 ± 25 N",
+              "mass = 8.4 ± 0.3 lb"
             ]
           },
           {
-            "id": "prop-18",
-            "name": "18 in High-Lift",
+            "id": "hex-6",
+            "name": "6× Heavy Hex",
             "fidelity": { "kind": "equations" },
             "lines": [
-              "T_motor = 42 ± 1.5 N",
-              "mass = 0.44 kg"
+              "T_motor = 1120 ± 30 N",
+              "mass = 9.8 ± 0.4 lb"
+            ]
+          },
+          {
+            "id": "octo-8",
+            "name": "8× Heavy Octo",
+            "fidelity": { "kind": "equations" },
+            "lines": [
+              "T_motor = 1780 ± 45 N",
+              "mass = 19.2 ± 0.6 lb"
+            ]
+          },
+          {
+            "id": "tri-tilt",
+            "name": "3× Tilt Prop-Rotor",
+            "fidelity": { "kind": "equations" },
+            "lines": [
+              "T_motor = 1140 ± 30 N",
+              "mass = 10.6 ± 0.4 lb"
             ]
           }
         ],
-        "activeTab": "prop-16",
+        "activeTab": "heli-main",
         "symbols": {
           "T_motor": { "unit": "N", "scaleBy": "activeCount", "lock": "tunable" },
-          "mass": { "unit": "kg", "scaleBy": "installedCount", "lock": "tunable", "rollup": "sum" }
+          "mass": { "unit": "lb", "scaleBy": "installedCount", "lock": "tunable", "rollup": "sum" }
         },
         "iterative": false
       },
@@ -168,7 +114,7 @@
       "id": "airframe",
       "name": "Airframe & Payload",
       "revision": 0,
-      "bounds": { "x": 40, "y": 460, "width": 292, "height": 168 },
+      "bounds": { "x": 40, "y": 456, "width": 292, "height": 168 },
       "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
       "tags": ["airframe"],
       "muted": false,
@@ -177,25 +123,21 @@
         "tabs": [
           {
             "id": "frame-v1",
-            "name": "Carbon Quad",
+            "name": "Carbon Structure",
             "fidelity": { "kind": "equations" },
             "lines": [
-              "m_payload = 2.2 kg",
-              "m_frame = 1.6 ± 0.08 kg",
-              "P_hover = 520 W",
-              "mass = m_payload + m_frame",
-              "mass <= 4 kg"
+              "m_payload = 112 lb",
+              "m_frame = 9.3 ± 0.4 lb",
+              "P_hover = 4.6 kW",
+              "mass = m_frame"
             ]
           }
         ],
         "activeTab": "frame-v1",
-        "gates": {
-          "mass<=": { "tier": "target", "provenance": { "kind": "target", "owner": "Airframe team" } }
-        },
         "symbols": {
-          "m_payload": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "role": "condition" },
-          "P_hover": { "unit": "W", "scaleBy": "none", "lock": "tunable" },
-          "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum" }
+          "m_payload": { "unit": "lb", "scaleBy": "none", "lock": "tunable", "role": "condition" },
+          "P_hover": { "unit": "kW", "scaleBy": "none", "lock": "tunable" },
+          "mass": { "unit": "lb", "scaleBy": "none", "lock": "tunable", "rollup": "sum" }
         },
         "iterative": false
       },
@@ -207,9 +149,9 @@
     "op": "addCard",
     "card": {
       "id": "perf",
-      "name": "Flight Envelope",
+      "name": "LIFT Flight Envelope",
       "revision": 0,
-      "bounds": { "x": 620, "y": 225, "width": 310, "height": 236 },
+      "bounds": { "x": 430, "y": 210, "width": 310, "height": 250 },
       "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
       "tags": ["mission"],
       "muted": false,
@@ -218,28 +160,31 @@
         "tabs": [
           {
             "id": "perf-v1",
-            "name": "Hover & Endurance",
+            "name": "DARPA DLC-1",
             "fidelity": { "kind": "equations" },
             "lines": [
-              "W_total = m_total * 9.81 m/s^2",
-              "TWR = T_motor / W_total",
+              "m_gross = m_aircraft + m_payload",
+              "W_gross = m_gross * 9.81 m/s^2",
+              "payload_ratio = m_payload / m_aircraft",
+              "TWR = T_motor / W_gross",
               "endurance = (E_bat * eta_pack) / P_hover in min",
-              "TWR >= 1.8",
-              "endurance >= 28 min",
-              "m_total <= 8.5 kg"
+              "TWR >= 1.5",
+              "endurance >= 15 min",
+              "m_aircraft <= 55 lb"
             ]
           }
         ],
         "activeTab": "perf-v1",
         "gates": {
           "TWR>=": { "tier": "hard" },
-          "endurance>=": { "tier": "hard" },
-          "m_total<=": { "tier": "hard", "provenance": { "kind": "cited", "reference": "Aircraft Layout · mass_dim · 8.5 kg maximum takeoff mass (demo drawing)" } }
+          "endurance>=": { "tier": "hard", "provenance": { "kind": "cited", "reference": "DARPA LIFT DLC-1 · 5 nmi loaded circuit + VTOL reserve" } },
+          "m_aircraft<=": { "tier": "hard", "provenance": { "kind": "cited", "reference": "DARPA LIFT DLC-1 · 55 lb maximum aircraft weight" } }
         },
         "symbols": {
           "E_bat": { "unit": "Wh", "scaleBy": "none", "lock": "tunable" },
-          "m_total": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "busOp": "sum" },
-          "endurance": { "unit": "min", "scaleBy": "none", "lock": "tunable", "optimize": "maximize" }
+          "m_aircraft": { "unit": "lb", "scaleBy": "none", "lock": "tunable", "busOp": "sum" },
+          "payload_ratio": { "unit": "1", "scaleBy": "none", "lock": "tunable", "optimize": "maximize" },
+          "endurance": { "unit": "min", "scaleBy": "none", "lock": "tunable" }
         },
         "iterative": false
       },
@@ -251,21 +196,17 @@
   { "op": "addLink", "link": { "id": "l-eta", "from": { "anchor": "symbol", "cardId": "battery", "symbol": "eta_pack" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "eta_pack" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
   { "op": "addLink", "link": { "id": "l-tmot", "from": { "anchor": "symbol", "cardId": "prop", "symbol": "T_motor" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "T_motor" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
   { "op": "addLink", "link": { "id": "l-phov", "from": { "anchor": "symbol", "cardId": "airframe", "symbol": "P_hover" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "P_hover" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
-  { "op": "addLink", "link": { "id": "l-mbat", "from": { "anchor": "symbol", "cardId": "battery", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_total" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
-  { "op": "addLink", "link": { "id": "l-mprop", "from": { "anchor": "symbol", "cardId": "prop", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_total" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
-  { "op": "addLink", "link": { "id": "l-mframe", "from": { "anchor": "symbol", "cardId": "airframe", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_total" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
-  { "op": "addLink", "link": { "id": "l-fuel-gen", "from": { "anchor": "symbol", "cardId": "fuel_tank", "symbol": "E_fuel" }, "to": { "anchor": "symbol", "cardId": "generator", "symbol": "E_fuel" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
-  { "op": "addLink", "link": { "id": "l-gen-ebat", "from": { "anchor": "symbol", "cardId": "generator", "symbol": "E_bat" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "E_bat" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
-  { "op": "addLink", "link": { "id": "l-gen-eta", "from": { "anchor": "symbol", "cardId": "generator", "symbol": "eta_pack" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "eta_pack" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
-  { "op": "addLink", "link": { "id": "l-mfuel", "from": { "anchor": "symbol", "cardId": "fuel_tank", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_total" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
-  { "op": "addLink", "link": { "id": "l-mgen", "from": { "anchor": "symbol", "cardId": "generator", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_total" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-mpayload", "from": { "anchor": "symbol", "cardId": "airframe", "symbol": "m_payload" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_payload" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-mbat", "from": { "anchor": "symbol", "cardId": "battery", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_aircraft" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-mprop", "from": { "anchor": "symbol", "cardId": "prop", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_aircraft" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-mframe", "from": { "anchor": "symbol", "cardId": "airframe", "symbol": "mass" }, "to": { "anchor": "symbol", "cardId": "perf", "symbol": "m_aircraft" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
   {
     "op": "addCard",
     "card": {
-      "id": "aircraft_sketch",
-      "name": "Aircraft Layout",
+      "id": "sketch_heli",
+      "name": "Helicopter Layout (1st · AVIDrone)",
       "revision": 0,
-      "bounds": { "x": 1000, "y": 112, "width": 336, "height": 196 },
+      "bounds": { "x": 830, "y": 96, "width": 340, "height": 204 },
       "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
       "tags": ["blueprint"],
       "muted": false,
@@ -273,34 +214,159 @@
       "visual": {
         "type": "sketch",
         "marks": [
-          { "shape": "text", "id": "hdr", "u": 0.04, "v": 0.10, "text": "AIRCRAFT TOP VIEW · {m_total}", "color": "#94a3b8" },
+          { "shape": "text", "id": "hdr", "u": 0.04, "v": 0.10, "text": "SINGLE MAIN ROTOR · {payload_ratio}:1", "color": "#94a3b8" },
+          { "shape": "line", "color": "#64748b", "width": 2.4, "u1": 0.42, "v1": 0.48, "u2": 0.86, "v2": 0.48 },
+          { "shape": "line", "color": "#38bdf8", "width": 2.2, "u1": 0.86, "v1": 0.38, "u2": 0.86, "v2": 0.58 },
+          { "shape": "circle", "color": "#38bdf8", "width": 1.8, "cu": 0.42, "cv": 0.48, "r": 0.28, "fill": 0.12 },
+          { "shape": "line", "color": "#cbd5e1", "width": 2.0, "u1": 0.16, "v1": 0.48, "u2": 0.68, "v2": 0.48 },
+          { "shape": "line", "color": "#cbd5e1", "width": 2.0, "u1": 0.42, "v1": 0.22, "u2": 0.42, "v2": 0.74 },
+          {
+            "shape": "group",
+            "id": "fuselage",
+            "marks": [
+              { "shape": "rect", "color": "#38bdf8", "width": 1.8, "u": 0.31, "v": 0.40, "w": 0.20, "h": 0.16, "fill": "m_aircraft / (55 lb)" }
+            ],
+            "modifiers": [{ "op": "colorize", "gate": "m_aircraft" }]
+          },
+          { "shape": "dimension", "id": "mass_dim", "u1": 0.14, "v1": 0.88, "u2": 0.86, "v2": 0.88, "label": "AIRCRAFT {m_aircraft} / 55 lb", "gate": "m_aircraft" }
+        ],
+        "handles": [
+          { "id": "h-payload", "u": 0.42, "v": 0.40, "axis": "y", "cardId": "airframe", "symbol": "m_payload", "label": "Payload", "sensitivity": 80 }
+        ]
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "sketch_hex",
+      "name": "Hexacopter Layout (2nd · MTech)",
+      "revision": 0,
+      "bounds": { "x": 830, "y": 96, "width": 340, "height": 204 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["blueprint"],
+      "muted": false,
+      "count": 1,
+      "visual": {
+        "type": "sketch",
+        "marks": [
+          { "shape": "text", "id": "hdr", "u": 0.04, "v": 0.10, "text": "HEAVY HEXACOPTER (6×) · {payload_ratio}:1", "color": "#94a3b8" },
           {
             "shape": "group",
             "id": "rotors",
             "marks": [
-              { "shape": "line", "color": "#64748b", "width": 1.8, "u1": 0, "v1": 0, "u2": 0.24, "v2": 0 },
-              { "shape": "circle", "color": "#38bdf8", "width": 1.9, "cu": 0.24, "cv": 0, "r": 0.155, "fill": 0.16 }
+              { "shape": "line", "color": "#64748b", "width": 1.6, "u1": 0, "v1": 0, "u2": 0.25, "v2": 0 },
+              { "shape": "circle", "color": "#38bdf8", "width": 1.7, "cu": 0.25, "cv": 0, "r": 0.115, "fill": 0.14 }
             ],
             "modifiers": [
-              { "op": "array", "mode": "radial", "count": "count", "active": "active_count", "inactiveStyle": "fault", "radius": 0, "startDeg": 45, "sweepDeg": 360 },
+              { "op": "array", "mode": "radial", "count": 6, "radius": 0, "startDeg": 30, "sweepDeg": 360 },
+              { "op": "transform", "tx": 0.50, "ty": 0.49 }
+            ]
+          },
+          {
+            "shape": "group",
+            "id": "hub",
+            "marks": [
+              { "shape": "circle", "color": "#38bdf8", "width": 1.8, "cu": 0.50, "cv": 0.49, "r": 0.095, "fill": "m_aircraft / (55 lb)" }
+            ],
+            "modifiers": [{ "op": "colorize", "gate": "m_aircraft" }]
+          },
+          { "shape": "dimension", "id": "mass_dim", "u1": 0.14, "v1": 0.88, "u2": 0.86, "v2": 0.88, "label": "AIRCRAFT {m_aircraft} / 55 lb", "gate": "m_aircraft" }
+        ],
+        "handles": [
+          { "id": "h-payload", "u": 0.50, "v": 0.39, "axis": "y", "cardId": "airframe", "symbol": "m_payload", "label": "Payload", "sensitivity": 80 }
+        ]
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "sketch_octo",
+      "name": "Octocopter Layout (3rd · Xtreme)",
+      "revision": 0,
+      "bounds": { "x": 830, "y": 96, "width": 340, "height": 204 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["blueprint"],
+      "muted": false,
+      "count": 1,
+      "visual": {
+        "type": "sketch",
+        "marks": [
+          { "shape": "text", "id": "hdr", "u": 0.04, "v": 0.10, "text": "MAX-CLASS OCTOCOPTER (8×) · {payload_ratio}:1", "color": "#94a3b8" },
+          {
+            "shape": "group",
+            "id": "rotors",
+            "marks": [
+              { "shape": "line", "color": "#64748b", "width": 1.5, "u1": 0, "v1": 0, "u2": 0.27, "v2": 0 },
+              { "shape": "circle", "color": "#38bdf8", "width": 1.6, "cu": 0.27, "cv": 0, "r": 0.095, "fill": 0.14 }
+            ],
+            "modifiers": [
+              { "op": "array", "mode": "radial", "count": 8, "radius": 0, "startDeg": 22.5, "sweepDeg": 360 },
+              { "op": "transform", "tx": 0.50, "ty": 0.49 }
+            ]
+          },
+          {
+            "shape": "group",
+            "id": "hub",
+            "marks": [
+              { "shape": "rect", "color": "#38bdf8", "width": 1.8, "u": 0.41, "v": 0.39, "w": 0.18, "h": 0.20, "fill": "m_aircraft / (55 lb)" }
+            ],
+            "modifiers": [{ "op": "colorize", "gate": "m_aircraft" }]
+          },
+          { "shape": "dimension", "id": "mass_dim", "u1": 0.14, "v1": 0.88, "u2": 0.86, "v2": 0.88, "label": "AIRCRAFT {m_aircraft} / 55 lb", "gate": "m_aircraft" }
+        ],
+        "handles": [
+          { "id": "h-payload", "u": 0.50, "v": 0.39, "axis": "y", "cardId": "airframe", "symbol": "m_payload", "label": "Payload", "sensitivity": 120 }
+        ]
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "sketch_tri",
+      "name": "Tilt Tri-Rotor (Aero Award · UMD)",
+      "revision": 0,
+      "bounds": { "x": 830, "y": 96, "width": 340, "height": 204 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["blueprint"],
+      "muted": false,
+      "count": 1,
+      "visual": {
+        "type": "sketch",
+        "marks": [
+          { "shape": "text", "id": "hdr", "u": 0.04, "v": 0.10, "text": "BLENDED TRI-ROTOR (3×) · {payload_ratio}:1", "color": "#94a3b8" },
+          {
+            "shape": "group",
+            "id": "rotors",
+            "marks": [
+              { "shape": "line", "color": "#64748b", "width": 2.0, "u1": 0, "v1": 0, "u2": 0.25, "v2": 0 },
+              { "shape": "circle", "color": "#38bdf8", "width": 1.9, "cu": 0.25, "cv": 0, "r": 0.155, "fill": 0.14 }
+            ],
+            "modifiers": [
+              { "op": "array", "mode": "radial", "count": 3, "radius": 0, "startDeg": 90, "sweepDeg": 360 },
               { "op": "transform", "tx": 0.50, "ty": 0.50 }
             ]
           },
           {
             "shape": "group",
-            "id": "fuselage",
+            "id": "hub",
             "marks": [
-              { "shape": "rect", "color": "#38bdf8", "width": 1.8, "u": 0.43, "v": 0.34, "w": 0.14, "h": 0.32, "fill": "m_total / (8.5 kg)" }
+              { "shape": "rect", "color": "#38bdf8", "width": 1.8, "u": 0.44, "v": 0.36, "w": 0.12, "h": 0.26, "fill": "m_aircraft / (55 lb)" }
             ],
-            "modifiers": [
-              { "op": "colorize", "gate": "m_total" }
-            ]
+            "modifiers": [{ "op": "colorize", "gate": "m_aircraft" }]
           },
-          { "shape": "dimension", "id": "mass_dim", "u1": 0.16, "v1": 0.89, "u2": 0.84, "v2": 0.89, "label": "MASS {m_total} / 8.5 kg", "gate": "m_total" }
+          { "shape": "dimension", "id": "mass_dim", "u1": 0.14, "v1": 0.88, "u2": 0.86, "v2": 0.88, "label": "AIRCRAFT {m_aircraft} / 55 lb", "gate": "m_aircraft" }
         ],
         "handles": [
-          { "id": "h-thrust", "u": 0.78, "v": 0.28, "axis": "x", "cardId": "prop", "symbol": "T_motor", "label": "Thrust", "sensitivity": 120 },
-          { "id": "h-payload", "u": 0.50, "v": 0.34, "axis": "y", "cardId": "airframe", "symbol": "m_payload", "label": "Payload", "sensitivity": 4.0 }
+          { "id": "h-payload", "u": 0.50, "v": 0.36, "axis": "y", "cardId": "airframe", "symbol": "m_payload", "label": "Payload", "sensitivity": 80 }
         ]
       },
       "markup": [],
@@ -311,9 +377,9 @@
     "op": "addCard",
     "card": {
       "id": "mission_sketch",
-      "name": "Lift Mission Profile",
+      "name": "DARPA 5 nmi Course Profile",
       "revision": 0,
-      "bounds": { "x": 1000, "y": 334, "width": 336, "height": 196 },
+      "bounds": { "x": 830, "y": 326, "width": 340, "height": 196 },
       "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
       "tags": ["blueprint"],
       "muted": false,
@@ -321,58 +387,52 @@
       "visual": {
         "type": "sketch",
         "marks": [
-          { "shape": "text", "id": "hdr", "u": 0.04, "v": 0.10, "text": "VTOL MISSION · {endurance}", "color": "#94a3b8" },
+          { "shape": "text", "id": "hdr", "u": 0.04, "v": 0.10, "text": "5 NMI CIRCUIT · {endurance}", "color": "#94a3b8" },
           { "shape": "line", "id": "ground", "u1": 0.08, "v1": 0.74, "u2": 0.92, "v2": 0.74, "color": "#475569", "width": 1.2 },
           {
             "shape": "group",
             "id": "climb",
-            "marks": [
-              { "shape": "line", "color": "#22c55e", "width": 2.6, "u1": 0.12, "v1": 0.73, "u2": 0.22, "v2": 0.30, "arrow": "end" }
-            ],
-            "modifiers": [
-              { "op": "colorize", "gate": "TWR" }
-            ]
+            "marks": [{ "shape": "line", "color": "#22c55e", "width": 2.6, "u1": 0.12, "v1": 0.73, "u2": 0.22, "v2": 0.30, "arrow": "end" }],
+            "modifiers": [{ "op": "colorize", "gate": "TWR" }]
           },
           {
             "shape": "group",
             "id": "cruise",
-            "marks": [
-              { "shape": "path", "color": "#22c55e", "width": 2.5, "points": [[0.22, 0.30], [0.78, 0.30], [0.88, 0.73]] }
-            ],
-            "modifiers": [
-              { "op": "trim", "progress": "endurance / (28 min)", "label": "{endurance}" }
-            ]
+            "marks": [{ "shape": "path", "color": "#22c55e", "width": 2.5, "points": [[0.22, 0.30], [0.78, 0.30], [0.88, 0.73]] }],
+            "modifiers": [{ "op": "trim", "progress": "endurance / (15 min)", "label": "{endurance}" }]
           },
-          { "shape": "text", "u": 0.08, "v": 0.84, "text": "HOVER", "color": "#94a3b8" },
-          { "shape": "text", "u": 0.36, "v": 0.22, "text": "CRUISE ≥ 28 min", "color": "#94a3b8" },
+          { "shape": "text", "u": 0.08, "v": 0.84, "text": "VTOL", "color": "#94a3b8" },
+          { "shape": "text", "u": 0.34, "v": 0.22, "text": "5 NMI LOADED ≥ 15 min", "color": "#94a3b8" },
           { "shape": "text", "u": 0.78, "v": 0.84, "text": "LAND", "color": "#94a3b8" }
         ],
         "handles": [
-          { "id": "h-battery", "u": 0.78, "v": 0.30, "axis": "x", "cardId": "battery", "symbol": "E_bat", "label": "Battery", "sensitivity": 400 }
+          { "id": "h-battery", "u": 0.78, "v": 0.30, "axis": "x", "cardId": "battery", "symbol": "E_bat", "label": "Battery", "sensitivity": 1200 }
         ]
       },
       "markup": [],
       "metadata": {}
     }
   },
-  { "op": "addLink", "link": { "id": "l-prop-aircraft", "from": { "anchor": "card", "cardId": "prop" }, "to": { "anchor": "card", "cardId": "aircraft_sketch" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
-  { "op": "addLink", "link": { "id": "l-perf-aircraft", "from": { "anchor": "card", "cardId": "perf" }, "to": { "anchor": "card", "cardId": "aircraft_sketch" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-perf-heli", "from": { "anchor": "card", "cardId": "perf" }, "to": { "anchor": "card", "cardId": "sketch_heli" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-perf-hex", "from": { "anchor": "card", "cardId": "perf" }, "to": { "anchor": "card", "cardId": "sketch_hex" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-perf-octo", "from": { "anchor": "card", "cardId": "perf" }, "to": { "anchor": "card", "cardId": "sketch_octo" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-perf-tri", "from": { "anchor": "card", "cardId": "perf" }, "to": { "anchor": "card", "cardId": "sketch_tri" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
   { "op": "addLink", "link": { "id": "l-perf-mission", "from": { "anchor": "card", "cardId": "perf" }, "to": { "anchor": "card", "cardId": "mission_sketch" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
   {
     "op": "upsertCase",
-    "case": { "id": "nominal", "name": "Electric Quad", "status": "adopted", "kind": { "kind": "overlay" }, "overrides": {}, "tabSelections": {}, "mutedCards": ["fuel_tank", "generator"], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
+    "case": { "id": "nominal", "name": "1st · AVIDrone Heli", "status": "adopted", "kind": { "kind": "overlay" }, "overrides": {}, "tabSelections": {}, "mutedCards": ["sketch_hex", "sketch_octo", "sketch_tri"], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
   },
   {
     "op": "upsertCase",
-    "case": { "id": "gas-hybrid", "name": "Gas-Hybrid Heavy-Lift", "status": "draft", "kind": { "kind": "overlay" }, "overrides": { "airframe.m_payload": "2.8 kg" }, "tabSelections": { "prop": "prop-18" }, "mutedCards": ["battery"], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
+    "case": { "id": "mtech-hex", "name": "2nd · MTech Hex", "status": "draft", "kind": { "kind": "overlay" }, "overrides": { "airframe.m_payload": "117 lb", "airframe.m_frame": "8.6 ± 0.4 lb", "airframe.P_hover": "5.8 kW" }, "tabSelections": { "battery": "pack-340", "prop": "hex-6" }, "mutedCards": ["sketch_heli", "sketch_octo", "sketch_tri"], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
   },
   {
     "op": "upsertCase",
-    "case": { "id": "solid-state", "name": "Solid-State Long-Range", "status": "draft", "kind": { "kind": "overlay" }, "overrides": {}, "tabSelections": { "battery": "pack-ssb", "prop": "prop-18" }, "mutedCards": ["fuel_tank", "generator"], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
+    "case": { "id": "xtreme-octo", "name": "3rd · Xtreme 55lb Octo", "status": "draft", "kind": { "kind": "overlay" }, "overrides": { "battery.E_bat": "3200 ± 80 Wh", "airframe.m_payload": "189 lb", "airframe.m_frame": "15.0 ± 0.5 lb", "airframe.P_hover": "9.2 kW" }, "tabSelections": { "battery": "pack-340", "prop": "octo-8" }, "mutedCards": ["sketch_heli", "sketch_hex", "sketch_tri"], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
   },
   {
     "op": "upsertCase",
-    "case": { "id": "motor-out", "name": "Motor-Out (3/4×)", "status": "draft", "kind": { "kind": "overlay" }, "overrides": {}, "tabSelections": {}, "mutedCards": ["fuel_tank", "generator"], "activeCounts": { "prop": 3 }, "addedCards": [], "addedLinks": [] }
+    "case": { "id": "umd-tri", "name": "Aero · UMD Tri-Rotor", "status": "draft", "kind": { "kind": "overlay" }, "overrides": { "airframe.m_payload": "120 lb", "airframe.m_frame": "9.8 ± 0.4 lb", "airframe.P_hover": "5.4 kW" }, "tabSelections": { "battery": "pack-340", "prop": "tri-tilt" }, "mutedCards": ["sketch_heli", "sketch_hex", "sketch_octo"], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
   },
   { "op": "setActiveCases", "caseIds": ["nominal"] }
 ]

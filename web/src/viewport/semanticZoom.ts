@@ -305,36 +305,49 @@ export function drawCardSemanticPlate(
 ): void {
   const { theme: t, zoom } = opts, { x, y, width: w } = card.bounds;
   const failingGates = ce ? ce.gates.filter((g) => !g.pass) : [], hasFail = failingGates.length > 0, hasPass = ce ? ce.gates.length > 0 && !hasFail : false;
+  const hdrH = Math.min(h * 0.42, Math.max(32, 26 / zoom));
 
-  ctx.save(); drawPill(ctx, x, y, w, h, 9, t.cardBg);
-  ctx.save(); ctx.globalAlpha *= opts.isSelected ? 1 : hasFail ? 0.45 : opts.isUpstream || opts.isDownstream ? 0.65 : 1;
-  roundRect(ctx, x, y, w, h, 9);
+  ctx.save(); drawPill(ctx, x, y, w, h, 8, t.cardBg);
+  ctx.save(); roundRect(ctx, x, y, w, h, 8); ctx.clip();
+  ctx.fillStyle = t.cardHeaderBg; ctx.fillRect(x, y, w, hdrH);
+  ctx.fillStyle = t.divider; ctx.fillRect(x, y + hdrH, w, 1 / zoom);
+  ctx.restore();
+  ctx.save(); ctx.globalAlpha *= opts.isSelected ? 1 : hasFail ? 0.72 : opts.isUpstream || opts.isDownstream ? 0.8 : 1;
+  roundRect(ctx, x, y, w, h, 8);
   ctx.strokeStyle = opts.isSelected ? t.cardSelectedBorder : hasFail ? t.failFg : opts.isUpstream ? t.amberFg : opts.isDownstream ? t.accent : t.cardBorder;
-  ctx.lineWidth = (opts.isSelected ? 1.8 : hasFail ? 1.2 : opts.isUpstream || opts.isDownstream ? 1.3 : 1.0) / zoom; ctx.stroke(); ctx.restore();
+  ctx.lineWidth = (opts.isSelected ? 1.8 : hasFail ? 1.3 : opts.isUpstream || opts.isDownstream ? 1.3 : 1.0) / zoom; ctx.stroke(); ctx.restore();
 
-  const padX = 14, padY = 14;
+  const padX = 12, midHdrY = y + hdrH * 0.5;
   let titleMaxW = w - padX * 2;
   if (hasFail || hasPass) {
-    const worst = failingGates[0], gText = hasFail ? (worst?.marginPct != null ? `✕ ${worst.marginPct.toFixed(0)}%` : `✕ ${failingGates.length}`) : "✓";
-    ctx.font = monoFont(600, Math.min(18, 9.5 / zoom));
-    const gw = ctx.measureText(gText).width + 10 / zoom, gh = 18 / zoom, bx = x + w - padX - gw;
-    drawTextPill(ctx, bx, y + padY, gw, gh, 4.5 / zoom, hasFail ? t.failBg : t.passBg, hasFail ? t.failFg : t.passFg, gText, bx + 5 / zoom, y + padY + gh / 2 + 0.5 / zoom);
-    titleMaxW = Math.max(80, bx - (x + padX) - 8);
+    const worst = failingGates[0] ?? ce?.gates[0], pct = worst?.marginPct != null ? `${worst.marginPct >= 0 ? "+" : ""}${Math.round(worst.marginPct)}%` : "";
+    const gText = hasFail ? `✕ ${pct || failingGates.length}` : pct ? `✓ ${pct}` : "✓";
+    ctx.font = monoFont(600, Math.min(16, 9 / zoom));
+    const gw = ctx.measureText(gText).width + 10 / zoom, gh = 16 / zoom, bx = x + w - padX - gw;
+    drawTextPill(ctx, bx, midHdrY - gh / 2, gw, gh, 4 / zoom, hasFail ? t.failBg : t.passBg, hasFail ? t.failFg : t.passFg, gText, bx + 5 / zoom, midHdrY + 0.5 / zoom);
+    titleMaxW = Math.max(60, bx - (x + padX) - 8);
   }
   const activeTab = card.model?.tabs.find((tb) => tb.id === (ce?.activeTab ?? card.model?.activeTab));
   const plateTitle = card.model && card.model.tabs.length > 1 && activeTab ? activeTab.name : card.name;
-  const titlePx = Math.min(20, 11.5 / zoom);
-  ctx.font = sansFont(600, titlePx); ctx.fillStyle = t.inkSecondary; ctx.textBaseline = "top";
-  drawWrappedTitle(ctx, plateTitle, x + padX, y + padY, titleMaxW, titlePx * 1.24);
+  ctx.font = sansFont(600, Math.min(18, 10.5 / zoom)); ctx.fillStyle = t.ink; ctx.textBaseline = "middle";
+  ctx.fillText(truncateToWidth(ctx, plateTitle, titleMaxW), x + padX, midHdrY);
 
   const firstSym = pickPrimarySymbol(card, ce);
   if (firstSym) {
     const [symKey, symVal] = firstSym, nominalOnly = compactValueText(symVal.formatted).split("±")[0].trim();
-    const symPx = Math.min(15, 9 / zoom), valPx = Math.min(26, 14.5 / zoom), baseY = y + h - 14;
+    const bodyTop = y + hdrH + 10, bodyBot = y + h - 10, bodyMid = (bodyTop + bodyBot) * 0.5;
+    const symPx = Math.min(14, 8.5 / zoom), valPx = Math.min(24, 14 / zoom);
     ctx.textBaseline = "bottom"; ctx.fillStyle = t.inkMuted;
-    drawFormattedMath(ctx, symKey, x + padX, baseY - valPx * 1.38, w - padX * 2, monoFont(500, symPx));
-    ctx.font = monoFont(600, valPx); ctx.fillStyle = t.ink;
-    ctx.fillText(truncateToWidth(ctx, nominalOnly, w - padX * 2), x + padX, baseY);
+    drawFormattedMath(ctx, symKey, x + padX, bodyMid - 2, w - padX * 2, monoFont(500, symPx));
+    ctx.font = monoFont(600, valPx); ctx.fillStyle = t.ink; ctx.textBaseline = "top";
+    ctx.fillText(truncateToWidth(ctx, nominalOnly, w - padX * 2), x + padX, bodyMid + 1);
+    const worstGate = ce?.gates[0];
+    if (worstGate?.marginPct != null) {
+      const barY = y + h - 7, barW = w - padX * 2, frac = Math.max(0.06, Math.min(1, (worstGate.marginPct + 25) / 75));
+      ctx.fillStyle = t.gaugeTrack; ctx.fillRect(x + padX, barY, barW, 2.5 / zoom);
+      ctx.fillStyle = worstGate.pass ? (worstGate.marginPct < 15 ? t.amberFg : t.passFg) : t.failFg;
+      ctx.fillRect(x + padX, barY, barW * frac, 2.5 / zoom);
+    }
   }
   opts.hitRegions.push({ kind: "title", cardId: card.id, rect: { x, y, width: w, height: h } });
   ctx.restore();

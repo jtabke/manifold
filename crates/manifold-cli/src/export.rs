@@ -1327,13 +1327,85 @@ fn render_html(
     let active_cards = total_cards.saturating_sub(muted_cards);
     let topology_svg = render_topology_svg(doc, &card_dom_ids, initial_case);
 
-    // Budget comparison table HTML
+    // Budget comparison table HTML (+ Parallel Coordinates SVG when >=2 Cases & >=2 metrics)
     let mut budget_html = String::new();
     if initial_snap.compare_matrix.columns.is_empty() || initial_snap.compare_matrix.rows.is_empty()
     {
         budget_html
             .push_str("<div class=\"empty-state\">No rolled-up budgets or comparison outputs available.</div>");
     } else {
+        let cm = &initial_snap.compare_matrix;
+        let axes: Vec<_> = cm
+            .rows
+            .iter()
+            .filter(|r| r.cells.iter().any(|c| c.value.is_some_and(f64::is_finite)))
+            .take(6)
+            .collect();
+        if cm.columns.len() >= 2 && axes.len() >= 2 {
+            const PAL: [&str; 6] = [
+                "#2563eb", "#059669", "#d97706", "#7c3aed", "#db2777", "#0891b2",
+            ];
+            let (w, h, pl, pr, pt, pb) = (680.0_f64, 176.0_f64, 54.0_f64, 54.0_f64, 28.0_f64, 20.0_f64);
+            let ih = h - pt - pb;
+            let _ = write!(
+                budget_html,
+                "<div style=\"margin-bottom:12px\"><svg viewBox=\"0 0 {w} {h}\" style=\"width:100%;max-height:200px;background:var(--surface,#fff);border:1px solid var(--border,#e2e8f0);border-radius:8px;display:block\">"
+            );
+            let bounds: Vec<(f64, f64)> = axes
+                .iter()
+                .map(|r| {
+                    let mut lo = f64::INFINITY;
+                    let mut hi = f64::NEG_INFINITY;
+                    for c in &r.cells {
+                        if let Some(v) = c.value.filter(|v| v.is_finite()) {
+                            lo = lo.min(v);
+                            hi = hi.max(v);
+                        }
+                    }
+                    let pad = ((hi - lo) * 0.16).max(hi.abs() * 0.06).max(1e-6);
+                    (lo - pad, hi + pad)
+                })
+                .collect();
+            for (ai, r) in axes.iter().enumerate() {
+                let x = pl + (ai as f64 / (axes.len() - 1) as f64) * (w - pl - pr);
+                let _ = write!(
+                    budget_html,
+                    "<line x1=\"{x:.1}\" y1=\"{pt}\" x2=\"{x:.1}\" y2=\"{:.1}\" stroke=\"#cbd5e1\" stroke-width=\"1\"/>\
+                     <text x=\"{x:.1}\" y=\"15\" text-anchor=\"middle\" font-size=\"9.5\" font-family=\"monospace\" fill=\"currentColor\">{}</text>",
+                    pt + ih,
+                    html_escape(&r.label)
+                );
+            }
+            for (ci, col) in cm.columns.iter().enumerate() {
+                let color = PAL[ci % PAL.len()];
+                let mut d = String::new();
+                let mut dots = String::new();
+                for (ai, r) in axes.iter().enumerate() {
+                    if let Some(v) = r.cells.get(ci).and_then(|c| c.value).filter(|v| v.is_finite()) {
+                        let (lo, hi) = bounds[ai];
+                        let t = ((v - lo) / (hi - lo).max(1e-12)).clamp(0.0, 1.0);
+                        let x = pl + (ai as f64 / (axes.len() - 1) as f64) * (w - pl - pr);
+                        let y = pt + (1.0 - t) * ih;
+                        let _ = write!(d, "{}{x:.1},{y:.1} ", if d.is_empty() { "M" } else { "L" });
+                        let fmt = r.cells.get(ci).map(|c| c.formatted.as_str()).unwrap_or("");
+                        let _ = write!(
+                            dots,
+                            "<circle cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"3.2\" fill=\"{color}\"><title>{} · {}: {}</title></circle>",
+                            html_escape(&col.name),
+                            html_escape(&r.label),
+                            html_escape(fmt)
+                        );
+                    }
+                }
+                if !d.is_empty() {
+                    let _ = write!(
+                        budget_html,
+                        "<path d=\"{d}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2\" stroke-linejoin=\"round\"/>{dots}"
+                    );
+                }
+            }
+            budget_html.push_str("</svg></div>");
+        }
         budget_html.push_str("<div class=\"table-wrap\"><table><thead><tr><th>Metric</th><th>Kind</th><th>Unit</th>");
         for col in &initial_snap.compare_matrix.columns {
             let _ = write!(

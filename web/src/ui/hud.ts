@@ -11,7 +11,7 @@ import { ACTIONS, addCsvCard, addFeasibleMapCard, addOutputCard, addSankeyCard, 
 import { openCardContextMenu, openCrystallizeMenu, showContextMenu } from "./contextMenu.ts";
 import { ICON_BP, ICON_CARD, ICON_CHEVRON, ICON_EDIT, ICON_MAP, ICON_ORG, ICON_PAUSE, ICON_PLAY, ICON_RADAR, ICON_SANKEY, ICON_SEQ, ICON_TABLE, svg16 } from "./icons.ts";
 import { openCardInspector, openCaseInspector } from "./inspector.ts";
-import { openWorkspaceView, setWorkspacePreset, toggleWorkspacePreset } from "./workspace.ts";
+import { getWorkspacePreset, openWorkspaceView, setWorkspacePreset, toggleWorkspacePreset } from "./workspace.ts";
 
 export interface HudController {
   renderHud: () => void; renderOutliner: () => void;
@@ -45,9 +45,6 @@ const parseDurS = (raw: string): number => {
   const mul = u === "d" ? 86400 : u === "h" ? 3600 : u === "m" ? 60 : 1;
   return Number.isFinite(n) && n > 0 ? n * mul : 3600;
 };
-const tsvToCsv = (tsv: string): string => tsv.split(/\r?\n/).map((row) =>
-  row.split("\t").map((cell) => (/[",\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell)).join(","),
-).join("\n");
 
 export function initHud(state: AppState): HudController {
   const casePillsEl = $("case-pills"), casePopover = $("case-popover"), tagPopover = $("tag-popover");
@@ -404,81 +401,17 @@ export function initHud(state: AppState): HudController {
     openTransientInput(titleRect, nc.name, commitName, { placeholder: "Card name (Enter → equations)", onEnterNext: goEq, onTabCommit: goEq });
   }
   function openBlockEditor(cardId: string): void {
-    const card = state.doc.cards[cardId], tab = activeTabOf(card, state.snap.cards[cardId]);
-    if (!card || !tab) return;
-    document.getElementById("block-editor-popover")?.remove();
-    const pop = el("div", "popover csv-popover"); pop.id = "block-editor-popover";
-    const pos = state.worldToScreen(card.bounds.x + card.bounds.width + 10, card.bounds.y);
-    Object.assign(pop.style, { left: `${Math.max(12, Math.min(pos.x, window.innerWidth - 360))}px`, top: `${Math.max(54, Math.min(pos.y, window.innerHeight - 290))}px` });
-    const ta = el("textarea", "csv-textarea"); ta.spellcheck = false; ta.value = tab.lines.join("\n");
-    const close = () => pop.remove();
-    const save = () => {
-      const lines = ta.value.split(/\r?\n/).map((l) => l.trim().replaceAll("+-", "±")).filter(Boolean);
-      state.commit([{ op: "patchTabLines", cardId, tabId: tab.id, lines }], `Edit equations on ${card.name}`);
-      state.expandedMathCards.add(cardId); close();
-    };
-    ta.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } };
-    const head = el("div", "csv-head"); head.append(el("span", "csv-title", `Equations · ${card.name}`), el("span", "csv-count", tab.name));
-    const acts = el("div", "csv-actions"), bCan = el("button", "hud-btn", "Cancel"), bSav = el("button", "hud-btn primary-btn", "Save (⌘↵)");
-    bCan.onclick = close; bSav.onclick = save; acts.append(bCan, bSav);
-    pop.append(head, el("div", "csv-hint", "Paste or edit multi-line physics · +- auto-converts to ±"), ta, acts);
-    document.body.appendChild(pop); ta.focus();
+    if (!state.doc.cards[cardId]) return;
+    state.selectCard(cardId); openWorkspaceView("sheet");
   }
   function openCsvEditor(cardId: string): void {
     const card = state.doc.cards[cardId]; if (!card) return;
-    document.getElementById("csv-editor-popover")?.remove();
-    const pop = el("div", "popover csv-popover"); pop.id = "csv-editor-popover";
-    const pos = state.worldToScreen(card.bounds.x + card.bounds.width + 10, card.bounds.y);
-    Object.assign(pop.style, { left: `${Math.max(12, Math.min(pos.x, window.innerWidth - 360))}px`, top: `${Math.max(54, Math.min(pos.y, window.innerHeight - 290))}px` });
-    const head = el("div", "csv-head"), countEl = el("span", "csv-count"), ta = el("textarea", "csv-textarea"), tblWrap = el("div", "csv-table-wrap");
-    const modeSeg = el("div", "seg-group"), btnTbl = el("button", "seg-btn active", "Table"), btnRaw = el("button", "seg-btn", "Raw");
-    modeSeg.append(btnTbl, btnRaw);
-    head.append(el("span", "csv-title", `CSV · ${card.name}`), modeSeg, countEl);
-    ta.spellcheck = false; ta.value = card.data?.inlineCsv ?? "item,val\nA,1\n";
-    const renderTable = () => {
-      const rows = ta.value.trim().split(/\r?\n/).filter((l) => l.trim()).map((l) => l.split(",").map((s) => s.trim().replace(/^"|"$/g, "")));
-      if (!rows.length) { tblWrap.innerHTML = `<div class="insp-empty">Empty CSV — switch to Raw to paste</div>`; return; }
-      const hdrs = rows[0], body = rows.slice(1);
-      tblWrap.innerHTML = `<table class="csv-grid"><thead><tr>${hdrs.map((h) => `<th>${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${body.map((r, ri) => `<tr>${hdrs.map((h, ci) => `<td class="${ci > 0 ? "csv-pick" : ""}" data-r="${ri}" data-c="${ci}" title="${ci > 0 ? "Click to copy lookup() expression" : ""}">${escapeHtml(r[ci] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-      tblWrap.querySelectorAll<HTMLTableCellElement>("td.csv-pick").forEach((td) => {
-        td.onclick = () => {
-          const r = body[Number(td.dataset.r)], ci = Number(td.dataset.c), col = (hdrs[ci] ?? "").replace(/\s*\[.*\]\s*$/, "");
-          const expr = `lookup("${card.name}", "${r[0] ?? ""}", "${col}")`;
-          void copyToClipboard(state, expr, expr);
-        };
-      });
-    };
-    const setMode = (raw: boolean) => {
-      btnTbl.classList.toggle("active", !raw); btnRaw.classList.toggle("active", raw);
-      tblWrap.classList.toggle("hidden", raw); ta.classList.toggle("hidden", !raw);
-      if (!raw) renderTable(); else ta.focus();
-    };
-    btnTbl.onclick = () => setMode(false); btnRaw.onclick = () => setMode(true);
-    const syncCount = () => { const n = Math.max(0, ta.value.trim().split(/\r?\n/).filter((l) => l.trim()).length - 1); countEl.textContent = `${n}r`; };
-    syncCount(); ta.oninput = syncCount; setMode(false);
-    ta.onpaste = (ev) => {
-      const txt = ev.clipboardData?.getData("text/plain") ?? ""; if (!txt.includes("\t")) return;
-      ev.preventDefault();
-      const csv = tsvToCsv(txt), s = ta.selectionStart ?? ta.value.length, e = ta.selectionEnd ?? ta.value.length;
-      ta.value = ta.value.slice(0, s) + csv + ta.value.slice(e); ta.setSelectionRange(s + csv.length, s + csv.length);
-      syncCount(); state.showToast("Converted pasted Excel TSV → CSV", 1800);
-    };
-    const close = () => pop.remove();
-    const save = () => {
-      const raw = ta.value, lines = raw.trim().split(/\r?\n/).filter((l) => l.trim());
-      if (!lines.length) state.commit([{ op: "setCardData", cardId, data: null }], `Clear CSV on ${card.name}`);
-      else {
-        const headers = lines[0].split(",").map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean);
-        const asset = state.engine.putAsset(new TextEncoder().encode(raw), "text/csv", `${card.name}.csv`);
-        state.commit([{ op: "setCardData", cardId, data: { asset, columns: headers.map((name) => ({ name, unit: null })), inlineCsv: raw.slice(0, 65000), keyColumn: headers[0] ?? null } }], `Edit CSV on ${card.name}`);
-      }
-      close();
-    };
-    ta.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } };
-    const actions = el("div", "csv-actions"), btnCancel = el("button", "hud-btn", "Cancel"), btnSave = el("button", "hud-btn primary-btn", "Save");
-    btnCancel.onclick = close; btnSave.onclick = save; actions.append(btnCancel, btnSave);
-    pop.append(head, el("div", "csv-hint", `Click any cell to copy lookup("${card.name}", …) · Raw pastes TSV`), tblWrap, ta, actions);
-    document.body.appendChild(pop);
+    if (!card.data) {
+      const raw = "item,val\nA,1\n";
+      const asset = state.engine.putAsset(new TextEncoder().encode(raw), "text/csv", `${card.name}.csv`);
+      state.commit([{ op: "setCardData", cardId, data: { asset, columns: [{ name: "item", unit: null }, { name: "val", unit: null }], inlineCsv: raw, keyColumn: "item" } }], `Attach CSV on ${card.name}`);
+    }
+    state.selectCard(cardId); openWorkspaceView("sheet");
   }
   const spawnCardAtCenter = (name: string, lines: string[], editFirstLine = false) => {
     const center = state.screenToWorld(state.canvas.clientWidth / 2, state.canvas.clientHeight / 2);
@@ -522,7 +455,7 @@ export function initHud(state: AppState): HudController {
       addSection("Analyze & View");
       addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_CARD}</span>Open Block Shelf Pane</span><span class="status-muted">Shelf</span>`, () => openWorkspaceView("shelf"));
       addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_MAP}</span>Explore Frontier &amp; 2D Feasible Map</span><span class="status-muted">Explore</span>`, () => openWorkspaceView("map2d"));
-      addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_RADAR}</span>Audit Constraints &amp; Assumptions (Who Says?)</span><span class="status-muted">Audit</span>`, () => openWorkspaceView("audit"));
+      addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_RADAR}</span>Constraint &amp; Assumption Audit</span><span class="status-muted">Audit</span>`, () => openWorkspaceView("audit"));
       addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_TABLE}</span>Compare Cases Matrix</span><kbd>C</kbd>`, () => toggleWorkspacePreset("review"));
       addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_ORG}</span>Auto-Organize Layout</span><kbd>⇧L</kbd>`, () => state.organizeLayout());
       return;
@@ -702,8 +635,12 @@ export function initHud(state: AppState): HudController {
     planePillsEl.querySelectorAll<HTMLButtonElement>("button[data-plane]").forEach((b) => b.classList.toggle("active", state.globalPlanes[Number(b.dataset.plane)]));
     $("btn-view-visual").classList.toggle("active", state.visualMode);
     $("btn-view-math").classList.toggle("active", !state.visualMode);
-    $("btn-mode-focus").classList.toggle("active", !state.conceptBoardMode);
-    $("btn-mode-board").classList.toggle("active", state.conceptBoardMode);
+    const curPreset = getWorkspacePreset(), isAudit = curPreset === "audit", isCmp = curPreset === "compare" || state.conceptBoardMode;
+    document.body.classList.toggle("is-audit-mode", isAudit && !state.conceptBoardMode);
+    document.body.classList.toggle("is-compare-mode", isCmp);
+    $("btn-mode-focus").classList.toggle("active", !isCmp && !isAudit);
+    $("btn-mode-board").classList.toggle("active", isCmp);
+    $("btn-mode-audit").classList.toggle("active", !isCmp && isAudit);
     btnMargins.classList.toggle("active", LENSES[state.lensIdx] === "margin");
     toolDock.querySelectorAll<HTMLButtonElement>("button[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === state.activeTool));
     const inkOn = state.activeTool === "ink" || state.inkMode;
@@ -825,7 +762,7 @@ export function initHud(state: AppState): HudController {
     $(btnId).onclick = () => state.togglePopover($(popId));
   }
   $("btn-cmd").onclick = openPalette;
-  $("empty-sketch-problem").onclick = () => { state.activeTool = "ink"; state.inkMode = true; $("empty-state").classList.add("hidden"); renderHud(); state.showToast("Draw your problem or vehicle on the canvas · select any sketch to Crystallize into physics", 3800); };
+  $("empty-sketch-problem").onclick = () => { state.activeTool = "ink"; state.inkMode = true; $("empty-state").classList.add("hidden"); renderHud(); state.showToast("Sketch on the canvas · select any sketch to attach a live physics model", 3800); };
   for (const [id, fn] of [
     ["btn-new", () => { void resetWorkspace("untitled", undefined, "Blank canvas ready — pick or drag a block from the Shelf"); }],
     ["empty-open-shelf", () => openWorkspaceView("shelf")],
@@ -839,16 +776,17 @@ export function initHud(state: AppState): HudController {
     ["btn-view-visual", () => { state.visualMode = true; state.expandedMathCards.clear(); renderHud(); state.scheduleDraw(); }],
     ["btn-view-math", () => { state.visualMode = false; renderHud(); state.scheduleDraw(); }],
     ["btn-mode-focus", () => { state.conceptBoardMode = false; setWorkspacePreset("canvas"); renderHud(); state.fitCameraToCards(); }],
-    ["btn-mode-board", () => { state.conceptBoardMode = true; setWorkspacePreset("canvas"); state.refresh(); state.fitCameraToCards(); }],
+    ["btn-mode-board", () => { state.conceptBoardMode = false; setWorkspacePreset("compare"); renderHud(); }],
+    ["btn-mode-audit", () => { state.conceptBoardMode = false; setWorkspacePreset("audit"); renderHud(); }],
     ["empty-living-seed", () => {
       const res = state.commit([
         { op: "addCard", alias: "seed_src", card: makeCard("", "Supply", { x: 80, y: 200, width: 274, height: 140 }, ["capacity = 100 ± 5 W", "efficiency = 0.85", "P_out = capacity * efficiency"], { tags: ["stage-1"] }) },
         { op: "addCard", alias: "seed_bal", card: makeCard("", "Balance", { x: 420, y: 200, width: 278, height: 140 }, ["demand = 75 W", "headroom = P_out - demand", "P_out >= demand"], { tags: ["stage-2"] }) },
         { op: "addCard", alias: "seed_sankey", card: makeCard("", "Live Energy Flow", { x: 760, y: 175, width: 320, height: 200 }, null, { tags: ["view"], visual: { type: "view", viewKind: { kind: "blueprint2D" } } }) },
         { op: "addLink", link: { id: "", kind: { type: "flow" }, muted: false, waypoints: [], from: { anchor: "symbol", cardId: "$seed_src", symbol: "P_out" }, to: { anchor: "symbol", cardId: "$seed_bal", symbol: "P_out" } } },
-      ], "Create Living Seed");
+      ], "Create Starter System");
       state.fitCameraToCards(); if (res.aliases["seed_src"]) state.selectCard(res.aliases["seed_src"]);
-      state.showToast("Drag any fader pill to sculpt live · click + on a card edge to extrude · click fx for math", 4000);
+      state.showToast("Drag parameter pills to sweep · click + on a card edge to add a downstream block · click fx for equations", 4000);
     }],
   ] as const) $(id).onclick = fn;
   $("btn-add-case").onclick = () => { const id = uniqueCaseId(state.doc, "case"), num = id.slice(5); state.commit([{ op: "upsertCase", case: makeCase(id, `Case ${num}`) }, { op: "setActiveCases", caseIds: [id] }], `Add Case ${num}`); state.showToast(`Created Case ${num} — edits now override this Case (click pill to inspect)`, 3200); };

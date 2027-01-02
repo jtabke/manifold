@@ -1,6 +1,7 @@
 import type { RegisteredPluginInfo } from "../engine/client.ts";
 import type { CommandBatch, PluginEvalResponse, Proposal } from "../engine/generated/index.ts";
 import { $, el, escapeHtml, type AppState } from "../state.ts";
+import { openWorkspaceView } from "./workspace.ts";
 
 const MAX_WS_RETRIES = 6;
 let activeSyncCtx: { post: (path: string, body?: unknown) => Promise<Response>; clearPreview: () => void; renderRail: () => void } | null = null;
@@ -144,22 +145,54 @@ export function initDaemonSync(state: AppState): void {
     btnRebaseProposal?.classList.toggle("hidden", !isStale);
 
     proposalHunks.innerHTML = "";
+    const addSec = (title: string) => { const s = el("div", "hunk-sec", title); proposalHunks.appendChild(s); };
     const addHunk = (text: string, cls = "", cardId?: string, onClick?: () => void) => {
       const row = el("div", `hunk-card${cls ? ` ${cls}` : ""}`, text);
       if (onClick) row.onclick = onClick;
-      else if (cardId && state.doc.cards[cardId]) row.onclick = () => state.fitCameraToCards([cardId]);
+      else if (cardId && state.doc.cards[cardId]) row.onclick = () => { state.selectCard(cardId); state.fitCameraToCards([cardId]); };
       row.onmouseenter = () => enterProposalPreview(false);
       row.onmouseleave = () => exitHoverPreview();
       proposalHunks.appendChild(row);
     };
     if (isStale) addHunk(`STALE: staged at rev ${p.baseRevision}, live is rev ${state.doc.revision} — click to Rebase`, "hunk-fail", undefined, () => { void rebaseCurrentProposal(state); });
-    for (const g of p.gateDeltas) {
-      const cls = g.afterPass === true && g.beforePass !== true ? "hunk-pass" : g.afterPass === false ? "hunk-fail" : "";
-      addHunk(`Gate (${resolveCardName(p, g.cardId)}): ${g.gateRaw} (${gateTag(g.beforePass, "NEW")} → ${gateTag(g.afterPass, "DEL")})`, cls, g.cardId);
+    const auditBtn = el("button", "hud-btn", "Open Full Diff in Audit Ledger");
+    auditBtn.style.width = "100%"; auditBtn.onclick = () => openWorkspaceView("ledger");
+    proposalHunks.appendChild(auditBtn);
+
+    if (p.gateDeltas.length) {
+      addSec(`Gate Transitions (${p.gateDeltas.length})`);
+      for (const g of p.gateDeltas) {
+        const cls = g.afterPass === true && g.beforePass !== true ? "hunk-pass" : g.afterPass === false ? "hunk-fail" : "";
+        addHunk(`Gate (${resolveCardName(p, g.cardId)}): ${g.gateRaw} (${gateTag(g.beforePass, "NEW")} → ${gateTag(g.afterPass, "DEL")})`, cls, g.cardId);
+      }
     }
-    for (const sc of uniqueSemanticDeltas(p, 8, "Δ ")) addHunk(sc.text, "", sc.cardId);
-    for (const [ids, tag] of [[p.diff.addedCards, "+ ADD"], [p.diff.updatedCards, "~ UPD"], [p.diff.removedCards, "- DEL"]] as const) {
-      for (const cid of ids) addHunk(`${tag} ${resolveCardName(p, cid)}`, "", cid);
+    const metaChanges: Array<{ text: string; warn: boolean; cardId: string }> = [];
+    for (const cmd of p.batch.commands) {
+      if (cmd.op === "setSymbolMeta") {
+        const prev = state.doc.cards[cmd.cardId]?.model?.symbols[cmd.symbol]?.lock ?? "tunable";
+        const next = cmd.meta.lock ?? "tunable";
+        if (prev !== next) metaChanges.push({ text: `Lock (${resolveCardName(p, cmd.cardId)} · ${cmd.symbol}): ${prev} → ${next}`, warn: prev === "sacred" && next !== "sacred", cardId: cmd.cardId });
+      } else if (cmd.op === "setGateMeta") {
+        const prev = state.doc.cards[cmd.cardId]?.model?.gates?.[cmd.gateKey]?.tier ?? "hard";
+        const next = cmd.meta?.tier ?? "hard";
+        metaChanges.push({ text: `Tier (${resolveCardName(p, cmd.cardId)} · ${cmd.gateKey}): ${prev} → ${next}${cmd.meta?.muted ? " [MUTED]" : ""}`, warn: Boolean(cmd.meta?.muted) || (prev === "hard" && next !== "hard"), cardId: cmd.cardId });
+      }
+    }
+    if (metaChanges.length) {
+      addSec(`Locks & Epistemic Tiers (${metaChanges.length})`);
+      for (const mc of metaChanges) addHunk(mc.text, mc.warn ? "hunk-fail" : "", mc.cardId);
+    }
+    const allDeltas = uniqueSemanticDeltas(p, Infinity, "Δ ");
+    if (allDeltas.length) {
+      addSec(`Equations & Parameters (${allDeltas.length})`);
+      for (const sc of allDeltas) addHunk(sc.text, "", sc.cardId);
+    }
+    const structCount = p.diff.addedCards.length + p.diff.updatedCards.length + p.diff.removedCards.length;
+    if (structCount) {
+      addSec(`Structure (${structCount})`);
+      for (const [ids, tag] of [[p.diff.addedCards, "+ ADD"], [p.diff.updatedCards, "~ UPD"], [p.diff.removedCards, "- DEL"]] as const) {
+        for (const cid of ids) addHunk(`${tag} ${resolveCardName(p, cid)}`, "", cid);
+      }
     }
     proposalBar.classList.remove("hidden");
     if (wasHidden) { const affected = affectedCardIds(p); state.fitCameraToCards(affected.length > 0 ? affected : undefined); }

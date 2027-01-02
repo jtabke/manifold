@@ -3015,7 +3015,12 @@ pub(crate) fn evaluate_core(
         .iter()
         .enumerate()
         .map(|(i, l)| {
-            if l.muted {
+            let is_muted_card = |cid: &str| {
+                eff_cards.get(cid).is_some_and(|c| c.muted)
+                    || overlay.muted_cards.contains(cid)
+                    || matches!(card_evals.get(cid).map(|ce| &ce.status), Some(CardStatus::Muted))
+            };
+            if l.muted || is_muted_card(l.from.card_id()) || is_muted_card(l.to.card_id()) {
                 return LinkEval {
                     link_id: l.id.clone(),
                     status: LinkStatus::Muted,

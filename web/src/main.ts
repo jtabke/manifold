@@ -11,7 +11,7 @@ import { initDaemonSync, rebaseCurrentProposal } from "./ui/daemonSync.ts";
 import { initHud, type HudController } from "./ui/hud.ts";
 import { initWorkspace, type WorkspaceController, type WorkspacePreset } from "./ui/workspace.ts";
 import { initInteractions } from "./viewport/interactions.ts";
-import { playGameTone } from "./viewport/overlays.ts";
+import { syncHtmlOverlay } from "./viewport/overlays.ts";
 import { renderCanvas } from "./viewport/renderer.ts";
 
 async function boot(): Promise<void> {
@@ -40,7 +40,7 @@ async function boot(): Promise<void> {
         const prevCe = prevSnap?.cards[cid];
         if (!prevCe || !nextCe.gates.length) continue;
         const prevFail = prevCe.gates.some((g) => !g.pass), nextFail = nextCe.gates.some((g) => !g.pass);
-        if (prevFail !== nextFail) { state.gateFlipRipples.set(cid, { startMs: now, pass: !nextFail }); playGameTone(!nextFail ? "pass" : "fail"); }
+        if (prevFail !== nextFail) state.gateFlipRipples.set(cid, { startMs: now, pass: !nextFail });
       }
       const [onlyId] = state.selectedCardIds;
       state.impact = state.selectedCardIds.size === 1 && state.doc.cards[onlyId] ? state.engine.impactGraph(onlyId) : null;
@@ -157,6 +157,7 @@ async function boot(): Promise<void> {
         const renderPayload = { ...state, deltaAlpha, nowMs, lens: LENSES[state.lensIdx], proposalGhostRects, proposalGhostLinks, proposalCardIds, proposalMap2DPoints, proposalMap3DPoints };
         state.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         state.hitRegions = renderCanvas(state.ctx, w, h, renderPayload);
+        syncHtmlOverlay(state);
         workspace?.drawSecondaryCanvases(renderPayload);
         hud.positionSelectionBar();
         let hasActiveRipple = false;

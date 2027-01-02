@@ -1,7 +1,7 @@
 import type { Document, EvaluatedSnapshot, Rect } from "../engine/generated/index.ts";
-import { activeTabOf } from "../state.ts";
+import { activeTabOf, escapeHtml, type AppState } from "../state.ts";
 import { clamp, compactValueText, fmtDisplayValUnit, fmtValUnit, parseAssignSym, splitInlineComment } from "./mathFormat.ts";
-import { FONT_KEYCAP, FONT_MONO, FONT_MONO_BOLD, FONT_SANS, FONT_SMALL, MONO_FAMILY, drawPill, getTheme, roundRect, truncateToWidth, type ShadingLens, type ThemePalette } from "./theme.ts";
+import { FONT_KEYCAP, FONT_SANS, FONT_SMALL, MONO_FAMILY, drawPill, getTheme, roundRect, truncateToWidth, type ThemePalette } from "./theme.ts";
 
 export interface Camera { x: number; y: number; zoom: number }
 export const PLOT_PAD_L = 42, PLOT_PAD_R = 10;
@@ -15,26 +15,9 @@ export interface CardPlotData {
 export type PieActionId = "visual" | "explore" | "compare" | "draw" | "organize" | "margins";
 export interface PieMenuState { screenX: number; screenY: number; hovered: PieActionId | null }
 export const PIE_WEDGES: ReadonlyArray<[PieActionId, string, number, number]> = [
-  ["visual", "Visual / Math", 0, -76], ["explore", "Mission Rail", 78, -38], ["compare", "Compare", 78, 38],
-  ["draw", "Freehand Draw", 0, 76], ["organize", "Auto-Flow", -78, 38], ["margins", "Margins", -78, -38],
+  ["visual", "Summary / Math", 0, -76], ["explore", "Trade Space", 78, -38], ["compare", "Compare", 78, 38],
+  ["draw", "Sketch Tool", 0, 76], ["organize", "Auto-Layout", -78, 38], ["margins", "Margins", -78, -38],
 ];
-let audioCtx: AudioContext | null = null;
-export function playGameTone(kind: "pass" | "fail" | "tick"): void {
-  try {
-    const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    if (!audioCtx) audioCtx = new AC();
-    if (audioCtx.state === "suspended") void audioCtx.resume();
-    const t = audioCtx.currentTime, freqs = kind === "pass" ? [523.25, 659.25, 783.99] : kind === "fail" ? [220, 174.6] : [760];
-    freqs.forEach((f, idx) => {
-      const osc = audioCtx!.createOscillator(), g = audioCtx!.createGain();
-      osc.type = kind === "tick" ? "triangle" : "sine"; osc.frequency.setValueAtTime(f, t + idx * 0.045);
-      g.gain.setValueAtTime(kind === "tick" ? 0.025 : 0.04, t + idx * 0.045);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + idx * 0.045 + (kind === "tick" ? 0.03 : 0.22));
-      osc.connect(g); g.connect(audioCtx!.destination); osc.start(t + idx * 0.045); osc.stop(t + idx * 0.045 + 0.24);
-    });
-  } catch { /* audio optional */ }
-}
 export interface ProbeHudState {
   worldX: number; worldY: number; title: string; lines: string[]; targetSymbol?: string;
   sensitivities?: { label: string; elasticity: number }[];
@@ -46,20 +29,6 @@ const FONT_AXIS_TICK = `500 9px ${MONO_FAMILY}`, FONT_AXIS_LIMIT = `600 9px ${MO
 
 function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, align: CanvasTextAlign, baseline: CanvasTextBaseline): void {
   ctx.textAlign = align; ctx.textBaseline = baseline; ctx.fillText(text, x, y); ctx.textAlign = "left";
-}
-
-function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxW: number, maxLines = 6): string[] {
-  const lines: string[] = [];
-  let cur = "";
-  for (const w of text.trim().split(/\s+/)) {
-    const next = cur ? `${cur} ${w}` : w;
-    if (ctx.measureText(next).width <= maxW) { cur = next; continue; }
-    if (cur) lines.push(cur);
-    cur = ctx.measureText(w).width <= maxW ? w : truncateToWidth(ctx, w, maxW);
-    if (lines.length >= maxLines - 1) break;
-  }
-  if (cur && lines.length < maxLines) lines.push(cur);
-  return lines.length ? lines : [truncateToWidth(ctx, text, maxW)];
 }
 
 let gridCache: { key: string; pattern: CanvasPattern | null; major: number } | null = null;
@@ -155,91 +124,70 @@ export function drawCardSweepPlot(ctx: CanvasRenderingContext2D, rect: Rect, plo
   ctx.restore();
 }
 
-export function drawProbeHud(ctx: CanvasRenderingContext2D, probe: ProbeHudState, screenX: number, screenY: number, viewW: number, viewH: number, theme?: ThemePalette): void {
-  const t = theme ?? getTheme("studio-slate").palette, sens = probe.sensitivities ?? [], targetSym = probe.targetSymbol ?? probe.lines[0]?.split("=")[0]?.trim() ?? "";
-  const pw = 252, ph = 30 + probe.lines.length * 16 + (sens.length ? 20 + sens.length * 16 : 0), px = clamp(screenX + 16, 12, viewW - pw - 12), py = clamp(screenY - ph / 2, 54, viewH - ph - 58);
-  ctx.save(); ctx.shadowColor = t.cardShadow; ctx.shadowBlur = 16; drawPill(ctx, px, py, pw, ph, 9, t.cardBg, t.cardBorder, 1.1); ctx.shadowBlur = 0;
-  ctx.fillStyle = t.ink; ctx.font = FONT_SANS; ctx.textBaseline = "top"; ctx.fillText(truncateToWidth(ctx, probe.title, pw - 20), px + 10, py + 8);
-  let curY = py + 26; ctx.font = FONT_MONO; ctx.fillStyle = t.inkSecondary;
-  for (const raw of probe.lines) { const eq = raw.indexOf("="); ctx.fillText(truncateToWidth(ctx, eq > 0 ? `${raw.slice(0, eq + 1)} ${compactValueText(raw.slice(eq + 1).trim())}` : compactValueText(raw), pw - 20), px + 10, curY); curY += 16; }
-  if (sens.length) {
-    ctx.strokeStyle = t.divider; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px + 10, curY + 2); ctx.lineTo(px + pw - 10, curY + 2); ctx.stroke();
-    ctx.font = FONT_KEYCAP; ctx.fillStyle = t.inkSubtle; ctx.fillText(truncateToWidth(ctx, `SENSITIVITY · ${targetSym || "output"}`, pw - 20), px + 10, (curY += 6)); curY += 14;
-    for (const s of sens) {
-      const eStr = `${s.elasticity >= 0 ? "+" : ""}${s.elasticity.toFixed(2)}`; ctx.font = FONT_MONO_BOLD;
-      const eW = ctx.measureText(eStr).width, barW = Math.min(54, Math.abs(s.elasticity) * 28);
-      ctx.fillStyle = s.elasticity >= 0 ? t.amberFg : t.accent; drawAlignedText(ctx, eStr, px + pw - 10, curY + 1, "right", "top");
-      ctx.fillRect(px + pw - 14 - eW - barW, curY + 3, barW, 7); ctx.font = FONT_MONO; ctx.fillStyle = t.inkMuted;
-      ctx.fillText(truncateToWidth(ctx, `∂ ${s.label}`, Math.max(40, pw - 28 - eW - barW)), px + 10, curY); curY += 16;
+let overlayEl: HTMLElement | null = null;
+let lastOverlayKey = "";
+
+export function syncHtmlOverlay(state: AppState): void {
+  const err = state.hoveredError, xray = state.xrayTarget, probe = state.probe;
+  if (!err && !xray && !probe) {
+    if (overlayEl && lastOverlayKey) { overlayEl.classList.add("hidden"); lastOverlayKey = ""; }
+    return;
+  }
+  if (!overlayEl) {
+    overlayEl = document.createElement("div");
+    overlayEl.id = "canvas-overlay-pop";
+    overlayEl.className = "popover canvas-overlay-pop hidden";
+    overlayEl.onpointerdown = (e) => e.stopPropagation();
+    document.body.appendChild(overlayEl);
+  }
+  let key = "", html = "", sx = 0, sy = 0, interactive = false, borderCls = "";
+  if (err) {
+    key = `e:${err.text}:${Math.round(err.screenX)}:${Math.round(err.screenY)}`;
+    sx = err.screenX + 14; sy = err.screenY - 48; borderCls = " is-err";
+    html = `<div class="ov-err">! ${escapeHtml(err.text)}</div>`;
+  } else if (xray) {
+    const card = state.doc.cards[xray.cardId], ce = state.snap.cards[xray.cardId], se = ce?.symbols[xray.symbol];
+    if (!card || !ce || !se) { overlayEl.classList.add("hidden"); lastOverlayKey = ""; return; }
+    const tab = activeTabOf(card, ce);
+    const rawEq = tab?.lines.find((l) => parseAssignSym(l) === xray.symbol)
+      ?? (tab?.fidelity.kind === "linked" ? `Linked ← ${state.doc.cards[tab.fidelity.cardId]?.name ?? tab.fidelity.cardId}`
+        : tab?.fidelity.kind === "plugin" ? `Plugin: ${tab.fidelity.pluginId}` : xray.symbol);
+    const stdUnit = card.model?.symbols[xray.symbol]?.unit || (se.value.kind === "ensemble" ? se.value.unit : "");
+    const evalRows = se.value.kind === "ensemble" && se.value.stdDev && se.value.stdDev > 0
+      ? [se.formatted, `±3σ = ±${fmtDisplayValUnit(3 * se.value.stdDev, stdUnit)}`] : [se.formatted];
+    const rhsIds = new Set<string>(), linkedSyms = new Set<string>(), inputs: string[] = [];
+    for (const m of splitInlineComment(rawEq)[0].split(/(?::=|=)/).slice(1).join("=").replace(/"[^"]*"/g, " ").matchAll(/\b([A-Za-z_][A-Za-z_0-9]*)\b/g)) {
+      if (m[1] !== xray.symbol) rhsIds.add(m[1]);
     }
+    for (const l of Object.values(state.doc.links)) {
+      if (l.muted || l.kind.type !== "flow" || l.to.cardId !== card.id || l.from.anchor !== "symbol") continue;
+      const dst = l.to.anchor === "symbol" ? l.to.symbol : l.from.symbol;
+      if (rhsIds.size > 0 && !rhsIds.has(dst)) continue;
+      const fc = state.doc.cards[l.from.cardId], fse = state.snap.cards[l.from.cardId]?.symbols[l.from.symbol];
+      if (fc && fse) { linkedSyms.add(dst); inputs.push(`${dst} ← ${fc.name}.${l.from.symbol} = ${compactValueText(fse.formatted)}`); }
+    }
+    for (const id of rhsIds) if (!linkedSyms.has(id) && ce.symbols[id]) inputs.push(`${id} = ${compactValueText(ce.symbols[id].formatted)}`);
+    sx = (xray.screenX ?? (card.bounds.x + card.bounds.width) * state.camera.zoom + state.camera.x) + 14;
+    sy = (xray.screenY ?? (card.bounds.y + 44) * state.camera.zoom + state.camera.y) - 60;
+    interactive = true; borderCls = " is-xray";
+    key = `x:${xray.cardId}:${xray.symbol}:${se.formatted}:${Math.round(sx)}:${Math.round(sy)}`;
+    const sec = (lbl: string, rows: string[]) => `<div class="ov-sec"><div class="ov-lbl">${lbl}</div>${rows.map((r) => `<code class="ov-code">${escapeHtml(r)}</code>`).join("")}</div>`;
+    html = `<div class="ov-head"><span>${escapeHtml(`${card.name} · ${xray.symbol}`)}</span></div>${sec("FORMULA", [rawEq])}${sec("EVALUATED", evalRows)}${inputs.length ? sec("UPSTREAM / INPUTS", inputs.slice(0, 5)) : ""}`;
+  } else if (probe) {
+    const sens = probe.sensitivities ?? [], targetSym = probe.targetSymbol ?? probe.lines[0]?.split("=")[0]?.trim() ?? "";
+    const sc = state.worldToScreen(probe.worldX, probe.worldY);
+    sx = sc.x + 16; sy = sc.y - 40;
+    key = `p:${probe.title}:${probe.lines.join("|")}:${Math.round(sx)}:${Math.round(sy)}`;
+    const lineHtml = probe.lines.map((raw) => { const eq = raw.indexOf("="); return `<code class="ov-code">${escapeHtml(eq > 0 ? `${raw.slice(0, eq + 1)} ${compactValueText(raw.slice(eq + 1).trim())}` : compactValueText(raw))}</code>`; }).join("");
+    const sensHtml = sens.length ? `<div class="ov-sec"><div class="ov-lbl">SENSITIVITY · ${escapeHtml(targetSym || "output")}</div>${sens.map((s) => `<div class="ov-sens"><span>∂ ${escapeHtml(s.label)}</span><b>${s.elasticity >= 0 ? "+" : ""}${s.elasticity.toFixed(2)}</b></div>`).join("")}</div>` : "";
+    html = `<div class="ov-head">${escapeHtml(probe.title)}</div>${lineHtml}${sensHtml}`;
   }
-  ctx.restore();
-}
-
-export function drawErrorTooltip(ctx: CanvasRenderingContext2D, err: HoveredErrorState, viewW: number, viewH: number, t: ThemePalette): void {
-  ctx.save(); ctx.font = FONT_MONO;
-  const maxW = Math.min(340, viewW - 32), lines = wrapTextLines(ctx, `! ${err.text}`, maxW - 20, 6);
-  const pw = Math.min(maxW, Math.max(120, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 20)), ph = 14 + lines.length * 15;
-  const px = clamp(err.screenX + 14, 12, viewW - pw - 12);
-  const py = err.screenY - ph - 12 >= 54 ? err.screenY - ph - 12 : clamp(err.screenY + 18, 54, viewH - ph - 58);
-  ctx.shadowColor = t.cardShadow; ctx.shadowBlur = 14;
-  drawPill(ctx, px, py, pw, ph, 8, t.cardBg, t.failFg, 1.15);
-  ctx.shadowBlur = 0; ctx.textBaseline = "top";
-  lines.forEach((l, i) => { ctx.fillStyle = i === 0 ? t.failFg : t.ink; ctx.fillText(l, px + 10, py + 7 + i * 15); });
-  ctx.restore();
-}
-
-export function drawXrayPopover(
-  ctx: CanvasRenderingContext2D, target: XrayTargetState, doc: Document, snap: EvaluatedSnapshot,
-  viewW: number, viewH: number, t: ThemePalette, camera?: Camera,
-): void {
-  const card = doc.cards[target.cardId], ce = snap.cards[target.cardId], se = ce?.symbols[target.symbol];
-  if (!card || !ce || !se) return;
-  const tab = activeTabOf(card, ce);
-  const rawEq = tab?.lines.find((l) => parseAssignSym(l) === target.symbol)
-    ?? (tab?.fidelity.kind === "linked" ? `Linked ← ${doc.cards[tab.fidelity.cardId]?.name ?? tab.fidelity.cardId}`
-      : tab?.fidelity.kind === "plugin" ? `Plugin: ${tab.fidelity.pluginId}` : target.symbol);
-  const pw = Math.min(312, viewW - 24), innerW = pw - 20;
-  ctx.save(); ctx.font = FONT_MONO;
-  const eqLines = wrapTextLines(ctx, rawEq, innerW, 4);
-  const stdUnit = card.model?.symbols[target.symbol]?.unit || (se.value.kind === "ensemble" ? se.value.unit : "");
-  const evalLines = se.value.kind === "ensemble" && se.value.stdDev && se.value.stdDev > 0
-    ? [se.formatted, `±3σ = ±${fmtDisplayValUnit(3 * se.value.stdDev, stdUnit)}`] : [se.formatted];
-
-  const rhsIds = new Set<string>(), linkedSyms = new Set<string>(), inputs: string[] = [];
-  for (const m of splitInlineComment(rawEq)[0].split(/(?::=|=)/).slice(1).join("=").replace(/"[^"]*"/g, " ").matchAll(/\b([A-Za-z_][A-Za-z_0-9]*)\b/g)) {
-    if (m[1] !== target.symbol) rhsIds.add(m[1]);
-  }
-  for (const l of Object.values(doc.links)) {
-    if (l.muted || l.kind.type !== "flow" || l.to.cardId !== card.id || l.from.anchor !== "symbol") continue;
-    const dst = l.to.anchor === "symbol" ? l.to.symbol : l.from.symbol;
-    if (rhsIds.size > 0 && !rhsIds.has(dst)) continue;
-    const fc = doc.cards[l.from.cardId], fse = snap.cards[l.from.cardId]?.symbols[l.from.symbol];
-    if (fc && fse) { linkedSyms.add(dst); inputs.push(`${dst} ← ${fc.name}.${l.from.symbol} = ${compactValueText(fse.formatted)}`); }
-  }
-  for (const id of rhsIds) if (!linkedSyms.has(id) && ce.symbols[id]) inputs.push(`${id} = ${compactValueText(ce.symbols[id].formatted)}`);
-  const shown = inputs.slice(0, 5);
-  const ph = 74 + (eqLines.length + evalLines.length) * 15 + (shown.length ? 22 + shown.length * 15 : 0);
-  const sx = target.screenX ?? (camera ? (card.bounds.x + card.bounds.width) * camera.zoom + camera.x : viewW * 0.5);
-  const sy = target.screenY ?? (camera ? (card.bounds.y + 44) * camera.zoom + camera.y : viewH * 0.5);
-  const px = clamp(sx + 14, 12, viewW - pw - 12), py = clamp(sy - ph / 2, 54, viewH - ph - 58);
-
-  ctx.shadowColor = t.cardShadow; ctx.shadowBlur = 18;
-  drawPill(ctx, px, py, pw, ph, 9, t.cardBg, t.accent, 1.2);
-  ctx.shadowBlur = 0; ctx.font = FONT_SANS; ctx.fillStyle = t.ink; ctx.textBaseline = "top";
-  ctx.fillText(truncateToWidth(ctx, `${card.name} · ${target.symbol}`, innerW), px + 10, py + 9);
-  let curY = py + 28;
-  const drawSec = (label: string, rows: string[], color: string) => {
-    ctx.strokeStyle = t.divider; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px + 10, curY); ctx.lineTo(px + pw - 10, curY); ctx.stroke();
-    ctx.font = FONT_KEYCAP; ctx.fillStyle = t.inkSubtle; ctx.fillText(label, px + 10, (curY += 6));
-    ctx.font = FONT_MONO; ctx.fillStyle = color; curY += 13;
-    for (const r of rows) { ctx.fillText(truncateToWidth(ctx, r, innerW), px + 10, curY); curY += 15; }
-    curY += 3;
-  };
-  drawSec("FORMULA", eqLines, t.inkSecondary);
-  drawSec("EVALUATED", evalLines, t.ink);
-  if (shown.length) drawSec("UPSTREAM / INPUTS", shown, t.inkMuted);
-  ctx.restore();
+  if (key === lastOverlayKey) return;
+  lastOverlayKey = key;
+  overlayEl.className = `popover canvas-overlay-pop${borderCls}${interactive ? " is-selectable" : ""}`;
+  overlayEl.innerHTML = html;
+  overlayEl.style.left = `${clamp(sx, 12, window.innerWidth - 328)}px`;
+  overlayEl.style.top = `${clamp(sy, 54, window.innerHeight - 200)}px`;
 }
 
 export function drawMinimap(ctx: CanvasRenderingContext2D, doc: Document, snap: EvaluatedSnapshot, selectedIds: Set<string>, camera: Camera, viewW: number, viewH: number, t: ThemePalette): void {

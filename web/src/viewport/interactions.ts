@@ -12,7 +12,7 @@ import { loadBenchTargets, parseBenchCsv } from "../ui/workspace.ts";
 import {
   clamp, formatLiteralRhs, LITERAL_SCRUB_RE, parseAnyQuantity, parseScrubLiteral, patchAssignmentLine, type ScrubLiteral,
 } from "./mathFormat.ts";
-import { PIE_WEDGES, PLOT_PAD_L, PLOT_PAD_R, playGameTone, type PieActionId } from "./overlays.ts";
+import { PIE_WEDGES, PLOT_PAD_L, PLOT_PAD_R, type PieActionId } from "./overlays.ts";
 import { axisSeriesToPlotData, computeCardHeight, type DraftLinkState, type HitRegion } from "./renderer.ts";
 import { MAP2D_PAD, map2DOverlay } from "./viewCards.ts";
 
@@ -356,8 +356,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       state.snap = state.engine.previewCaseOverlay({ summary: `Lift ${gate.raw}`, mutedGates: { [cardId]: [gateKey] } });
       state.syncViewCards();
       setMode({ kind: "lift", cardId, gateKey });
-      playGameTone("tick");
-      state.showToast(`Lifted wall: ${gate.raw} (release to snap back)`);
+      state.showToast(`Lifted gate: ${gate.raw} (release to restore)`);
       hud.renderHud(); state.scheduleDraw();
       return true;
     }
@@ -445,7 +444,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
       if (!card) return false;
       const ac = state.getOverlayCase(), cur = ac?.activeCounts[card.id] ?? card.activeCount ?? card.count;
       const next = r.lineIndex < cur ? r.lineIndex : r.lineIndex + 1;
-      playGameTone("tick");
       if (!upsertCaseDelta(state, { activeCounts: { [card.id]: next } }, `Units ${card.name} ${next}/${card.count}×`)) {
         state.commit([{ op: "setCount", cardId: card.id, count: card.count, activeCount: next }], `Units ${card.name} ${next}/${card.count}×`);
       }
@@ -548,14 +546,14 @@ export function initInteractions(state: AppState, hud: HudController): void {
         let ny = (yi + 1) % knobs.length, nx = xi; if (ny === nx) { nx = (xi + 1) % knobs.length; ny = (nx + 1) % knobs.length; }
         const kx = knobs[nx], ky = knobs[ny];
         state.commit([{ op: "updateCard", cardId: r.cardId, patch: { name: `2D Map: ${kx.symbol} × ${ky.symbol}`, visual: { type: "view", viewKind: { kind: "feasibleMap2D", xCard: kx.cardId, xSymbol: kx.symbol, yCard: ky.cardId, ySymbol: ky.symbol } } } }], "Cycle 2D map axes");
-        playGameTone("tick"); state.showToast(`2D Axes → ${kx.symbol} × ${ky.symbol}`);
+        state.showToast(`2D Axes → ${kx.symbol} × ${ky.symbol}`);
       } else if (vk.kind === "feasibleMap3D") {
         const res = state.viewMap3DCache.get(r.cardId)?.res, knobs = res?.availableKnobs ?? [];
         if (knobs.length < 4) { state.showToast("Need ≥4 tunable knobs to cycle 3D axes"); return true; }
         const xi = Math.max(0, knobs.findIndex((k) => k.cardId === res!.xCardId && k.symbol === res!.xSymbol));
         const kx = knobs[(xi + 1) % knobs.length], ky = knobs[(xi + 2) % knobs.length], kz = knobs[(xi + 3) % knobs.length];
         state.commit([{ op: "updateCard", cardId: r.cardId, patch: { name: `3D Volume: ${kx.symbol} × ${ky.symbol} × ${kz.symbol}`, visual: { type: "view", viewKind: { kind: "feasibleMap3D", xCard: kx.cardId, xSymbol: kx.symbol, yCard: ky.cardId, ySymbol: ky.symbol, zCard: kz.cardId, zSymbol: kz.symbol } } } }], "Cycle 3D volume axes");
-        playGameTone("tick"); state.showToast(`3D Axes → ${kx.symbol} × ${ky.symbol} × ${kz.symbol}`);
+        state.showToast(`3D Axes → ${kx.symbol} × ${ky.symbol} × ${kz.symbol}`);
       }
       return true;
     }
@@ -569,7 +567,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       if (!cached) return false;
       const { res } = cached;
       if (state.doc.cards[res.xCardId]?.model?.symbols[res.xSymbol]?.lock === "sacred" || state.doc.cards[res.yCardId]?.model?.symbols[res.ySymbol]?.lock === "sacred") {
-        state.showToast("Axis locked (Sacred) — unlock to drag"); return true;
+        state.showToast("Axis locked (Fixed) — unlock to drag"); return true;
       }
       state.baselineSnap = state.snap; state.deltaFadeUntil = 0;
       const mm: Extract<DragMode, { kind: "map2dScrub" }> = { kind: "map2dScrub", cardId: r.cardId, rect: r.rect, res, x: res.xCurrent, y: res.yCurrent };
@@ -679,7 +677,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
         const d = Math.hypot(e.clientX - (state.pieMenu.screenX + dx), e.clientY - (state.pieMenu.screenY + dy));
         if (d < bestD) { bestD = d; best = id; }
       }
-      if (best !== state.pieMenu.hovered) { state.pieMenu.hovered = best; if (best) playGameTone("tick"); state.scheduleDraw(); }
+      if (best !== state.pieMenu.hovered) { state.pieMenu.hovered = best; state.scheduleDraw(); }
       return;
     }
     if (mode.kind === "none") {
@@ -896,7 +894,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
     else if (mode.kind === "lift") {
       if (state.liftedBaseSnap) state.snap = state.liftedBaseSnap;
       state.liftedGate = null; state.liftedBaseSnap = null; state.syncViewCards();
-      setMode({ kind: "none" }); playGameTone("tick"); hud.renderHud(); state.scheduleDraw();
+      setMode({ kind: "none" }); hud.renderHud(); state.scheduleDraw();
     }
     else if (mode.kind === "move" || mode.kind === "resize") commitMoveDrag();
     else if (mode.kind === "marquee" && state.marquee) { const { x, y, width, height } = state.marquee; state.selectedCardIds = new Set(state.engine.queryRect(x, y, width, height)); if (state.selectedCardIds.size > 0) state.selectionChangedAt = performance.now(); state.marquee = null; setMode({ kind: "none" }); state.scheduleDraw(); }
@@ -1030,7 +1028,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       return;
     }
     if (k === "z" && !mod && !e.repeat) { state.lensIdx = e.shiftKey ? (state.lensIdx === 2 ? 0 : 2) : (state.lensIdx === 1 ? 0 : 1); hud.renderHud(); state.scheduleDraw(); return; }
-    if (k === "q" && !mod && !e.altKey && !e.repeat) { e.preventDefault(); state.pieMenu = { screenX: state.lastMouseScreen.x, screenY: state.lastMouseScreen.y, hovered: null }; playGameTone("tick"); state.scheduleDraw(); return; }
+    if (k === "q" && !mod && !e.altKey && !e.repeat) { e.preventDefault(); state.pieMenu = { screenX: state.lastMouseScreen.x, screenY: state.lastMouseScreen.y, hovered: null }; state.scheduleDraw(); return; }
     if (e.code === "Space" && !state.blinkActive) {
       e.preventDefault();
       if (state.doc.cases.length < 2) { state.showToast("Add a second Case to use Space Blink Compare", 1800); return; }

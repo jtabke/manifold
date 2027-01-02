@@ -90,6 +90,7 @@ export interface AppState {
   failingLevers: Map<string, "up" | "down">; knobEnvelopes: Map<string, KnobEnvelope>; previewMutedCards: Set<string> | null; impact: ImpactGraph | null; activeTag: string | null;
   globalPlanes: [boolean, boolean, boolean]; theme: ThemeId; activeTool: ToolMode; showMinimap: boolean;
   visualMode: boolean; expandedMathCards: Set<string>; conceptBoardMode: boolean; conceptSnapshots: Map<string, EvaluatedSnapshot>;
+  hoveredCaseId: string | null; brushedOutCaseIds: Set<string>; diffCasePair: [string, string] | null;
   editingSketchCardId: string | null; xrayModifierGroupId: string | null;
   outlinerTab: "tree" | "cases"; proposalIndex: number; cachedCaseStatusRev: number;
   cachedCaseStatus: Map<string, { passing: number; total: number }>; lensIdx: number; inkMode: boolean;
@@ -364,7 +365,7 @@ export function createAppState(
     hoveredCardId: null, hoveredSubsystemTag: null, hoveredBundleKey: null,
     gateFlipRipples: new Map(), shadowPrices: null, failingLevers: new Map(), knobEnvelopes: new Map(), previewMutedCards: null, impact: null, activeTag: null,
     globalPlanes: [true, true, true], theme: loadSavedThemeId(), activeTool: "select",
-    showMinimap: false, visualMode: true, expandedMathCards: new Set(), conceptBoardMode: false, conceptSnapshots: new Map(), editingSketchCardId: null, xrayModifierGroupId: null, outlinerTab: "tree", proposalIndex: 0,
+    showMinimap: false, visualMode: true, expandedMathCards: new Set(), conceptBoardMode: false, conceptSnapshots: new Map(), hoveredCaseId: null, brushedOutCaseIds: new Set(), diffCasePair: null, editingSketchCardId: null, xrayModifierGroupId: null, outlinerTab: "tree", proposalIndex: 0,
     cachedCaseStatusRev: -1, cachedCaseStatus: new Map(),
     lensIdx: 0, inkMode: false, inkTool: "pen", inkColor: "#ef4444", inkWidth: 2.4, draftInk: null, blinkActive: false, hoverPreviewCase: null,
     plotEnabledCards: new Set(), cardPlots: new Map(), plotCursorX: new Map(),
@@ -440,8 +441,8 @@ export function createAppState(
     selectCard(id, fit = false) { state.selectedCardIds.clear(); state.selectedCardIds.add(id); state.selectedLinkId = null; state.selectionChangedAt = performance.now(); state.impact = state.engine.impactGraph(id); if (fit) state.fitCameraToCards([id]); else state.scheduleDraw(); },
     toggleCardPlot(id) { if (state.plotEnabledCards.has(id)) state.plotEnabledCards.delete(id); else state.plotEnabledCards.add(id); state.recomputeCardPlots(); state.scheduleDraw(); },
     getOverlayCase() { return getOverlayCase(state); },
-    screenToWorld(sx, sy) { return { x: (sx - state.camera.x) / state.camera.zoom, y: (sy - state.camera.y) / state.camera.zoom }; },
-    worldToScreen(wx, wy) { return { x: wx * state.camera.zoom + state.camera.x, y: wy * state.camera.zoom + state.camera.y }; },
+    screenToWorld(sx, sy) { const r = canvas.getBoundingClientRect(); return { x: (sx - r.left - state.camera.x) / state.camera.zoom, y: (sy - r.top - state.camera.y) / state.camera.zoom }; },
+    worldToScreen(wx, wy) { const r = canvas.getBoundingClientRect(); return { x: wx * state.camera.zoom + state.camera.x + r.left, y: wy * state.camera.zoom + state.camera.y + r.top }; },
     glideCameraTo(to, durationMs = 220) {
       if (durationMs <= 0 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
         state.cameraAnim = null; state.camera = { ...to }; btnZoom.textContent = `${Math.round(to.zoom * 100)}%`; state.scheduleDraw(); return;

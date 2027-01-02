@@ -1,16 +1,18 @@
-import type { BoundVerifyResult, CalibrateResult, CalibrateTarget, ConstraintAuditResult, DecisionReversal, Document, FeasibleMap2DResult, FeasibleMap3DResult, ParetoResult, TornadoResult } from "../engine/generated/index.ts";
-import { activeCaseStack, activeTabOf, convertValueToUnit, downloadBlob, el, escapeHtml, makeCase, parseAssignSym, uniqueCaseId, type AppState } from "../state.ts";
+import type { BoundVerifyResult, CalibrateResult, CalibrateTarget, ConstraintAuditResult, Document, FeasibleMap2DResult, FeasibleMap3DResult, ParetoResult, TornadoResult } from "../engine/generated/index.ts";
+import { activeCaseStack, activeTabOf, convertValueToUnit, el, escapeHtml, makeCase, parseAssignSym, uniqueCaseId, type AppState } from "../state.ts";
 import { clamp, fmtDisplayValUnit, fmtValUnit, LITERAL_SCRUB_RE, parseQtyText, parseScrubLiteral, patchAssignmentLine } from "../viewport/mathFormat.ts";
-import { playGameTone } from "../viewport/overlays.ts";
 import { renderCanvas, type Camera, type RenderState } from "../viewport/renderer.ts";
 import { getTheme, subsystemAccent } from "../viewport/theme.ts";
 import { MAP2D_PAD, drawMap2DCanvas, drawMap2DCrosshair, drawMap2DProposal, drawMap3DVolume, drawParetoViewCard, drawTornadoViewCard, map2DOverlay, pickMap3DVoxel } from "../viewport/viewCards.ts";
+import { renderAuditDeskBody, renderConstraintAuditSection, renderLedgerSection, renderStressSection } from "./auditDesk.ts";
+import { renderCompareStudio } from "./compareStudio.ts";
 import type { HudController } from "./hud.ts";
 import { ICON_CLOSE, ICON_HELP, ICON_LOCK, ICON_SPLIT_H, ICON_SPLIT_V } from "./icons.ts";
+import { renderCardSheetBody } from "./inspector.ts";
 import { renderShelfBody } from "./shelf.ts";
 
-export type PaneView = "canvas" | "budget" | "shelf" | "knobs" | "map3d" | "map2d" | "pareto" | "tornado" | "stress" | "audit" | "compare" | "calibrate";
-export type WorkspacePreset = "canvas" | "trade" | "stress" | "review";
+export type PaneView = "canvas" | "sheet" | "auditDesk" | "ledger" | "budget" | "shelf" | "knobs" | "map3d" | "map2d" | "pareto" | "tornado" | "stress" | "audit" | "compare" | "calibrate";
+export type WorkspacePreset = "canvas" | "compare" | "trade" | "stress" | "review" | "audit";
 export interface PaneNode {
   kind: "pane"; id: string; view: PaneView;
   camera?: Camera; visualMode?: boolean; lensIdx?: number; yaw?: number; pitch?: number; axisOffset?: number;
@@ -32,6 +34,7 @@ let benchLoader: ((targets: CalibrateTarget[], autoFit?: boolean) => void) | nul
 export const openWorkspaceView = (view: PaneView): void => { activeWorkspace?.openView(view); };
 export const setWorkspacePreset = (preset: WorkspacePreset): void => { activeWorkspace?.setPreset(preset); };
 export const toggleWorkspacePreset = (preset: WorkspacePreset): void => { activeWorkspace?.togglePreset(preset); };
+export const getWorkspacePreset = (): WorkspacePreset => activeWorkspace?.getPreset() ?? "canvas";
 export const loadBenchTargets = (targets: CalibrateTarget[], autoFit = true): void => { benchLoader?.(targets, autoFit); };
 
 export function parseBenchCsv(text: string, doc: Document): CalibrateTarget[] | null {
@@ -56,23 +59,26 @@ export function parseBenchCsv(text: string, doc: Document): CalibrateTarget[] | 
 }
 
 const VIEW_LABELS: ReadonlyArray<[PaneView, string]> = [
-  ["canvas", "Canvas"], ["budget", "Budget Sizing"], ["shelf", "Block Shelf"], ["knobs", "Knob Deck"],
+  ["canvas", "Canvas"], ["sheet", "Card Sheet"], ["auditDesk", "Audit Desk"], ["ledger", "Audit Ledger"], ["budget", "Budget Sizing"], ["shelf", "Block Shelf"], ["knobs", "Design Variables"],
   ["map2d", "2D Slice"], ["pareto", "Pareto"], ["map3d", "3D Volume"], ["tornado", "3σ Tornado"],
-  ["stress", "Stress Lab"], ["audit", "Audit · Who Says?"], ["compare", "Compare"], ["calibrate", "Calibrate"],
+  ["stress", "Fault & WCCA"], ["audit", "Constraint Audit"], ["compare", "Compare"], ["calibrate", "Calibrate"],
 ];
 const VIEW_HELP: Record<PaneView, string> = {
-  canvas: "Infinite spatial whiteboard. Sketch the problem with I (Pen, Shapes, Text), map subsystems, scrub faders, switch to All Concepts for side-by-side artboards, or split for independent Visual/Math cameras.",
-  budget: "Proportional physical sizing breakdown across subsystems (labeled by active technology tab) and competing Concepts. Click Metric ↻ to cycle shared dimensions.",
-  shelf: "Click or drag any domain-agnostic physics block or live solution-space card onto the canvas. Matching symbols auto-wire automatically.",
-  knobs: "Live fader bank of every unlocked input parameter grouped by subsystem. Red/green ribbons show 1D feasible ranges. Click ↓/↑ to set Minimize/Maximize preference, or lock to mark Sacred.",
-  map3d: "True 3-input (X, Y, Z) feasible design volume. Drag to orbit, click any green/amber voxel to snap parameters there, or click Axes ↻ to switch inputs.",
-  map2d: "Interactive 2D feasibility contour slice with 0% constraint walls. Drag anywhere on the map to morph the system live at 60fps, or click Axes ↻ to cycle axes.",
-  pareto: "Goal-vs-Goal trade-off frontier. Glide across the curve or drag the scrubber to morph the workspace live, then click Stamp Case to freeze any trade-off.",
-  tornado: "3σ variance sensitivity breakdown showing which uncertain (±) inputs drive the largest margin swing on your tightest requirement gate.",
-  stress: "Adversarial fault-injection & formal proof console. Click Prove Bounds for guaranteed affine enclosures & JSON certificates, hover corners to preview damage, or click Harden to back-solve.",
-  audit: "Who Says? constraint & assumption audit. Inspect gate coverage, recommended questions, break-even decision reversals, and 1-click counterfactual gate relaxations.",
-  compare: "Side-by-side matrix comparing gate margins and dynamic system rollups across all active Cases and contingencies. Click any Case header to switch.",
-  calibrate: "Levenberg-Marquardt bench calibration. Add measured bench values or drop a CSV to fit unlocked model parameters and inspect residuals.",
+  canvas: "Live Engineering Drafting Table. Sketch geometry (I), map subsystems, adjust parameters, or split for independent cameras.",
+  sheet: "Docked Card Sheet: edit equations, multiplicity, symbol rollups/locks, gate tiers, CSV catalogs, and sketch modifiers.",
+  auditDesk: "Unified Engineering Audit Desk: Ledger, Constraint Audit (with 1-click Cite), Fault & WCCA, and AI Proposal Impact.",
+  ledger: "Synchronized Parameter, Gate & AI Proposal Audit Matrix. Filter by Proposal deltas, gates, hypotheses, or fixed parameters.",
+  budget: "Proportional physical sizing breakdown across subsystems and competing Concepts.",
+  shelf: "Click or drag domain-agnostic physics blocks or solution-space cards onto the canvas.",
+  knobs: "Live parameter deck of unlocked inputs grouped by subsystem with 1D feasible ranges.",
+  map3d: "3-input (X, Y, Z) feasible design volume. Drag to orbit or click any feasible voxel.",
+  map2d: "2D feasibility contour slice with 0% constraint walls. Drag to update the model live.",
+  pareto: "Goal-vs-Goal trade-off frontier. Sweep to evaluate candidates and click Save Case.",
+  tornado: "3σ variance sensitivity breakdown for your tightest requirement gate.",
+  stress: "Adversarial fault-injection & formal bound verification console.",
+  audit: "Constraint & assumption audit: gate coverage, break-even reversals, and counterfactual relaxations.",
+  compare: "Full-bleed Architectural Trade Studio: live Blueprint Cards, Parallel Coordinates with ±3σ & brushing, Polar Envelope, and numeric matrix.",
+  calibrate: "Levenberg-Marquardt bench calibration against measured data.",
 };
 let nextId = 1;
 const uid = (p: string) => `${p}-${nextId++}`;
@@ -81,9 +87,11 @@ const mkSplit = (dir: "h" | "v", ratio: number, a: LayoutNode, b: LayoutNode): S
 
 const PRESETS: Record<WorkspacePreset, () => LayoutNode> = {
   canvas: () => mkPane("canvas"),
+  compare: () => mkPane("compare"),
   trade: () => mkSplit("h", 0.68, mkPane("canvas"), mkSplit("v", 0.44, mkPane("budget"), mkPane("pareto"))),
   stress: () => mkSplit("h", 0.68, mkPane("canvas", { lensIdx: 1 }), mkSplit("v", 0.56, mkPane("stress"), mkPane("tornado"))),
   review: () => mkSplit("v", 0.64, mkPane("canvas"), mkPane("compare")),
+  audit: () => mkSplit("h", 0.50, mkPane("canvas", { lensIdx: 1 }), mkPane("auditDesk")),
 };
 
 function countPanes(n: LayoutNode): number { return n.kind === "pane" ? 1 : countPanes(n.a) + countPanes(n.b); }
@@ -170,8 +178,8 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       pill.onclick = (e) => { const m = state.doc.cards[g.cardId]?.model?.symbols[g.sym] ?? { scaleBy: "none" as const, lock: "tunable" as const, role: "design" as const }; state.commit([{ op: "setSymbolMeta", cardId: g.cardId, symbol: g.sym, meta: { ...m, optimize: e.shiftKey ? null : g.dir === "minimize" ? "maximize" : "minimize" } }], `Update goal ${g.sym}`); };
       goalPills.appendChild(pill);
     } else goalPills.innerHTML = `<span class="ws-goal-hint">Tag ↓/↑ goals on any knob or output</span>`;
-    const btnOpt = el("button", "hud-btn primary-btn", "Stamp Knee");
-    btnOpt.title = "Stage the balanced Pareto trade-off knee across your tagged ↓/↑ goals as a Proposed Case";
+    const btnOpt = el("button", "hud-btn primary-btn", "Save Knee");
+    btnOpt.title = "Stage the balanced Pareto trade-off knee across your tagged ↓/↑ objectives as a Proposed Case";
     btnOpt.onclick = () => {
       const p = state.engine.paretoExplore(activeCaseStack(state));
       const feas = p.frontier.filter((c) => c.passingGates === c.totalGates);
@@ -179,8 +187,8 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       if (!best) { state.showToast("No feasible trade-off candidate found"); return; }
       const id = uniqueCaseId(state.doc, "trade");
       const lbl = best.secondaryFormatted ? `${best.objectiveFormatted} · ${best.secondaryFormatted}` : best.objectiveFormatted;
-      state.commit([{ op: "upsertCase", case: { ...makeCase(id, `Trade: ${best.archetype ?? p.objectiveSymbol.slice(0, 14)}`, best.overrides), status: "proposed", activeCounts: best.activeCounts, tabSelections: best.tabSelections, mutedCards: best.mutedCards } }, { op: "setActiveCases", caseIds: [id] }], `Stamp trade-off ${lbl}`);
-      playGameTone("pass"); state.showToast(`Stamped ${best.archetype ?? "Trade-Off"} → ${lbl} (${best.passingGates}/${best.totalGates} gates)`);
+      state.commit([{ op: "upsertCase", case: { ...makeCase(id, `Trade: ${best.archetype ?? p.objectiveSymbol.slice(0, 14)}`, best.overrides), status: "proposed", activeCounts: best.activeCounts, tabSelections: best.tabSelections, mutedCards: best.mutedCards } }, { op: "setActiveCases", caseIds: [id] }], `Save trade-off ${lbl}`);
+      state.showToast(`Saved ${best.archetype ?? "Trade-Off"} → ${lbl} (${best.passingGates}/${best.totalGates} gates)`);
     };
     goalBar.append(goalPills, btnOpt); body.appendChild(goalBar);
     const cards = Object.values(state.doc.cards).filter((c) => c.model && !c.muted && c.visual?.type !== "view");
@@ -261,106 +269,12 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
 
   function renderStressBody(body: HTMLElement): void {
     ensureCaches(); body.className = "ws-body ws-scroll"; body.innerHTML = "";
-    const res = state.engine.adversarialStress(activeCaseStack(state));
-    const survived = res.scenarios.filter((s) => s.afterPassingGates >= s.totalGates && s.addedErrors === 0).length;
-    const head = el("div", "ws-stress-head");
-    head.innerHTML = `<div class="ws-score"><span>Survival</span><b class="${survived < res.scenarios.length ? "fail" : "pass"}">${survived}/${res.scenarios.length} corners</b></div>`;
-    const acts = el("div", "pill-row");
-    const btnProve = el("button", "hud-btn", "Prove Bounds");
-    btnProve.onclick = () => { const t0 = performance.now(); boundCache = state.engine.verifyBounds({ caseIds: activeCaseStack(state) }); boundCache.runtimeMs = performance.now() - t0; playGameTone(boundCache.overallStatus === "proven" ? "pass" : "fail"); renderStressBody(body); };
-    const btnHarden = el("button", "hud-btn primary-btn", "Harden");
-    btnHarden.onclick = () => { if (!state.previewBackSolve()) state.showToast("All gates passing or no tunable knobs"); };
-    acts.append(btnProve, btnHarden); head.appendChild(acts); body.appendChild(head);
-    if (boundCache) {
-      const bc = boundCache, stCls = bc.overallStatus === "proven" ? "pass" : "fail", card = el("div", "ws-knob-group");
-      const top = el("div", "ws-knob-top");
-      top.innerHTML = `<span class="ws-knob-hdr">Guaranteed Bounds</span><span class="pareto-gates ${stCls}">${bc.overallStatus.toUpperCase()} · ${bc.provenGates}/${bc.totalGates} · ${bc.runtimeMs.toFixed(1)}ms</span>`;
-      const btnCert = el("button", "ws-head-btn", "Cert .json");
-      btnCert.onclick = () => downloadBlob(JSON.stringify(bc, null, 2), "application/json", `${state.doc.id}.bound-cert.json`);
-      const btnLean = el("button", "ws-head-btn", "Cert .lean");
-      btnLean.onclick = () => downloadBlob(state.engine.emitBoundLeanCert(bc), "text/plain", `${state.doc.id}.bound-cert.lean`);
-      top.append(btnCert, btnLean); card.appendChild(top);
-      for (const g of bc.gates) {
-        const row = el("button", "pareto-card");
-        row.innerHTML = `<div class="pareto-card-top"><span class="pareto-arch">${escapeHtml(g.gateRaw)}</span><span class="pareto-gates ${g.status === "proven" ? "pass" : "fail"}">${g.status.toUpperCase()} [${Math.round(g.minMarginPct)}..${Math.round(g.maxMarginPct)}%]</span></div><div class="pareto-card-bot"><span class="pareto-desc">${escapeHtml(g.counterexampleSummary ?? `${g.subBoxesChecked} affine box${g.subBoxesChecked === 1 ? "" : "es"} certified`)}</span></div>`;
-        if (g.status === "refuted" && Object.keys(g.counterexampleOverrides).length) {
-          row.onmouseenter = () => { state.baselineSnap = state.baselineSnap ?? state.snap; state.snap = state.engine.previewCaseOverlay({ summary: g.counterexampleSummary ?? g.gateRaw, overrides: g.counterexampleOverrides }); state.scheduleDraw(); };
-          row.onmouseleave = () => { if (state.baselineSnap) { state.snap = state.baselineSnap; state.baselineSnap = null; state.scheduleDraw(); } };
-          row.onclick = () => { const id = uniqueCaseId(state.doc, "refuted"); state.commit([{ op: "upsertCase", case: { ...makeCase(id, `Refuted: ${g.cardName}`, g.counterexampleOverrides), status: "proposed" } }, { op: "setActiveCases", caseIds: [id] }], `Adopt counterexample for ${g.gateRaw}`); state.showToast("Adopted counterexample as Proposed Case"); };
-        }
-        card.appendChild(row);
-      }
-      body.appendChild(card);
-    }
-    if (!res.scenarios.length) { body.appendChild(el("div", "explore-empty", "No adversarial failure corners found.")); return; }
-    for (const s of res.scenarios) {
-      const fail = s.afterPassingGates < s.totalGates || s.addedErrors > 0;
-      const btn = el("button", `pareto-card${fail ? "" : " active"}`);
-      btn.innerHTML = `<div class="pareto-card-top"><span class="pareto-arch">${escapeHtml(s.label)}</span><span class="pareto-gates ${fail ? "fail" : "pass"}">${Math.round(s.worstMarginBeforePct)}% → ${Math.round(s.worstMarginAfterPct)}%</span></div><div class="pareto-card-bot"><span class="pareto-desc">${escapeHtml(s.summary)}</span><span class="pareto-gates ${fail ? "fail" : "pass"}">${s.afterPassingGates}/${s.totalGates}</span></div>`;
-      btn.onmouseenter = () => { state.baselineSnap = state.baselineSnap ?? state.snap; state.snap = state.engine.previewCaseOverlay({ summary: s.summary, overrides: s.overrides, activeCounts: s.activeCounts, mutedCards: s.mutedCards }); state.scheduleDraw(); };
-      btn.onmouseleave = () => { if (state.baselineSnap) { state.snap = state.baselineSnap; state.baselineSnap = null; state.scheduleDraw(); } };
-      btn.onclick = () => { const id = uniqueCaseId(state.doc, "stress"); state.commit([{ op: "upsertCase", case: { ...makeCase(id, `Stress: ${s.label}`, s.overrides), activeCounts: s.activeCounts, mutedCards: s.mutedCards } }, { op: "setActiveCases", caseIds: [id] }], `Adopt stress corner: ${s.label}`); state.showToast(`Adopted Case: Stress: ${s.label}`); };
-      body.appendChild(btn);
-    }
+    renderStressSection(body, state, boundCache, (b) => { boundCache = b; }, () => renderStressBody(body));
   }
 
   function renderAuditBody(body: HTMLElement): void {
     body.className = "ws-body ws-scroll"; body.innerHTML = "";
-    const audit = getAudit(), cov = audit.coverage;
-    const covPill = (lbl: string, val: string, cls = "") => `<div class="ws-budget-pill${cls ? ` ${cls}` : ""}"><span>${lbl}</span><b>${val}</b></div>`;
-    const strip = el("div", "ws-budget-strip");
-    strip.innerHTML = covPill("Enforced", `${cov.passingEnforcedGates}/${cov.enforcedGates}`, cov.passingEnforcedGates < cov.enforcedGates ? "fail" : cov.enforcedGates > 0 ? "pass" : "") + covPill("Ungrounded", String(cov.ungroundedHardGates), cov.ungroundedHardGates > 0 ? "warn" : "") + covPill("Muted", String(cov.mutedGates), cov.mutedGates > 0 ? "warn" : "") + covPill("Stale", String(cov.staleProvenanceLinks), cov.staleProvenanceLinks > 0 ? "warn" : "");
-    body.appendChild(strip);
-
-    const draftFromActive = (id: string, name: string) => { const cur = state.getOverlayCase(); return cur ? { ...JSON.parse(JSON.stringify(cur)), id, name, status: "draft" as const } : makeCase(id, name); };
-    const breakEvenOverride = (r: DecisionReversal): string | null => {
-      const cur = state.getOverlayCase(), ov = cur?.overrides[`${r.cardId}.${r.symbol}`] ?? cur?.overrides[r.symbol];
-      const lit = activeTabOf(state.doc.cards[r.cardId], state.snap.cards[r.cardId])?.lines.map(parseScrubLiteral).find((l) => l?.sym === r.symbol);
-      const base = ov ? parseQtyText(ov) : lit ? { num: lit.num, unit: lit.unit } : null;
-      if (!base) return null;
-      return fmtValUnit(base.num * (1 + ((r.direction === "-" ? -1 : 1) * (r.breakEvenErrorPct + 0.5)) / 100), base.unit, 5);
-    };
-    const addAuditRow = (grp: HTMLElement, topHtml: string, descTxt: string, tip: string, cardId: string, actLabel: string, onAct: () => void) => {
-      const row = el("div", "audit-row"), top = el("div", "audit-top"), desc = el("div", "pareto-desc", descTxt), acts = el("div", "audit-acts");
-      top.innerHTML = topHtml; desc.title = tip;
-      const bJump = el("button", "ws-head-btn", "Jump"), bAct = el("button", "ws-head-btn", actLabel);
-      bJump.onclick = () => state.selectCard(cardId, true); bAct.onclick = onAct;
-      acts.append(bJump, bAct); row.append(top, desc, acts); grp.appendChild(row);
-    };
-
-    if (audit.recommendedQuestions.length) {
-      const grp = el("div", "ws-knob-group"); grp.appendChild(el("div", "ws-knob-hdr", "Recommended Questions"));
-      for (const q of audit.recommendedQuestions) { const row = el("div", "audit-q"); row.innerHTML = `<span class="ctx-icon">${ICON_HELP}</span><span>${escapeHtml(q)}</span>`; grp.appendChild(row); }
-      body.appendChild(grp);
-    }
-    if (audit.decisionReversals.length) {
-      const grp = el("div", "ws-knob-group"); grp.appendChild(el("div", "ws-knob-hdr", `Decision Reversals (${audit.decisionReversals.length})`));
-      for (const r of audit.decisionReversals) {
-        const gBadge = r.grounding !== "verified" ? `<span class="audit-badge warn">${escapeHtml(r.grounding.toUpperCase())}</span>` : "";
-        addAuditRow(grp, `<code class="ws-knob-sym">${escapeHtml(r.symbol)}</code><span class="audit-card-sub">${escapeHtml(r.cardName)}</span>${gBadge}<span class="pareto-gates ${r.breakEvenErrorPct <= 15 ? "fail" : ""}">${escapeHtml(r.direction)}${r.breakEvenErrorPct.toFixed(1)}%</span>`, `Flips: ${r.flipsWhat}`, r.summary, r.cardId, "Test Corner", () => {
-          const rhs = breakEvenOverride(r); if (!rhs) { state.showToast(`Cannot perturb ${r.symbol}`); return; }
-          const id = uniqueCaseId(state.doc, "corner"), k = draftFromActive(id, `Corner: ${r.symbol} ${r.direction}${r.breakEvenErrorPct.toFixed(0)}%`);
-          k.overrides[`${r.cardId}.${r.symbol}`] = rhs;
-          state.commit([{ op: "upsertCase", case: k }, { op: "setActiveCases", caseIds: [id] }], `Test corner ${r.symbol}`);
-          state.selectCard(r.cardId, true); state.showToast(`Draft Case: ${r.symbol} = ${rhs}`);
-        });
-      }
-      body.appendChild(grp);
-    }
-    if (audit.gateRelaxations.length) {
-      const grp = el("div", "ws-knob-group"); grp.appendChild(el("div", "ws-knob-hdr", `Gate Relaxations (${audit.gateRelaxations.length})`));
-      for (const g of audit.gateRelaxations) {
-        const badge = g.soleBlocker ? `<span class="audit-badge warn">SOLE BLOCKER</span>` : g.mutingUnlocksFeasibility ? `<span class="audit-badge">UNLOCKS</span>` : "";
-        addAuditRow(grp, `<code class="ws-knob-sym">${escapeHtml(g.raw)}</code><span class="audit-card-sub">${escapeHtml(g.cardName)}</span>${badge}<span class="pareto-gates ${g.pass ? "pass" : "fail"}">${g.marginPct >= 0 ? "+" : ""}${Math.round(g.marginPct)}%</span>`, g.summary, g.summary, g.cardId, "Lift as Case", () => {
-          const id = uniqueCaseId(state.doc, "lift"), k = draftFromActive(id, `Lift: ${g.cardName.slice(0, 14)}`);
-          k.mutedGates = { ...(k.mutedGates ?? {}), [g.cardId]: Array.from(new Set([...(k.mutedGates?.[g.cardId] ?? []), g.gateKey])) };
-          state.commit([{ op: "upsertCase", case: k }, { op: "setActiveCases", caseIds: [id] }], `Lift gate ${g.raw}`);
-          state.showToast(`Draft Case lifted gate: ${g.raw}`);
-        });
-      }
-      body.appendChild(grp);
-    }
-    if (!audit.recommendedQuestions.length && !audit.decisionReversals.length && !audit.gateRelaxations.length) body.appendChild(el("div", "explore-empty", "No decision reversals or binding gate relaxations detected."));
+    renderConstraintAuditSection(body, state, getAudit(), () => renderAuditBody(body));
   }
 
   function discoverBudgetMetrics(): Array<[string, { count: number; rollup: boolean; unit: string }]> {
@@ -435,13 +349,48 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     }
   }
 
-  function renderCompareBody(body: HTMLElement): void {
+  const compareBrush = new Map<string, number>();
+
+  function renderSheetBody(body: HTMLElement): void {
     body.className = "ws-body ws-scroll"; body.innerHTML = "";
-    const m = state.engine.compareCases(), activeId = state.snap.activeCases[0] ?? state.doc.cases[0]?.id;
-    const hdrs = m.columns.map((c) => `<th class="clickable${c.caseId === activeId ? " active-col" : ""}" data-case-id="${escapeHtml(c.caseId)}">${escapeHtml(c.name)} <span style="color:${c.passingGates === c.totalGates ? "var(--pass)" : "var(--fail)"}">(${c.passingGates}/${c.totalGates})</span></th>`).join("");
-    const rows = m.rows.map((r) => `<tr${r.kind === "rollup" ? ' class="rollup-row"' : ""}><td>${escapeHtml(r.label)}</td>${r.cells.map((c) => `<td>${escapeHtml(c.formatted)}${c.deltaPct != null && Math.abs(c.deltaPct) > 0.05 ? `<span class="delta-neutral">${c.deltaPct > 0 ? "+" : ""}${c.deltaPct.toFixed(1)}%</span>` : ""}</td>`).join("")}</tr>`).join("");
-    body.innerHTML = `<table class="compare-table"><thead><tr><th>Metric</th>${hdrs}</tr></thead><tbody>${rows}</tbody></table>`;
-    body.querySelectorAll<HTMLElement>("th[data-case-id]").forEach((th) => { th.onclick = () => { if (th.dataset.caseId) state.commit([{ op: "setActiveCases", caseIds: [th.dataset.caseId] }]); }; });
+    const cards = Object.values(state.doc.cards).filter((c) => c.visual?.type !== "view");
+    if (!cards.length) { body.innerHTML = `<div class="explore-empty">Select or create a card to inspect and edit its equations, symbols, gates, and modifiers.</div>`; return; }
+    const selId = state.selectedCardIds.size === 1 ? Array.from(state.selectedCardIds)[0] : null;
+    const cardId = (selId && state.doc.cards[selId]) ? selId : cards[0].id;
+    const top = el("div", "sheet-top"), sel = el("select", "pareto-obj-select") as HTMLSelectElement;
+    sel.innerHTML = cards.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === cardId ? " selected" : ""}>${escapeHtml(c.name)}</option>`).join("");
+    sel.onchange = () => { state.selectCard(sel.value); state.fitCameraToCards([sel.value]); renderSheetBody(body); };
+    const bFocus = el("button", "ws-head-btn", "Focus"); bFocus.onclick = () => state.fitCameraToCards([cardId]);
+    top.append(sel, bFocus); body.appendChild(top);
+    renderCardSheetBody(body, state, cardId, () => renderSheetBody(body), true);
+  }
+
+  function renderLedgerBody(body: HTMLElement): void {
+    body.className = "ws-body ws-scroll"; body.innerHTML = "";
+    renderLedgerSection(body, state, () => renderLedgerBody(body));
+  }
+
+  function renderAuditDesk(body: HTMLElement): void {
+    renderAuditDeskBody(body, {
+      state,
+      getAudit,
+      getBoundCache: () => boundCache,
+      setBoundCache: (b) => { boundCache = b; },
+    });
+  }
+
+  function renderCompareBody(body: HTMLElement): void {
+    renderCompareStudio(body, {
+      state,
+      activePreset,
+      compareBrush,
+      discoverBudgetMetrics,
+      onOpenDraft: () => {
+        setWorkspacePreset("canvas");
+        state.fitCameraToCards();
+      },
+      onRebuild: () => renderCompareBody(body),
+    });
   }
 
   function renderCalibrateBody(body: HTMLElement): void {
@@ -514,11 +463,11 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     if (node.view === "pareto") {
       const pRes = getPareto(), sorted = [...pRes.frontier].sort((a, b) => a.objectiveValue - b.objectiveValue);
       if (sorted.length) {
-        const scrubRow = el("div", "ws-trade-scrub"), readout = el("span", "ws-trade-read", "Glide curve or drag slider to explore trade-offs");
+        const scrubRow = el("div", "ws-trade-scrub"), readout = el("span", "ws-trade-read", "Sweep frontier or drag slider to evaluate candidates");
         const slider = el("input", "ws-slider") as HTMLInputElement;
         slider.type = "range"; slider.min = "0"; slider.max = String(Math.max(0, sorted.length - 1)); slider.step = "1"; slider.value = String(Math.floor(sorted.length / 2));
-        const btnStamp = el("button", "ws-head-btn", "Stamp Case");
-        const adoptCand = (cand: typeof sorted[number]) => { const id = uniqueCaseId(state.doc, "trade"); state.commit([{ op: "upsertCase", case: { ...makeCase(id, cand.archetype ?? cand.summary.slice(0, 22), cand.overrides), activeCounts: cand.activeCounts, tabSelections: cand.tabSelections, mutedCards: cand.mutedCards } }, { op: "setActiveCases", caseIds: [id] }], `Adopt ${cand.archetype ?? "Trade-Off"}`); playGameTone("pass"); state.showToast(`Stamped Case: ${cand.archetype ?? cand.objectiveFormatted}`); };
+        const btnStamp = el("button", "ws-head-btn", "Save Case");
+        const adoptCand = (cand: typeof sorted[number]) => { const id = uniqueCaseId(state.doc, "trade"); state.commit([{ op: "upsertCase", case: { ...makeCase(id, cand.archetype ?? cand.summary.slice(0, 22), cand.overrides), activeCounts: cand.activeCounts, tabSelections: cand.tabSelections, mutedCards: cand.mutedCards } }, { op: "setActiveCases", caseIds: [id] }], `Save ${cand.archetype ?? "Trade-Off"}`); state.showToast(`Saved Case: ${cand.archetype ?? cand.objectiveFormatted}`); };
         const previewIdx = (idx: number) => {
           const cand = sorted[clamp(idx, 0, sorted.length - 1)]; if (!cand) return;
           activeParetoId = cand.id; slider.value = String(clamp(idx, 0, sorted.length - 1));
@@ -541,7 +490,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       cv.onpointerup = (e) => {
         if (!drag) return; drag = false; if (Math.hypot(e.clientX - sx, e.clientY - sy) >= 4) return;
         const res = getMap3D(node.axisOffset ?? 0), r = cv.getBoundingClientRect(), hit = pickMap3DVoxel(4, 4, r.width - 8, r.height - 8, res, node.yaw ?? -0.62, node.pitch ?? 0.44, e.clientX - r.left, e.clientY - r.top);
-        if (hit) { commitAxes([[res.xCardId, res.xSymbol, hit.x], [res.yCardId, res.ySymbol, hit.y], [res.zCardId, res.zSymbol, hit.z]], `Snap 3D Voxel (+${Math.round(hit.marginPct)}%)`); playGameTone("pass"); state.showToast(`Snapped to 3D voxel (+${Math.round(hit.marginPct)}% margin)`); }
+        if (hit) { commitAxes([[res.xCardId, res.xSymbol, hit.x], [res.yCardId, res.ySymbol, hit.y], [res.zCardId, res.zSymbol, hit.z]], `Apply 3D point (+${Math.round(hit.marginPct)}%)`); state.showToast(`Applied 3D design point (+${Math.round(hit.marginPct)}% margin)`); }
       };
     } else if (node.view === "map2d") {
       let drag = false; cv.style.cursor = "crosshair";
@@ -552,7 +501,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
         const x = Number(((res.xValues[0] ?? 0) + tx * ((res.xValues[res.resolution - 1] ?? 1) - (res.xValues[0] ?? 0))).toPrecision(4));
         const y = Number(((res.yValues[0] ?? 0) + ty * ((res.yValues[res.resolution - 1] ?? 1) - (res.yValues[0] ?? 0))).toPrecision(4));
         paneMapCursors.set(node.id, { x, y });
-        if (commit) { paneMapCursors.delete(node.id); commitAxes([[res.xCardId, res.xSymbol, x], [res.yCardId, res.ySymbol, y]], `Sculpt ${res.xSymbol} × ${res.ySymbol}`); }
+        if (commit) { paneMapCursors.delete(node.id); commitAxes([[res.xCardId, res.xSymbol, x], [res.yCardId, res.ySymbol, y]], `Set ${res.xSymbol} × ${res.ySymbol}`); }
         else { state.snap = state.engine.previewCaseOverlay(map2DOverlay(res, x, y)); draw(); state.scheduleDraw(); }
       };
       cv.onpointerdown = (e) => { drag = true; cv.setPointerCapture(e.pointerId); pick(e, false); };
@@ -584,9 +533,9 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     head.appendChild(sel);
 
     const mid = el("div", "ws-head-mid");
-    if (node.view === "map3d" || node.view === "map2d" || node.view === "budget") { const bAx = el("button", "ws-head-btn", node.view === "budget" ? "Metric ↻" : "Axes ↻"); bAx.onclick = () => { node.axisOffset = (node.axisOffset ?? 0) + 1; playGameTone("tick"); rebuild(); }; mid.appendChild(bAx); }
-    if (node.view === "pareto" || node.view === "map2d" || node.view === "map3d" || node.view === "stress") { const bAud = el("button", "ws-head-btn", "Audit"); bAud.title = "Open Who Says? Constraint & Assumption Audit"; bAud.onclick = () => { node.view = "audit"; rebuild(); }; mid.appendChild(bAud); }
-    else if (node.view === "audit") { const bStr = el("button", "ws-head-btn", "Stress"); bStr.onclick = () => { node.view = "stress"; rebuild(); }; mid.appendChild(bStr); }
+    if (node.view === "map3d" || node.view === "map2d" || node.view === "budget") { const bAx = el("button", "ws-head-btn", node.view === "budget" ? "Metric ↻" : "Axes ↻"); bAx.onclick = () => { node.axisOffset = (node.axisOffset ?? 0) + 1; rebuild(); }; mid.appendChild(bAx); }
+    if (node.view === "pareto" || node.view === "map2d" || node.view === "map3d" || node.view === "stress") { const bAud = el("button", "ws-head-btn", "Audit"); bAud.title = "Open Constraint & Assumption Audit"; bAud.onclick = () => { node.view = "audit"; rebuild(); }; mid.appendChild(bAud); }
+    else if (node.view === "audit") { const bStr = el("button", "audit-act-link", "Fault & WCCA →"); bStr.onclick = () => { node.view = "stress"; rebuild(); }; mid.appendChild(bStr); }
     else if (node.view === "canvas" && primaryCanvasMounted) {
       const bMode = el("button", "ws-head-btn", node.visualMode === false ? "Math" : "Visual"), bLens = el("button", "ws-head-btn", (node.lensIdx ?? 0) === 1 ? "Margin" : "Clean");
       bMode.onclick = () => { node.visualMode = node.visualMode === false; bMode.textContent = node.visualMode ? "Visual" : "Math"; state.scheduleDraw(); };
@@ -603,7 +552,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     mkBtn(ICON_SPLIT_V, "Split Top / Bottom", () => { tree = splitNodeById(tree, node.id, "v"); rebuild(); });
     if (totalPanes > 1) mkBtn(ICON_CLOSE, "Close Pane", () => { tree = removeNodeById(tree, node.id) ?? mkPane("canvas"); rebuild(); });
     const corner = el("div", "ws-corner"); corner.title = "Drag left or down to split pane";
-    corner.onpointerdown = (e) => { e.preventDefault(); const sx = e.clientX, sy = e.clientY; corner.setPointerCapture(e.pointerId); const onUp = (ev: PointerEvent) => { corner.removeEventListener("pointerup", onUp); const dx = ev.clientX - sx, dy = ev.clientY - sy; if (Math.hypot(dx, dy) > 18) { tree = splitNodeById(tree, node.id, Math.abs(dx) >= Math.abs(dy) ? "h" : "v"); playGameTone("tick"); rebuild(); } }; corner.addEventListener("pointerup", onUp); };
+    corner.onpointerdown = (e) => { e.preventDefault(); const sx = e.clientX, sy = e.clientY; corner.setPointerCapture(e.pointerId); const onUp = (ev: PointerEvent) => { corner.removeEventListener("pointerup", onUp); const dx = ev.clientX - sx, dy = ev.clientY - sy; if (Math.hypot(dx, dy) > 18) { tree = splitNodeById(tree, node.id, Math.abs(dx) >= Math.abs(dy) ? "h" : "v"); rebuild(); } }; corner.addEventListener("pointerup", onUp); };
     acts.appendChild(corner); head.appendChild(acts);
     if (totalPanes > 1) pane.appendChild(head);
 
@@ -618,7 +567,10 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       cv.onpointerup = () => { pan = false; };
       cv.onwheel = (e) => { e.preventDefault(); if (!node.camera) return; const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, nz = clamp(node.camera.zoom * Math.exp(-e.deltaY * 0.0015), 0.14, 2.5); node.camera.x = mx - ((mx - node.camera.x) / node.camera.zoom) * nz; node.camera.y = my - ((my - node.camera.y) / node.camera.zoom) * nz; node.camera.zoom = nz; state.scheduleDraw(); };
       secondaryCanvases.push({ node, canvas: cv });
-    } else if (node.view === "budget") renderBudgetBody(body, node);
+    } else if (node.view === "sheet") renderSheetBody(body);
+    else if (node.view === "auditDesk") renderAuditDesk(body);
+    else if (node.view === "ledger") renderLedgerBody(body);
+    else if (node.view === "budget") renderBudgetBody(body, node);
     else if (node.view === "shelf") renderShelfBody(body, state, hud);
     else if (node.view === "knobs") renderKnobsBody(body);
     else if (node.view === "stress") renderStressBody(body);
@@ -647,7 +599,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     requestAnimationFrame(() => { if (primaryCanvasMounted) state.fitCameraToCards(undefined, true); state.scheduleDraw(); });
   }
 
-  if (btnSplit) btnSplit.onclick = () => { tree = splitNodeById(tree, firstPane(tree).id, "h"); playGameTone("tick"); rebuild(); };
+  if (btnSplit) btnSplit.onclick = () => { tree = splitNodeById(tree, firstPane(tree).id, "h"); rebuild(); };
 
   const ctrl: WorkspaceController = {
     setPreset(p) { activePreset = p; tree = PRESETS[p](); rebuild(); },
@@ -655,6 +607,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     openView(v) {
       if (v === "compare") { ctrl.setPreset("review"); return; }
       if (v === "stress") { ctrl.setPreset("stress"); return; }
+      if (v === "audit" || v === "ledger") { ctrl.setPreset("audit"); return; }
       if (v === "pareto" || v === "map2d" || v === "map3d") { ctrl.setPreset("trade"); return; }
       tree = mkSplit("h", 0.62, mkPane("canvas"), mkPane(v)); rebuild();
     },

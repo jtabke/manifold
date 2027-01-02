@@ -463,7 +463,8 @@ pub fn display_in_unit(
 ) -> Result<String, UnitError> {
     let trimmed = target_unit.trim();
     let val = q.to_unit(trimmed)?;
-    Ok(format_reading(val, trimmed, format, false).text())
+    let label = if trimmed == "1" { "" } else { trimmed };
+    Ok(format_reading(val, label, format, false).text())
 }
 
 fn format_ascii_number(value: f64) -> String {

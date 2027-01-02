@@ -429,8 +429,8 @@ try {
 
     // 5. Return to Trade & Stamp Case -> clean passing state
     await page.click('[data-ws="trade"]');
-    await page.waitForSelector('button:has-text("Stamp Case")');
-    await page.click('button:has-text("Stamp Case")');
+    await page.waitForSelector('button:has-text("Save Case")');
+    await page.click('button:has-text("Save Case")');
     await page.click('[data-ws="canvas"]');
     await page.keyboard.press("f");
     await rec.snapLive(page, 12);

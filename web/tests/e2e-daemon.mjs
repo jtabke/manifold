@@ -150,6 +150,8 @@ try {
   const summaryText = await page.textContent("#proposal-summary");
   assert.ok(summaryText.includes("Add Kilopower Reactor card"), summaryText);
   assert.ok(summaryText.includes("+1 card"), `Expected rich diff '+1 card' in: ${summaryText}`);
+  const hunksText = await page.textContent("#proposal-hunks");
+  assert.ok(hunksText.includes("Open Full Diff in Audit Ledger"), `Expected Audit Ledger CTA in proposal hunks, got: ${hunksText}`);
 
   // Human-owned trust boundary: 0 cards before clicking Apply
   assert.equal(

@@ -60,13 +60,17 @@ try {
   assert.equal(evtolInfo.len3d, 343, `Expected 7^3=343 3D feasibility cells, got ${evtolInfo.len3d}`);
   assert.ok(evtolInfo.cases >= 4, `Expected >=4 competing concepts, got ${evtolInfo.cases}`);
 
-  // 0b. Spatial Concept Artboards toggle on the single infinite Canvas (All Concepts <-> Focus)
+  // 0b. 3-Mode Drafting Table toggle (Draft <-> Compare <-> Audit)
   await page.click("#btn-mode-board");
   const boardOn = await page.evaluate(() => document.getElementById("btn-mode-board")?.classList.contains("active"));
-  assert.equal(boardOn, true, "All Concepts button should activate Spatial Concept Artboards");
+  assert.equal(boardOn, true, "Compare button should activate Spatial Concept Artboards");
+  await page.click("#btn-mode-audit");
+  await page.waitForSelector(".ledger-table");
+  const auditOn = await page.evaluate(() => document.getElementById("btn-mode-audit")?.classList.contains("active"));
+  assert.equal(auditOn, true, "Audit button should activate Audit Ledger + Epistemic Audit workbench");
   await page.click("#btn-mode-focus");
   const focusOn = await page.evaluate(() => document.getElementById("btn-mode-focus")?.classList.contains("active"));
-  assert.equal(focusOn, true, "Focus button should return to single-concept Canvas");
+  assert.equal(focusOn, true, "Draft button should return to single-concept Canvas");
 
   // Switch to Lunar Base preset for the remaining regression suite
   await page.click("#btn-menu");

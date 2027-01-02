@@ -1,7 +1,6 @@
 import type { Command } from "../engine/generated/index.ts";
 import { activeTabOf, el, escapeHtml, makeCard, parseAssignSym, selectedCardsOf, type AppState } from "../state.ts";
 import { extractFreeRhsVars } from "../viewport/mathFormat.ts";
-import { playGameTone } from "../viewport/overlays.ts";
 import { addFeasibleMapCard, addOutputCard, addSankeyCard } from "./actions.ts";
 import type { HudController } from "./hud.ts";
 
@@ -49,7 +48,6 @@ export function spawnPhysicsBlock(state: AppState, hud: HudController, block: Ph
     if (block.id === "bus") state.commit([{ op: "setSymbolMeta", cardId: id, symbol: "bus_in", meta: { scaleBy: "none", lock: "tunable", role: "design", busOp: "sum" } }], "Configure bus sum");
     state.expandedMathCards.add(id); state.selectCard(id); hud.renderHud();
   }
-  playGameTone("pass");
   state.showToast(wired ? `Added ${block.name} (auto-wired ${wired} signal${wired > 1 ? "s" : ""})` : `Added ${block.name}`);
   return id;
 }
@@ -64,11 +62,10 @@ export function crystallizeSketchCard(state: AppState, hud: HudController, cardI
   state.commit([
     { op: "updateCard", cardId, patch: { name, bounds: nextBounds, model: { tabs: [{ id: "default", name: "Default", fidelity: { kind: "equations" }, lines }], activeTab: "default", symbols: {}, iterative: false } } },
     ...(block ? [{ op: "setTags" as const, cardId, tags: [block.tag] }] : []),
-  ], `Crystallize ${name}`);
+  ], `Attach model: ${name}`);
   state.selectCard(cardId);
-  playGameTone("pass");
   if (!block) hud.openEquationFlow(cardId, "default", 0);
-  else state.showToast(`Crystallized sketch → ${name} (ink preserved on Plane 1)`);
+  else state.showToast(`Attached ${name} model (ink preserved on Plane 1)`);
 }
 
 /** Render the Block Shelf pane body inside the split-pane workbench. */

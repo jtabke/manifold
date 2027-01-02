@@ -1,10 +1,10 @@
 import type { RegisteredPluginInfo } from "../engine/client.ts";
-import type { Command, MultiplicityScale, RollupKind, SymbolMeta } from "../engine/generated/index.ts";
+import type { Command, SymbolMeta } from "../engine/generated/index.ts";
 import { $, activeTabOf, addCardLine, cardsByTag, el, ERR_LINK_STATUS, escapeHtml, makeCard, makeCase, muteCards, parseAssignSym, pointInRect, topHitRegion, uniqueCaseId, type AppState } from "../state.ts";
 import { parseScrubLiteral, patchAssignmentLine, shortModuleName, splitInlineComment } from "../viewport/mathFormat.ts";
 import { THEME_LIST, subsystemAccent } from "../viewport/theme.ts";
 import { ACTIONS, addCsvCard, addFeasibleMapCard, addOutputCard, addSankeyCard, runPluginCard } from "./actions.ts";
-import { toggleWorkspacePreset } from "./workspace.ts";
+import { openWorkspaceView, toggleWorkspacePreset } from "./workspace.ts";
 import { ICON_ATTACH, ICON_CMD, ICON_DEL, ICON_DUP, ICON_EDIT, ICON_LOCK, ICON_MUTE, ICON_PLOT, ICON_PLUS, ICON_SLIDERS, ICON_SPARK, ICON_TABLE, ICON_TAG, ICON_UNIT, ICON_VIEW } from "./icons.ts";
 import { openSketchEditPopover } from "./inspector.ts";
 import { crystallizeSketchCard, PHYSICS_BLOCKS } from "./shelf.ts";
@@ -37,10 +37,6 @@ const pluginMenuItem = (p: RegisteredPluginInfo, attach: (id: string) => void): 
   const ins = p.inputs.map((x) => x.name).join(","), outs = p.outputs.map((x) => x.name).join(",");
   return item(p.name || p.id, () => attach(p.id), ins || outs ? { shortcut: `${ins || "∅"}→${outs || "∅"}` } : undefined);
 };
-
-const ROLLUP_OPTS: readonly [RollupKind | null, string][] = [[null, "None"], ["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
-const SCALE_OPTS: readonly [MultiplicityScale, string][] = [["none", "None"], ["installedCount", "Installed Count"], ["activeCount", "Active Count"]];
-const BUS_OPTS: readonly [RollupKind, string][] = [["sum", "Sum"], ["max", "Max"], ["min", "Min"]];
 
 let activeKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 function detachMenuKeys(): void {
@@ -281,7 +277,7 @@ export function handleCanvasContextMenu(e: MouseEvent, state: AppState, hud: Hud
     item("3σ Variance Tornado Card", () => addOutputCard(state, hud, "tornado", world), { icon: ICON_VIEW }),
     item("CSV Catalog Card", () => addCsvCard(state, hud, world), { icon: ICON_TABLE }),
     item("Flow / Budget Sankey", () => addSankeyCard(state, hud, world), { icon: ICON_VIEW }),
-    item("Stamp Blueprint", undefined, { icon: ICON_ATTACH, submenu: state.listBlueprints().map((bp) => item(`${bp.name} (${bp.cards.length})`, () => { state.activeBlueprint = bp; state.blueprintCursor = world; state.showToast("Click canvas to stamp blueprint · Esc to cancel", 3600); state.scheduleDraw(); })) }),
+    item("Insert Blueprint", undefined, { icon: ICON_ATTACH, submenu: state.listBlueprints().map((bp) => item(`${bp.name} (${bp.cards.length})`, () => { state.activeBlueprint = bp; state.blueprintCursor = world; state.showToast("Click canvas to place blueprint · Esc to cancel", 3600); state.scheduleDraw(); })) }),
     "sep",
     item("Search & Command Palette…", () => hud.openPalette(), { icon: ICON_CMD, shortcut: "⌘K" }),
     backSolveAllItem(state),
@@ -354,17 +350,9 @@ export function openCardContextMenu(
           const meta = card.model.symbols[sym], baseMeta: SymbolMeta = meta ?? { scaleBy: "none", lock: "tunable", role: "design" }, isSacred = meta?.lock === "sacred";
           const patchMeta = (patch: Partial<SymbolMeta>, desc: string) => state.commit([{ op: "setSymbolMeta", cardId, symbol: sym, meta: { ...baseMeta, ...patch } }], `${desc} ${sym}`);
           entries.push(
-            item(isSacred ? `Unlock ${sym}` : `Lock ${sym} as Sacred`, () => patchMeta({ lock: isSacred ? "tunable" : "sacred" }, isSacred ? "Unlock" : "Lock"), { icon: ICON_LOCK }),
-            item("Symbol Properties", undefined, {
-              icon: ICON_SLIDERS,
-              submenu: [
-                item("Rename Symbol…", () => hud.openTransientInput(lineHit.rect, sym, (val) => { const nextName = val.trim(); if (nextName && nextName !== sym) state.commit([{ op: "renameSymbol", cardId, oldName: sym, newName: nextName }], `Rename ${sym} → ${nextName}`); })),
-                metaSubmenu("Role", [["design", "Design Knob"], ["condition", "Condition (Env)"], ["assumption", "Assumption"], ["limit", "Requirement Limit"]] as const, meta?.role ?? "design", (v, lbl) => patchMeta({ role: v }, `Set role ${lbl}`)),
-                metaSubmenu("Rollup", ROLLUP_OPTS, meta?.rollup ?? null, (v, lbl) => patchMeta({ rollup: v }, `Set rollup ${lbl}`)),
-                metaSubmenu("Scale By", SCALE_OPTS, meta?.scaleBy ?? "none", (v, lbl) => patchMeta({ scaleBy: v }, `Set scaleBy ${lbl}`)),
-                metaSubmenu("Bus Op", BUS_OPTS, meta?.busOp ?? "sum", (v, lbl) => patchMeta({ busOp: v }, `Set busOp ${lbl}`)),
-              ],
-            }),
+            item(isSacred ? `Unlock ${sym}` : `Lock ${sym} (Fixed)`, () => patchMeta({ lock: isSacred ? "tunable" : "sacred" }, isSacred ? "Unlock" : "Lock"), { icon: ICON_LOCK }),
+            item("Rename Symbol…", () => hud.openTransientInput(lineHit.rect, sym, (val) => { const nextName = val.trim(); if (nextName && nextName !== sym) state.commit([{ op: "renameSymbol", cardId, oldName: sym, newName: nextName }], `Rename ${sym} → ${nextName}`); }), { icon: ICON_EDIT }),
+            item("Card Sheet (Rollup / Scale / Lock)…", () => { state.selectCard(cardId); openWorkspaceView("sheet"); }, { icon: ICON_SLIDERS }),
           );
         }
         entries.push(item("Delete Equation", () => { const next = [...tab.lines]; next.splice(lineHit.lineIndex!, 1); state.commit([{ op: "patchTabLines", cardId, tabId: tab.id, lines: next }], `Delete line on ${card.name}`); }, { icon: ICON_DEL, danger: true }), "sep");
@@ -390,7 +378,7 @@ export function openCardContextMenu(
 
   if (card.visual?.type === "sketch" && !card.model) {
     entries.push(item("Edit Sketch & Modifiers…", () => openSketchEditPopover(state, cardId), { icon: ICON_SLIDERS, shortcut: "Tab" }));
-    entries.push(item("Crystallize into Physics", undefined, { icon: ICON_SPARK, submenu: [...PHYSICS_BLOCKS.map((b) => item(b.name, () => crystallizeSketchCard(state, hud, cardId, b), { shortcut: b.tag })), "sep", item("Custom Equations…", () => crystallizeSketchCard(state, hud, cardId))] }));
+    entries.push(item("Attach Physics Model", undefined, { icon: ICON_SPARK, submenu: [...PHYSICS_BLOCKS.map((b) => item(b.name, () => crystallizeSketchCard(state, hud, cardId, b), { shortcut: b.tag })), "sep", item("Custom Equations…", () => crystallizeSketchCard(state, hud, cardId))] }));
   }
   if (activeTab?.fidelity.kind === "plugin") entries.push(item(`Run Plugin (${activeTab.fidelity.pluginId})`, () => runPluginCard(state, cardId), { icon: ICON_SPARK }));
   if (activeTab) {
@@ -429,7 +417,8 @@ export function openCardContextMenu(
     item("Rename Card…", () => hud.openTransientInput(titleRect, card.name, (val) => { if (val.trim()) state.commit([{ op: "updateCard", cardId, patch: { name: val.trim() } }], `Rename ${card.name}`); }), { icon: ICON_EDIT }),
     item("Subsystem Tag", undefined, { icon: ICON_TAG, submenu: [...allTags.map((tag) => { const has = card.tags.includes(tag); return item(tag, () => state.commit([{ op: "setTags", cardId, tags: has ? card.tags.filter((t) => t !== tag) : [...card.tags, tag] }], `Toggle tag ${tag}`), { dotColor: subsystemAccent([tag]), checked: has }); }), item("+ New Tag…", () => hud.openTransientInput(titleRect, "", (val) => { const tag = val.trim().toLowerCase().replace(/\s+/g, "-"); if (tag && !card.tags.includes(tag)) state.commit([{ op: "setTags", cardId, tags: [...card.tags, tag] }], `Add tag ${tag}`); }))] }),
     item("Attach & Data", undefined, { icon: ICON_ATTACH, submenu: attachSubmenu }),
-    item("Explore", undefined, { icon: ICON_SPARK, submenu: [backSolveAllItem(state), item(state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot" : "Show Sweep Plot", () => state.toggleCardPlot(cardId), { shortcut: "P" }), item("Frame Card", () => state.fitCameraToCards([cardId]), { shortcut: "F" }), item("Compare Cases", () => toggleWorkspacePreset("review"), { shortcut: "C" })] }),
+    backSolveAllItem(state),
+    item(state.plotEnabledCards.has(cardId) ? "Hide Sweep Plot" : "Show Sweep Plot", () => state.toggleCardPlot(cardId), { shortcut: "P" }),
   );
   showContextMenu(state, screenX, screenY, entries);
 }
