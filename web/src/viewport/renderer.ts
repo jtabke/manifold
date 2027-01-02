@@ -1234,7 +1234,7 @@ function drawSketchMarks(ctx: CanvasRenderingContext2D, marks: SketchMark[], x: 
 function drawSketchCard(ctx: CanvasRenderingContext2D, state: RenderState, t: ThemePalette, card: Card, h: number, isSelected: boolean, isHovered: boolean, hitRegions: HitRegion[], inputs?: Array<{ linkId: string; label: string; y: number; color: string }>): void {
   if (!state.globalPlanes[1] || !card.planes[1]?.visible) return;
   const { x, y, width: w } = card.bounds, ce = state.snap.cards[card.id], hasInputs = Boolean(inputs && inputs.length > 0);
-  const railW = hasInputs ? Math.min(114, Math.max(84, w * 0.26)) : 0;
+  const railW = hasInputs ? Math.min(118, Math.max(104, w * 0.30)) : 0;
   if (hasInputs) {
     ctx.save(); roundRect(ctx, x, y, w, h, 8);
     ctx.fillStyle = t.cardBg; ctx.globalAlpha *= 0.52; ctx.fill(); ctx.globalAlpha = 1;

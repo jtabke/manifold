@@ -253,46 +253,68 @@
   {
     "op": "addCard",
     "card": {
-      "id": "mission_sketch",
-      "name": "Mission & Aircraft Blueprint",
+      "id": "aircraft_sketch",
+      "name": "Aircraft Layout",
       "revision": 0,
-      "bounds": { "x": 1000, "y": 225, "width": 448, "height": 236 },
+      "bounds": { "x": 1000, "y": 112, "width": 336, "height": 196 },
       "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
-      "tags": ["mission"],
+      "tags": ["blueprint"],
       "muted": false,
       "count": 1,
       "visual": {
         "type": "sketch",
         "marks": [
-          { "shape": "text", "id": "hdr", "u": 0.03, "v": 0.09, "text": "LIVE 2D BLUEPRINT · {endurance} · {m_total}", "color": "#94a3b8" },
+          { "shape": "text", "id": "hdr", "u": 0.04, "v": 0.10, "text": "AIRCRAFT TOP VIEW · {m_total}", "color": "#94a3b8" },
           {
             "shape": "group",
             "id": "rotors",
             "marks": [
-              { "shape": "line", "color": "#64748b", "width": 1.6, "u1": 0, "v1": 0, "u2": 0.125, "v2": 0 },
-              { "shape": "circle", "color": "#38bdf8", "width": 1.7, "cu": 0.125, "cv": 0, "r": 0.085, "fill": 0.16 }
+              { "shape": "line", "color": "#64748b", "width": 1.8, "u1": 0, "v1": 0, "u2": 0.24, "v2": 0 },
+              { "shape": "circle", "color": "#38bdf8", "width": 1.9, "cu": 0.24, "cv": 0, "r": 0.155, "fill": 0.16 }
             ],
             "modifiers": [
               { "op": "array", "mode": "radial", "count": "count", "active": "active_count", "inactiveStyle": "fault", "radius": 0, "startDeg": 45, "sweepDeg": 360 },
-              { "op": "transform", "tx": 0.19, "ty": 0.56 }
+              { "op": "transform", "tx": 0.50, "ty": 0.50 }
             ]
           },
           {
             "shape": "group",
             "id": "fuselage",
             "marks": [
-              { "shape": "rect", "color": "#38bdf8", "width": 1.6, "u": 0.155, "v": 0.44, "w": 0.07, "h": 0.24, "fill": "m_total / (8.5 kg)" }
+              { "shape": "rect", "color": "#38bdf8", "width": 1.8, "u": 0.43, "v": 0.34, "w": 0.14, "h": 0.32, "fill": "m_total / (8.5 kg)" }
             ],
             "modifiers": [
               { "op": "colorize", "gate": "m_total" }
             ]
           },
-          { "shape": "line", "id": "ground", "u1": 0.42, "v1": 0.72, "u2": 0.96, "v2": 0.72, "color": "#475569", "width": 1.1 },
+          { "shape": "dimension", "id": "mass_dim", "u1": 0.16, "v1": 0.89, "u2": 0.84, "v2": 0.89, "label": "MASS {m_total} / 8.5 kg", "gate": "m_total" }
+        ]
+      },
+      "markup": [],
+      "metadata": {}
+    }
+  },
+  {
+    "op": "addCard",
+    "card": {
+      "id": "mission_sketch",
+      "name": "Lift Mission Profile",
+      "revision": 0,
+      "bounds": { "x": 1000, "y": 334, "width": 336, "height": 196 },
+      "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
+      "tags": ["blueprint"],
+      "muted": false,
+      "count": 1,
+      "visual": {
+        "type": "sketch",
+        "marks": [
+          { "shape": "text", "id": "hdr", "u": 0.04, "v": 0.10, "text": "VTOL MISSION · {endurance}", "color": "#94a3b8" },
+          { "shape": "line", "id": "ground", "u1": 0.08, "v1": 0.74, "u2": 0.92, "v2": 0.74, "color": "#475569", "width": 1.2 },
           {
             "shape": "group",
             "id": "climb",
             "marks": [
-              { "shape": "line", "color": "#22c55e", "width": 2.4, "u1": 0.44, "v1": 0.71, "u2": 0.50, "v2": 0.32, "arrow": "end" }
+              { "shape": "line", "color": "#22c55e", "width": 2.6, "u1": 0.12, "v1": 0.73, "u2": 0.22, "v2": 0.30, "arrow": "end" }
             ],
             "modifiers": [
               { "op": "colorize", "gate": "TWR" }
@@ -302,24 +324,24 @@
             "shape": "group",
             "id": "cruise",
             "marks": [
-              { "shape": "path", "color": "#22c55e", "width": 2.3, "points": [[0.50, 0.32], [0.88, 0.32], [0.94, 0.71]] }
+              { "shape": "path", "color": "#22c55e", "width": 2.5, "points": [[0.22, 0.30], [0.78, 0.30], [0.88, 0.73]] }
             ],
             "modifiers": [
               { "op": "trim", "progress": "endurance / (28 min)", "label": "{endurance}" }
             ]
           },
-          { "shape": "text", "u": 0.42, "v": 0.80, "text": "HOVER", "color": "#94a3b8" },
-          { "shape": "text", "u": 0.63, "v": 0.24, "text": "CRUISE ≥28m", "color": "#94a3b8" },
-          { "shape": "text", "u": 0.86, "v": 0.80, "text": "LAND", "color": "#94a3b8" },
-          { "shape": "dimension", "id": "mass_dim", "u1": 0.42, "v1": 0.92, "u2": 0.96, "v2": 0.92, "label": "MASS {m_total} / 8.5 kg", "gate": "m_total" }
+          { "shape": "text", "u": 0.08, "v": 0.84, "text": "HOVER", "color": "#94a3b8" },
+          { "shape": "text", "u": 0.36, "v": 0.22, "text": "CRUISE ≥ 28 min", "color": "#94a3b8" },
+          { "shape": "text", "u": 0.78, "v": 0.84, "text": "LAND", "color": "#94a3b8" }
         ]
       },
       "markup": [],
       "metadata": {}
     }
   },
-  { "op": "addLink", "link": { "id": "l-perf-sketch", "from": { "anchor": "card", "cardId": "perf" }, "to": { "anchor": "card", "cardId": "mission_sketch" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
-  { "op": "addLink", "link": { "id": "l-prop-sketch", "from": { "anchor": "card", "cardId": "prop" }, "to": { "anchor": "card", "cardId": "mission_sketch" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-prop-aircraft", "from": { "anchor": "card", "cardId": "prop" }, "to": { "anchor": "card", "cardId": "aircraft_sketch" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-perf-aircraft", "from": { "anchor": "card", "cardId": "perf" }, "to": { "anchor": "card", "cardId": "aircraft_sketch" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
+  { "op": "addLink", "link": { "id": "l-perf-mission", "from": { "anchor": "card", "cardId": "perf" }, "to": { "anchor": "card", "cardId": "mission_sketch" }, "kind": { "type": "flow" }, "muted": false, "waypoints": [] } },
   {
     "op": "upsertCase",
     "case": { "id": "nominal", "name": "Electric Quad", "status": "adopted", "kind": { "kind": "overlay" }, "overrides": {}, "tabSelections": {}, "mutedCards": ["fuel_tank", "generator"], "activeCounts": {}, "addedCards": [], "addedLinks": [] }
