@@ -368,6 +368,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
   // 1. Links
   const hoverId = !state.isDragging ? state.hoveredCardId : null, placedPills: Rect[] = [];
   const deferredPills: Array<{ px: number; py: number; pw: number; ph: number; label: string; bg: string; border: string; fg: string; alpha: number }> = [];
+  const deferredSockets: Array<{ x: number; y: number; color: string; alpha: number; kind: "out" | "in" | "multi" }> = [];
   const portOrEdge = (card: Card, effId: string, ep: { cardId: string; anchor: string; symbol?: string }, side: "out" | "in"): Point2D =>
     (effId === ep.cardId && ep.anchor === "symbol" && ep.symbol && portAnchors.get(card.id)?.[side].get(ep.symbol))
     || { x: card.bounds.x + (side === "out" ? card.bounds.width : 0), y: card.bounds.y + getCardHeight(card) * 0.5 };
@@ -438,24 +439,22 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(end.x, end.y); ctx.stroke();
       midpoint = { x: (start.x + end.x) * 0.5, y: start.y };
     } else {
-      const gap = end.x - start.x, slot = (laneCounter++ % 6) / 5;
-      const busX = Math.max(start.x + 18, Math.min(end.x - 24, start.x + (useSumHub ? gap * (0.35 + slot * 0.35) : gap * (0.14 + slot * 0.24))));
-      drawRoundedPolyline(ctx, [start, { x: busX, y: start.y }, { x: busX, y: end.y }, end], 8);
-      ctx.stroke(); midpoint = { x: busX, y: (start.y + end.y) * 0.5 };
+      const h = Math.max(44, Math.min(180, (end.x - start.x) * 0.46));
+      ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.bezierCurveTo(start.x + h, start.y, end.x - h, end.y, end.x, end.y); ctx.stroke();
+      midpoint = { x: (start.x + end.x) * 0.5, y: (start.y + end.y) * 0.5 };
     }
     const shouldPulse = !isProvenance && !link.muted && !dimByFocus && !dimByTag && (!editSk || isDirectEditLink) && (fm === undefined || fm > 1e-9);
     if (shouldPulse) drawSignalPulse(ctx, isErr ? theme.failFg : stroke, theme.ink, lod, camera.zoom, state.nowMs ?? 0);
     ctx.setLineDash([]);
     if (lod === 0 || isHighlighted || (lod === 1 && isCrossSubsystem)) {
-      const s = lod === 0 ? 1 : 1 / camera.zoom;
-      ctx.fillStyle = stroke; ctx.beginPath(); ctx.arc(start.x, start.y, 2.8 * s, 0, Math.PI * 2); ctx.fill();
-      if (!useSumHub) drawArrowhead(ctx, end.x, end.y, 0, 6.8 * s, 0.45);
+      deferredSockets.push({ x: start.x, y: start.y, color: stroke, alpha: ctx.globalAlpha, kind: "out" });
+      if (!useSumHub) deferredSockets.push({ x: end.x, y: end.y, color: stroke, alpha: ctx.globalAlpha, kind: "in" });
     }
     if (useSumHub && sumGrp && !sumGrp.drawn) {
       sumGrp.drawn = true;
       ctx.save(); ctx.globalAlpha = editSk ? 0.16 : 0.94; ctx.strokeStyle = theme.accent; ctx.lineWidth = 2.0;
       ctx.beginPath(); ctx.moveTo(end.x, end.y); ctx.lineTo(rawEnd.x, rawEnd.y); ctx.stroke();
-      drawArrowhead(ctx, rawEnd.x, rawEnd.y, 0, 6.8, 0.45);
+      deferredSockets.push({ x: rawEnd.x, y: rawEnd.y, color: theme.accent, alpha: editSk ? 0.2 : 1, kind: "multi" });
       // Σ junction badge
       ctx.fillStyle = theme.cardBg; ctx.strokeStyle = theme.accent; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(end.x, end.y, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -549,6 +548,24 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     else if (lod === 0 || isRichVisual) drawCard(ctx, state, theme, card, ce, baseCe, { height: ch, isSelected, isHovered, isUpstream, isDownstream, effectiveActiveCount: effCount, blinkChanged, hitRegions });
     else drawCardSemanticPlate(ctx, card, ce, ch, { theme, zoom: camera.zoom, isSelected, isUpstream, isDownstream, hitRegions });
     ctx.restore();
+  }
+  // 3. Blender-style border-straddling sockets drawn cleanly on top of card frames
+  if (deferredSockets.length && lod < 2) {
+    const s = lod === 0 ? 1 : 1 / camera.zoom;
+    for (const sk of deferredSockets) {
+      ctx.save(); ctx.globalAlpha = Math.max(0.22, sk.alpha);
+      if (sk.kind === "multi") {
+        // Vertical capsule multi-input socket (Blender Geometry Nodes style)
+        drawPill(ctx, sk.x - 4.5 * s, sk.y - 8 * s, 9 * s, 16 * s, 4.5 * s, theme.bg);
+        drawPill(ctx, sk.x - 3.2 * s, sk.y - 6.5 * s, 6.4 * s, 13 * s, 3.2 * s, sk.color);
+        ctx.fillStyle = theme.cardBg; ctx.beginPath(); ctx.arc(sk.x, sk.y, 1.5 * s, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = theme.bg; ctx.beginPath(); ctx.arc(sk.x, sk.y, 5.8 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = sk.color; ctx.beginPath(); ctx.arc(sk.x, sk.y, 4.1 * s, 0, Math.PI * 2); ctx.fill();
+        if (sk.kind === "in") { ctx.fillStyle = theme.cardBg; ctx.beginPath(); ctx.arc(sk.x, sk.y, 1.7 * s, 0, Math.PI * 2); ctx.fill(); }
+      }
+      ctx.restore();
+    }
   }
   if (lod2Bundled) {
     drawSubsystemFlowBundles(ctx, doc, hulls, hullByTag, linkEvalMap, theme, camera.zoom, {
