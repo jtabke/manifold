@@ -256,7 +256,7 @@
       "id": "mission_sketch",
       "name": "Mission & Aircraft Blueprint",
       "revision": 0,
-      "bounds": { "x": 1000, "y": 225, "width": 340, "height": 236 },
+      "bounds": { "x": 1000, "y": 225, "width": 448, "height": 236 },
       "planes": [{ "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }, { "visible": true, "opacity": 1 }],
       "tags": ["mission"],
       "muted": false,

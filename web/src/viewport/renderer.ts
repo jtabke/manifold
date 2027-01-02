@@ -369,8 +369,25 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
   const hoverId = !state.isDragging ? state.hoveredCardId : null, placedPills: Rect[] = [];
   const deferredPills: Array<{ px: number; py: number; pw: number; ph: number; label: string; bg: string; border: string; fg: string; alpha: number }> = [];
   const deferredSockets: Array<{ x: number; y: number; color: string; alpha: number; kind: "out" | "in" | "multi" }> = [];
-  const portOrEdge = (card: Card, effId: string, ep: { cardId: string; anchor: string; symbol?: string }, side: "out" | "in"): Point2D =>
-    (effId === ep.cardId && ep.anchor === "symbol" && ep.symbol && portAnchors.get(card.id)?.[side].get(ep.symbol))
+  // Dedicated labeled input socket rail for live 2D Sketch cards (Blender Viewer / Blueprint node style)
+  const sketchInputSlots = new Map<string, Array<{ linkId: string; label: string; y: number; color: string }>>();
+  const sketchLinkEndY = new Map<string, number>();
+  for (const l of Object.values(doc.links)) {
+    if (l.muted || l.kind.type !== "flow") continue;
+    const fId = collapsedAncestorOf.get(l.from.cardId) ?? l.from.cardId, tId = collapsedAncestorOf.get(l.to.cardId) ?? l.to.cardId;
+    if (hiddenCards.has(fId) || hiddenCards.has(tId)) continue;
+    const fc = doc.cards[fId], tc = doc.cards[tId];
+    if (!fc || !tc || tc.model || tc.visual?.type !== "sketch") continue;
+    const arr = sketchInputSlots.get(tId) ?? sketchInputSlots.set(tId, []).get(tId)!;
+    const tab = activeTabOf(fc, snap.cards[fId]);
+    const lbl = l.from.anchor === "symbol" ? l.from.symbol : (fc.model && fc.model.tabs.length > 1 && tab ? tab.name : fc.name);
+    const sy = tc.bounds.y + 44 + arr.length * 24;
+    arr.push({ linkId: l.id, label: lbl, y: sy, color: fc.tags.length ? subsystemAccent(fc.tags) : theme.accent });
+    sketchLinkEndY.set(l.id, sy);
+  }
+  const portOrEdge = (card: Card, effId: string, ep: { cardId: string; anchor: string; symbol?: string }, side: "out" | "in", linkId?: string): Point2D =>
+    (side === "in" && linkId && sketchLinkEndY.has(linkId) ? { x: card.bounds.x, y: sketchLinkEndY.get(linkId)! } : null)
+    || (effId === ep.cardId && ep.anchor === "symbol" && ep.symbol && portAnchors.get(card.id)?.[side].get(ep.symbol))
     || { x: card.bounds.x + (side === "out" ? card.bounds.width : 0), y: card.bounds.y + getCardHeight(card) * 0.5 };
   // Group multi-source busOp:"sum" links (e.g. 3 mass -> m_total) into a visible Σ junction
   const sumGroups = new Map<string, { toCard: Card; toSym: string; end: Point2D; count: number; drawn: boolean }>();
@@ -393,7 +410,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     if (!fromCard || !toCard) continue;
     const fromTag = fromCard.tags[0] ?? null, toTag = toCard.tags[0] ?? null;
     const isCrossSubsystem = Boolean(hulls.length >= 2 && fromTag && toTag && fromTag !== toTag);
-    const start = portOrEdge(fromCard, effFromId, link.from, "out"), rawEnd = portOrEdge(toCard, effToId, link.to, "in");
+    const start = portOrEdge(fromCard, effFromId, link.from, "out"), rawEnd = portOrEdge(toCard, effToId, link.to, "in", link.id);
     const sumKey = link.kind.type === "flow" && link.to.anchor === "symbol" ? `${effToId}:${link.to.symbol}` : "";
     const sumGrp = sumKey ? sumGroups.get(sumKey) : undefined;
     const useSumHub = Boolean(sumGrp && sumGrp.count >= 2 && rawEnd.x - start.x > 156);
@@ -543,7 +560,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     const effCount = effectiveActiveCount(doc, card, activeIds, state.activeSeqStepIndex);
     const isPureSketch = card.visual?.type === "sketch" && !card.model;
     const isRichVisual = isPureSketch || card.visual?.type === "view" || card.visual?.type === "media" || card.visual?.type === "crop";
-    if (isPureSketch) drawSketchCard(ctx, state, theme, card, ch, isSelected, isHovered, hitRegions);
+    if (isPureSketch) drawSketchCard(ctx, state, theme, card, ch, isSelected, isHovered, hitRegions, sketchInputSlots.get(card.id));
     else if (chipKids?.length && lod === 0) drawSubsystemChip(ctx, card, ce, chipKids, snap, ch, theme, isSelected, isUpstream, isDownstream, hitRegions);
     else if (lod === 0 || isRichVisual) drawCard(ctx, state, theme, card, ce, baseCe, { height: ch, isSelected, isHovered, isUpstream, isDownstream, effectiveActiveCount: effCount, blinkChanged, hitRegions });
     else drawCardSemanticPlate(ctx, card, ce, ch, { theme, zoom: camera.zoom, isSelected, isUpstream, isDownstream, hitRegions });
@@ -1214,25 +1231,38 @@ function drawSketchMarks(ctx: CanvasRenderingContext2D, marks: SketchMark[], x: 
   ctx.restore();
 }
 
-function drawSketchCard(ctx: CanvasRenderingContext2D, state: RenderState, t: ThemePalette, card: Card, h: number, isSelected: boolean, isHovered: boolean, hitRegions: HitRegion[]): void {
+function drawSketchCard(ctx: CanvasRenderingContext2D, state: RenderState, t: ThemePalette, card: Card, h: number, isSelected: boolean, isHovered: boolean, hitRegions: HitRegion[], inputs?: Array<{ linkId: string; label: string; y: number; color: string }>): void {
   if (!state.globalPlanes[1] || !card.planes[1]?.visible) return;
-  const { x, y, width: w } = card.bounds, ce = state.snap.cards[card.id];
+  const { x, y, width: w } = card.bounds, ce = state.snap.cards[card.id], hasInputs = Boolean(inputs && inputs.length > 0);
+  const railW = hasInputs ? Math.min(114, Math.max(84, w * 0.26)) : 0;
+  if (hasInputs) {
+    ctx.save(); roundRect(ctx, x, y, w, h, 8);
+    ctx.fillStyle = t.cardBg; ctx.globalAlpha *= 0.52; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = t.cardBorder; ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + railW, y + 8); ctx.lineTo(x + railW, y + h - 8); ctx.strokeStyle = t.divider; ctx.stroke();
+    ctx.font = FONT_KEYCAP; ctx.fillStyle = t.inkSubtle; ctx.textBaseline = "middle";
+    ctx.fillText("INPUTS", x + 12, y + 20);
+    ctx.font = FONT_SMALL; ctx.fillStyle = t.inkSecondary;
+    for (const inp of inputs!) ctx.fillText(truncateToWidth(ctx, inp.label, railW - 18), x + 12, inp.y);
+    ctx.restore();
+  }
+  const sx = x + railW + (hasInputs ? 4 : 0), sw = Math.max(1, w - railW - (hasInputs ? 8 : 0));
   if (ce?.sketch) {
     ctx.save(); ctx.globalAlpha *= card.planes[1].opacity;
     const baseSk = (state.blinkActive || state.proposalPreviewActive) ? state.baselineSnap?.cards[card.id]?.sketch : null;
-    if (baseSk) drawEvaluatedSketch(ctx, baseSk, x, y, w, h, t, true);
-    drawEvaluatedSketch(ctx, ce.sketch, x, y, w, h, t, false);
+    if (baseSk) drawEvaluatedSketch(ctx, baseSk, sx, y, sw, h, t, true);
+    drawEvaluatedSketch(ctx, ce.sketch, sx, y, sw, h, t, false);
     ctx.restore();
   } else if (card.visual?.type === "sketch") {
-    ctx.save(); ctx.globalAlpha *= card.planes[1].opacity; drawSketchMarks(ctx, card.visual.marks, x, y, w, h); ctx.restore();
+    ctx.save(); ctx.globalAlpha *= card.planes[1].opacity; drawSketchMarks(ctx, card.visual.marks, sx, y, sw, h); ctx.restore();
   }
   if (card.markup.length > 0) drawCardMarkup(ctx, card.markup, x, y, w, h, card.planes[1].opacity);
   const isEditing = state.editingSketchCardId === card.id;
   if (isSelected || isHovered || isEditing) {
-    ctx.save(); ctx.setLineDash(isSelected || isEditing ? [] : [4, 3]); roundRect(ctx, x, y, w, h, 6);
+    ctx.save(); ctx.setLineDash(isSelected || isEditing ? [] : [4, 3]); roundRect(ctx, x, y, w, h, 8);
     ctx.strokeStyle = isEditing && state.xrayModifierGroupId ? "#38bdf8" : isSelected || isEditing ? t.cardSelectedBorder : t.inkSubtle;
     ctx.lineWidth = isEditing ? 1.8 : isSelected ? 1.4 : 1; ctx.stroke(); ctx.setLineDash([]);
-    if (isSelected || isEditing) { drawCornerReticle(ctx, x, y, w, h, 6, t.cardSelectedBorder); drawResizeGrip(ctx, x, y, w, h, t.inkSubtle, card.id, hitRegions); }
+    if (isSelected || isEditing) { drawCornerReticle(ctx, x, y, w, h, 8, t.cardSelectedBorder); drawResizeGrip(ctx, x, y, w, h, t.inkSubtle, card.id, hitRegions); }
     ctx.restore();
   }
 }
