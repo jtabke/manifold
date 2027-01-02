@@ -4,4 +4,8 @@
  * One candidate architecture on a multi-objective Pareto trade frontier,
  * represented directly as a ready-to-adopt `Case` overlay.
  */
-export type ParetoCandidate = { id: string, archetype?: string | null, summary: string, passingGates: number, totalGates: number, worstMarginPct: number, objectiveValue: number, objectiveFormatted: string, secondaryValue?: number | null, secondaryFormatted?: string | null, overrides: { [key in string]: string }, tabSelections: { [key in string]: string }, mutedCards: Array<string>, activeCounts: { [key in string]: number }, };
+export type ParetoCandidate = { id: string, archetype?: string | null, summary: string, passingGates: number, totalGates: number, 
+/**
+ * Number of baseline enforced gates absent in this candidate (e.g. from muting a card or switching tabs).
+ */
+missingBaselineGates: number, worstMarginPct: number, objectiveValue: number, objectiveFormatted: string, secondaryValue?: number | null, secondaryFormatted?: string | null, overrides: { [key in string]: string }, tabSelections: { [key in string]: string }, mutedCards: Array<string>, activeCounts: { [key in string]: number }, };

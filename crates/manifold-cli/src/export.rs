@@ -8,11 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use clap::ValueEnum;
-use manifold_eval::{evaluate_document_with_plugins, PluginResultStore};
+use manifold_eval::{audit_constraints_with_plugins, evaluate_document_with_plugins, PluginResultStore};
 use manifold_graph::write_canonical_json;
 use manifold_protocol::{
     AssetHash, CardStatus, CaseKind, CaseStatus, CompareRowKind, Document, EvaluatedSnapshot,
-    LinkKind, MultiplicityScale, RollupKind, SymbolLock, TabFidelity, Value, VisualLayer,
+    ConstraintAuditResult, GateTier, GroundingStatus, LinkKind, MultiplicityScale, RollupKind,
+    SymbolLock, TabFidelity, Value, VisualLayer,
 };
 use manifold_units::{display, parse_unit_expression, Dimension, Quantity};
 use serde::Serialize;
@@ -638,8 +639,11 @@ struct HtmlCasePayload {
     status: String,
     kind: String,
     active_cases: Vec<String>,
-    passing_gates: usize,
-    total_gates: usize,
+    passing_gates: u32,
+    total_gates: u32,
+    gate_label: String,
+    gate_state: &'static str,
+    audit_html: String,
     stale_links: Vec<HtmlStaleLink>,
     case_errors: Vec<(String, String)>,
     cards: BTreeMap<String, HtmlCardState>,
@@ -658,8 +662,8 @@ struct HtmlCardState {
     errors: Vec<(usize, String)>,
     media: Vec<HtmlMediaItem>,
     gate_state: &'static str,
-    passing_gates: usize,
-    total_gates: usize,
+    gate_style: &'static str,
+    gate_label: String,
 }
 
 #[derive(Serialize)]
@@ -678,7 +682,8 @@ struct HtmlSymbolRow {
 #[serde(rename_all = "camelCase")]
 struct HtmlGateRow {
     raw: String,
-    pass: bool,
+    label: String,
+    state: &'static str,
     actual: String,
     bound: String,
     margin: String,
@@ -813,6 +818,58 @@ fn collect_card_media_items(
     items
 }
 
+fn gate_verdict(passing: u32, total: u32, guesses: u32, muted: u32) -> (&'static str, String) {
+    let (state, label) = if passing < total {
+        ("fail", "FAIL")
+    } else if total == 0 {
+        (
+            if muted > 0 { "warn" } else { "neutral" },
+            "No enforced gates",
+        )
+    } else if guesses > 0 || muted > 0 {
+        ("warn", "PASS")
+    } else {
+        ("pass", "PASS (verified)")
+    };
+    let mut verdict = label.to_string();
+    if guesses > 0 {
+        let noun = if guesses == 1 { "guess" } else { "guesses" };
+        let _ = write!(verdict, " · {guesses} {noun}");
+    }
+    if muted > 0 {
+        let _ = write!(verdict, " · {muted} muted");
+    }
+    if total > 0 {
+        let _ = write!(verdict, " · {passing}/{total}");
+    }
+    (state, verdict)
+}
+
+fn render_audit(audit: &ConstraintAuditResult) -> String {
+    let c = &audit.coverage;
+    let mut out = format!(
+        "{} of {} cases active · {}/{} enforced gates passing · {} advisory · {} ungrounded hard gates · {} muted · {} stale provenance links · {} pending plugins",
+        c.active_cases, c.total_cases, c.passing_enforced_gates, c.enforced_gates,
+        c.advisory_gates, c.ungrounded_hard_gates, c.muted_gates, c.stale_provenance_links,
+        c.pending_plugins
+    );
+    if !audit.recommended_questions.is_empty() {
+        out.push_str("<h3>Recommended questions</h3><ul>");
+        for question in audit.recommended_questions.iter().take(3) {
+            let _ = write!(out, "<li>{}</li>", html_escape(question));
+        }
+        out.push_str("</ul>");
+    }
+    if !audit.decision_reversals.is_empty() {
+        out.push_str("<h3>Decision reversals</h3><ul>");
+        for reversal in audit.decision_reversals.iter().take(3) {
+            let _ = write!(out, "<li>{}</li>", html_escape(&reversal.summary));
+        }
+        out.push_str("</ul>");
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_html_case_payload(
     doc: &Document,
@@ -859,8 +916,10 @@ fn build_html_case_payload(
         let mut symbols = Vec::new();
         let mut gates = Vec::new();
         let mut errors = Vec::new();
-        let mut passing_gates = 0usize;
-        let mut total_gates = 0usize;
+        let mut passing_gates = 0;
+        let mut total_gates = 0;
+        let mut guesses = 0;
+        let mut muted = 0;
 
         if let Some(ev) = ce {
             for (sym, sym_ev) in &ev.symbols {
@@ -890,13 +949,27 @@ fn build_html_case_payload(
                 });
             }
             for g in &ev.gates {
-                total_gates += 1;
-                if g.pass {
-                    passing_gates += 1;
-                }
+                let outcome = if g.pass { "PASS" } else { "FAIL" };
+                let (state, label) = if g.muted {
+                    muted += 1;
+                    ("warn", format!("Muted · {:?}", g.visual_grade))
+                } else if g.tier != GateTier::Hard {
+                    ("neutral", format!("{:?} · {outcome}", g.tier))
+                } else {
+                    total_gates += 1;
+                    passing_gates += u32::from(g.pass);
+                    guesses += u32::from(g.grounding != GroundingStatus::Verified);
+                    let state = match (g.pass, g.grounding) {
+                        (false, _) => "fail",
+                        (true, GroundingStatus::Verified) => "pass",
+                        _ => "warn",
+                    };
+                    (state, format!("{outcome} · {:?}", g.grounding))
+                };
                 gates.push(HtmlGateRow {
                     raw: g.raw.clone(),
-                    pass: g.pass,
+                    label,
+                    state,
                     actual: g.actual_formatted.clone(),
                     bound: g.bound_formatted.clone(),
                     margin: g
@@ -919,12 +992,12 @@ fn build_html_case_payload(
 
         let media = collect_card_media_items(doc, card, ce, assets, plugins);
 
-        let gate_state = if total_gates == 0 {
-            "none"
-        } else if passing_gates == total_gates {
-            "pass"
-        } else {
-            "fail"
+        let (gate_style, gate_label) = gate_verdict(passing_gates, total_gates, guesses, muted);
+        // The topology represents compliance. Badge color also reflects evidence quality.
+        let gate_state = match (passing_gates, total_gates) {
+            (_, 0) => "none",
+            (p, t) if p == t => "pass",
+            _ => "fail",
         };
 
         cards.insert(
@@ -940,8 +1013,8 @@ fn build_html_case_payload(
                 errors,
                 media,
                 gate_state,
-                passing_gates,
-                total_gates,
+                gate_style,
+                gate_label,
             },
         );
     }
@@ -962,14 +1035,41 @@ fn build_html_case_payload(
         })
         .collect();
 
+    let audit = audit_constraints_with_plugins(doc, Some(&snap.active_cases), None, plugins);
+    let estimated_or_stale = snap
+        .cards
+        .values()
+        .flat_map(|c| &c.gates)
+        .filter(|g| {
+            !g.muted
+                && g.tier == GateTier::Hard
+                && matches!(
+                    g.grounding,
+                    GroundingStatus::Estimated | GroundingStatus::Stale
+                )
+        })
+        .count() as u32;
+    let (gate_state, mut gate_label) = gate_verdict(
+        snap.passing_gates,
+        snap.total_gates,
+        snap.ungrounded_hard_gates + estimated_or_stale,
+        snap.muted_gates,
+    );
+    if snap.total_gates > 0 {
+        let pct = 100.0 * f64::from(snap.passing_gates) / f64::from(snap.total_gates);
+        let _ = write!(gate_label, " gates ({pct:.1}%)");
+    }
     HtmlCasePayload {
         id,
         name,
         status,
         kind,
         active_cases: snap.active_cases.clone(),
-        passing_gates: snap.passing_gates as usize,
-        total_gates: snap.total_gates as usize,
+        passing_gates: snap.passing_gates,
+        total_gates: snap.total_gates,
+        gate_state,
+        gate_label,
+        audit_html: render_audit(&audit),
         stale_links,
         case_errors: snap
             .case_errors
@@ -1098,15 +1198,10 @@ fn render_topology_svg(
         let dom_id = card_dom_ids.get(cid).map(String::as_str).unwrap_or("");
         let state = initial_case.cards.get(cid);
         let gate_state = state.map(|s| s.gate_state).unwrap_or("none");
-        let badge = match state {
-            Some(s) if s.total_gates > 0 => format!(
-                "{} {}/{}",
-                if s.gate_state == "pass" { "PASS" } else { "FAIL" },
-                s.passing_gates,
-                s.total_gates
-            ),
-            _ => "NO GATES".to_string(),
-        };
+        let gate_style = state.map(|s| s.gate_style).unwrap_or("neutral");
+        let badge = state
+            .map(|s| s.gate_label.as_str())
+            .unwrap_or("No enforced gates");
         let muted_cls = if card.muted { " muted" } else { "" };
         let title_trunc: String = if card.name.chars().count() > 26 {
             let mut s: String = card.name.chars().take(25).collect();
@@ -1127,7 +1222,7 @@ fn render_topology_svg(
                <rect class=\"topo-rect\" x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" rx=\"8\" ry=\"8\"/>\
                <text class=\"topo-title\" x=\"{:.1}\" y=\"{:.1}\">{}</text>\
                <text class=\"topo-sub\" x=\"{:.1}\" y=\"{:.1}\">{}</text>\
-               <text class=\"topo-badge\" x=\"{:.1}\" y=\"{:.1}\">{}</text>\
+               <text class=\"topo-badge\" data-style=\"{gate_style}\" x=\"{:.1}\" y=\"{:.1}\">{}</text>\
              </g>",
             html_escape(cid),
             html_escape(dom_id),
@@ -1139,7 +1234,7 @@ fn render_topology_svg(
             html_escape(&tags_line),
             x + 12.0,
             y + h - 14.0,
-            html_escape(&badge),
+            html_escape(badge),
         );
     }
     let _ = writeln!(svg, "</g></svg>");
@@ -1154,20 +1249,14 @@ fn render_html(
     requested_case: Option<&str>,
 ) -> String {
     let mut case_payloads = Vec::new();
-    let multi_active = requested_case.is_none() && initial_snap.active_cases.len() > 1;
-    let initial_case_id = if let Some(cid) = requested_case {
-        cid.to_string()
-    } else if multi_active {
-        "__active__".to_string()
-    } else if let Some(first_active) = initial_snap.active_cases.first() {
-        first_active.clone()
-    } else if let Some(first_case) = doc.cases.first() {
-        first_case.id.clone()
-    } else {
-        "__active__".to_string()
+    let composite = requested_case.is_none() && initial_snap.active_cases.len() != 1;
+    let initial_case_id = match (requested_case, initial_snap.active_cases.as_slice()) {
+        (Some(cid), _) => cid.to_string(),
+        (None, [cid]) => cid.clone(),
+        _ => "__active__".to_string(),
     };
 
-    if multi_active || doc.cases.is_empty() {
+    if composite {
         let active_label = if initial_snap.active_cases.is_empty() {
             "Active".to_string()
         } else {
@@ -1186,7 +1275,7 @@ fn render_html(
     }
 
     for case in &doc.cases {
-        let snap_for_case = if !multi_active && initial_case_id == case.id {
+        let snap_for_case = if !composite && initial_case_id == case.id {
             initial_snap.clone()
         } else {
             evaluate_document_with_plugins(doc, Some(std::slice::from_ref(&case.id)), plugins)
@@ -1236,19 +1325,6 @@ fn render_html(
     let total_cards = doc.cards.len();
     let muted_cards = doc.cards.values().filter(|c| c.muted).count();
     let active_cards = total_cards.saturating_sub(muted_cards);
-    let pass_pct = if initial_case.total_gates == 0 {
-        100.0
-    } else {
-        (initial_case.passing_gates as f64 / initial_case.total_gates as f64) * 100.0
-    };
-    let gate_pill_cls = if initial_case.total_gates == 0 {
-        "kpi-pill neutral"
-    } else if initial_case.passing_gates == initial_case.total_gates {
-        "kpi-pill pass"
-    } else {
-        "kpi-pill fail"
-    };
-
     let topology_svg = render_topology_svg(doc, &card_dom_ids, initial_case);
 
     // Budget comparison table HTML
@@ -1313,19 +1389,11 @@ fn render_html(
             let Some(st) = initial_case.cards.get(&meta.id) else {
                 continue;
             };
-            let gate_badge = if st.total_gates == 0 {
-                "<span class=\"pill neutral\">No Gates</span>".to_string()
-            } else if st.gate_state == "pass" {
-                format!(
-                    "<span class=\"pill pass\">PASS {}/{}</span>",
-                    st.passing_gates, st.total_gates
-                )
-            } else {
-                format!(
-                    "<span class=\"pill fail\">FAIL {}/{}</span>",
-                    st.passing_gates, st.total_gates
-                )
-            };
+            let gate_badge = format!(
+                r#"<span class="pill {}">{}</span>"#,
+                st.gate_style,
+                html_escape(&st.gate_label)
+            );
             let tags_html: String = meta
                 .tags
                 .iter()
@@ -1449,11 +1517,11 @@ fn render_html(
                      </tr></thead><tbody>",
                 );
                 for g in &st.gates {
-                    let pill = if g.pass {
-                        "<span class=\"pill pass\">PASS</span>"
-                    } else {
-                        "<span class=\"pill fail\">FAIL</span>"
-                    };
+                    let pill = format!(
+                        r#"<span class="pill {}">{}</span>"#,
+                        g.state,
+                        html_escape(&g.label)
+                    );
                     let _ = write!(
                         cards_html,
                         "<tr><td class=\"mono\">{}</td><td>{pill}</td><td class=\"num mono\">{}</td><td class=\"num mono\">{}</td><td class=\"num mono\">{}</td><td class=\"num mono\">{}</td></tr>",
@@ -1515,8 +1583,9 @@ fn render_html(
 
     let active_case_label = html_escape(&initial_case.name);
     let doc_id_esc = html_escape(&doc.id);
-    let initial_passing = initial_case.passing_gates;
-    let initial_total = initial_case.total_gates;
+    let gate_pill_cls = initial_case.gate_state;
+    let gate_label = html_escape(&initial_case.gate_label);
+    let audit_html = initial_case.audit_html.clone();
     let stale_pill = if !initial_case.stale_links.is_empty() {
         format!(
             "<span class=\"kpi-pill warn\" id=\"kpi-stale\">{} Stale Links</span>",
@@ -1734,6 +1803,8 @@ section h2 {{
   border-radius: 10px;
   padding: 14px;
 }}
+#constraint-audit h3 {{ margin: 12px 0 4px; font-size: 13px; }}
+#constraint-audit ul {{ margin: 0; padding-left: 18px; }}
 .topology-svg {{
   width: 100%;
   height: auto;
@@ -1756,6 +1827,7 @@ section h2 {{
 .topo-badge {{ fill: var(--muted); font-size: 11px; font-weight: 600; }}
 .topo-node.state-pass .topo-badge {{ fill: var(--pass); }}
 .topo-node.state-fail .topo-badge {{ fill: var(--fail); }}
+.topo-node .topo-badge[data-style="warn"] {{ fill: var(--warn); }}
 .table-wrap {{
   overflow-x: auto;
   margin-bottom: 12px;
@@ -1941,7 +2013,7 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
       <div class="header-sub">Revision <code>{rev}</code> · Case: <strong id="active-case-name">{active_case_label}</strong></div>
     </div>
     <div class="kpi-row">
-      <span class="{gate_pill_cls}" id="kpi-gates">Gates: {passing}/{total} ({pass_pct:.1}%)</span>
+      <span class="kpi-pill {gate_pill_cls}" id="kpi-gates">{gate_label}</span>
       <span class="kpi-pill neutral">{active_cards}/{total_cards} Active Cards</span>
       <span class="kpi-pill neutral">{link_count} Links</span>
       {stale_pill}
@@ -1963,6 +2035,11 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
 
   {case_errors_html}
   {stale_links_html}
+
+  <section>
+    <h2>Constraint &amp; Assumption Audit</h2>
+    <div class="panel" id="constraint-audit">{audit_html}</div>
+  </section>
 
   <section>
     <h2>System Topology</h2>
@@ -2012,10 +2089,10 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
 
     const gatesEl = document.getElementById("kpi-gates");
     if (gatesEl) {{
-      const pct = cp.totalGates === 0 ? 100.0 : (cp.passingGates / cp.totalGates) * 100.0;
-      gatesEl.textContent = "Gates: " + cp.passingGates + "/" + cp.totalGates + " (" + pct.toFixed(1) + "%)";
-      gatesEl.className = "kpi-pill " + (cp.totalGates === 0 ? "neutral" : (cp.passingGates === cp.totalGates ? "pass" : "fail"));
+      gatesEl.textContent = cp.gateLabel;
+      gatesEl.className = "kpi-pill " + cp.gateState;
     }}
+    document.getElementById("constraint-audit").innerHTML = cp.auditHtml;
 
     const staleEl = document.getElementById("kpi-stale");
     const staleList = Array.isArray(cp.staleLinks) ? cp.staleLinks : [];
@@ -2069,9 +2146,8 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
       node.classList.add("state-" + gs);
       const badge = node.querySelector(".topo-badge");
       if (badge && st) {{
-        badge.textContent = st.totalGates > 0
-          ? (st.gateState === "pass" ? "PASS " : "FAIL ") + st.passingGates + "/" + st.totalGates
-          : "NO GATES";
+        badge.textContent = st.gateLabel;
+        badge.dataset.style = st.gateStyle;
       }}
     }});
 
@@ -2087,11 +2163,7 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
       if (activeTag && (meta.tags || []).indexOf(activeTag) === -1) return;
       visibleCount++;
 
-      const gateBadge = st.totalGates === 0
-        ? '<span class="pill neutral">No Gates</span>'
-        : (st.gateState === "pass"
-            ? '<span class="pill pass">PASS ' + st.passingGates + "/" + st.totalGates + "</span>"
-            : '<span class="pill fail">FAIL ' + st.passingGates + "/" + st.totalGates + "</span>");
+      const gateBadge = '<span class="pill ' + esc(st.gateStyle) + '">' + esc(st.gateLabel) + '</span>';
 
       const tagsHtml = (meta.tags || []).map(function(t) {{
         return '<span class="tag-chip">' + esc(t) + "</span>";
@@ -2151,7 +2223,7 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
       if (st.gates && st.gates.length) {{
         html += '<div class="table-wrap"><table><thead><tr><th>Gate</th><th>Status</th><th class="num">Actual</th><th class="num">Bound</th><th class="num">Margin</th><th class="num">Fail Prob</th></tr></thead><tbody>';
         st.gates.forEach(function(g) {{
-          const p = g.pass ? '<span class="pill pass">PASS</span>' : '<span class="pill fail">FAIL</span>';
+          const p = '<span class="pill ' + esc(g.state) + '">' + esc(g.label) + '</span>';
           html += '<tr><td class="mono">' + esc(g.raw) + '</td><td>' + p
                 + '</td><td class="num mono">' + esc(g.actual) + '</td><td class="num mono">' + esc(g.bound)
                 + '</td><td class="num mono">' + esc(g.margin) + '</td><td class="num mono">' + esc(g.failProb) + '</td></tr>';
@@ -2217,8 +2289,6 @@ th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
 </html>
 "##,
         rev = doc.revision,
-        passing = initial_passing,
-        total = initial_total,
         link_count = doc.links.len(),
     )
 }
@@ -2263,6 +2333,7 @@ mod tests {
                         }],
                         active_tab: "default".into(),
                         symbols: BTreeMap::new(),
+                        gates: BTreeMap::new(),
                         iterative: false,
                     }),
                     data: None,
@@ -2286,6 +2357,59 @@ mod tests {
             csv.contains("th,Thermal,,false,symbol,T_unc,30,°C,"),
             "30 ± 2 °C ensemble nominal must export as 30, not 303.15:\n{csv}"
         );
+    }
+
+    #[test]
+    fn html_audit_and_verdict_follow_case_selection_and_escape_workspace_text() {
+        let mut doc: Document = serde_json::from_value(serde_json::json!({
+            "id": "review", "revision": 1, "assets": {}, "links": {},
+            "cards": { "c": {
+                "id": "c", "name": "</script><img src=x>",
+                "bounds": { "x": 0, "y": 0, "width": 240, "height": 160 },
+                "model": {
+                    "activeTab": "t",
+                    "tabs": [{ "id": "t", "name": "Test", "fidelity": { "kind": "equations" },
+                        "lines": ["x = 9", "x <= 10", "x >= 5"] }],
+                    "gates": { "x>=": { "provenance": { "kind": "cited", "reference": "Spec" } } }
+                }
+            } },
+            "cases": [
+                { "id": "base", "name": "Base" },
+                { "id": "lift", "name": "Lift", "mutedGates": { "c": ["x>="] } },
+                { "id": "fail", "name": "Fail", "overrides": { "c.x": "11" } }
+            ],
+            "activeCases": ["base"]
+        }))
+        .unwrap();
+        let html = export_workspace(&doc, ExportFormat::Html, None).unwrap();
+        assert!(html.contains("Constraint &amp; Assumption Audit"));
+        assert!(html.contains("id=\"kpi-gates\">PASS · 1 guess · 2/2"));
+        assert!(html.contains("Decision reversals"));
+        assert!(!html.contains("</script><img"));
+        let data = html.split_once("type=\"application/json\">").unwrap().1;
+        let embedded: serde_json::Value =
+            serde_json::from_str(data.split_once("</script>").unwrap().0).unwrap();
+        let cases = &embedded["cases"];
+        assert_eq!(cases[1]["gateState"], "warn");
+        assert!(cases[1]["auditHtml"].as_str().unwrap().contains("1 muted"));
+        assert_eq!(cases[2]["gateState"], "fail");
+        let audit = cases[2]["auditHtml"].as_str().unwrap();
+        assert!(audit.contains("Recommended questions") && audit.contains("&lt;img src=x&gt;"));
+
+        let gates = &mut doc
+            .cards
+            .get_mut("c")
+            .unwrap()
+            .model
+            .as_mut()
+            .unwrap()
+            .gates;
+        gates.insert("x<=".into(), gates["x>="].clone());
+        let verified = export_workspace(&doc, ExportFormat::Html, Some("base")).unwrap();
+        assert!(verified.contains("id=\"kpi-gates\">PASS (verified) · 2/2"));
+        let muted = export_workspace(&doc, ExportFormat::Html, Some("lift")).unwrap();
+        assert!(muted.contains("id=\"kpi-gates\">PASS · 1 muted · 1/1"));
+        assert!(muted.contains("Muted · Wall"));
     }
 
     #[test]
@@ -2333,6 +2457,7 @@ mod tests {
                             }],
                             active_tab: "default".into(),
                             symbols: BTreeMap::new(),
+                            gates: BTreeMap::new(),
                             iterative: false,
                         }),
                         data: None,
@@ -2366,6 +2491,7 @@ mod tests {
                             }],
                             active_tab: "fea".into(),
                             symbols: BTreeMap::new(),
+                            gates: BTreeMap::new(),
                             iterative: false,
                         }),
                         data: None,
@@ -2397,6 +2523,7 @@ mod tests {
                         overrides: BTreeMap::from([("src.Q".into(), "not-a-valid-expr @@".into())]),
                         tab_selections: BTreeMap::new(),
                         muted_cards: vec![],
+                        muted_gates: BTreeMap::new(),
                         active_counts: BTreeMap::new(),
                         added_cards: vec![],
                         added_links: vec![],

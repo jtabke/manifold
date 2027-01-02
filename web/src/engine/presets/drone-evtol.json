@@ -183,13 +183,17 @@
               "m_payload = 2.2 kg",
               "m_frame = 1.6 ± 0.08 kg",
               "P_hover = 520 W",
-              "mass = m_payload + m_frame"
+              "mass = m_payload + m_frame",
+              "mass <= 4 kg"
             ]
           }
         ],
         "activeTab": "frame-v1",
+        "gates": {
+          "mass<=": { "tier": "target", "provenance": { "kind": "target", "owner": "Airframe team" } }
+        },
         "symbols": {
-          "m_payload": { "unit": "kg", "scaleBy": "none", "lock": "tunable" },
+          "m_payload": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "role": "condition" },
           "P_hover": { "unit": "W", "scaleBy": "none", "lock": "tunable" },
           "mass": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "rollup": "sum" }
         },
@@ -227,6 +231,11 @@
           }
         ],
         "activeTab": "perf-v1",
+        "gates": {
+          "TWR>=": { "tier": "hard" },
+          "endurance>=": { "tier": "hard" },
+          "m_total<=": { "tier": "hard", "provenance": { "kind": "cited", "reference": "Aircraft Layout · mass_dim · 8.5 kg maximum takeoff mass (demo drawing)" } }
+        },
         "symbols": {
           "E_bat": { "unit": "Wh", "scaleBy": "none", "lock": "tunable" },
           "m_total": { "unit": "kg", "scaleBy": "none", "lock": "tunable", "busOp": "sum" },

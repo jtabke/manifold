@@ -535,9 +535,12 @@ pub enum SketchMark {
 pub struct ModelLayer {
     pub tabs: Vec<Tab>,
     pub active_tab: TabId,
-    /// Optional per-symbol metadata (unit guardrail, rollup, many-to-one bus op, Sacred lock, provenance).
+    /// Optional per-symbol metadata (unit guardrail, rollup, many-to-one bus op, role, Sacred lock, provenance).
     #[serde(default)]
     pub symbols: BTreeMap<String, SymbolMeta>,
+    /// Optional per-gate epistemic metadata keyed by canonical `GateKey` (e.g. `"T_j<="`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub gates: BTreeMap<String, GateMeta>,
     /// When true, this card may participate in coupled feedback loops (solved via Tarjan SCC).
     #[serde(default)]
     pub iterative: bool,
@@ -580,6 +583,82 @@ pub enum SymbolLock {
     Sacred,
 }
 
+/// Semantic role distinguishing tunable design choices from environments, assumptions, and limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SymbolRole {
+    /// Tunable engineering design variable (eligible for `pareto` / `back_solve`).
+    #[default]
+    Design,
+    /// Operating or environmental boundary condition (excluded from optimizers).
+    Condition,
+    /// Model parameter or unverified estimate (excluded from optimizers; audited for decision reversals).
+    Assumption,
+    /// Named requirement bound extracted from a gate (excluded from optimizers; target of relaxation).
+    Limit,
+}
+
+/// Epistemic rigor / enforcement tier for an inequality gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum GateTier {
+    /// Physical law, safety/regulatory limit, or contractual spec. Enforced by CI, Pareto, Back-Solve, Bound.
+    #[default]
+    Hard,
+    /// Negotiated allocation or engineering target. Evaluated & surfaced; non-blocking by default.
+    Target,
+    /// Provisional / exploratory constraint. Non-blocking; flagged when load-bearing.
+    Hypothesis,
+}
+
+/// Epistemic grounding status derived in Rust from `GateMeta.provenance`, `SymbolMeta.provenance`,
+/// and incoming `LinkKind::Provenance` links (with automatic stale detection).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum GroundingStatus {
+    Verified,
+    Stale,
+    Estimated,
+    #[default]
+    Ungrounded,
+}
+
+/// ISO 128 drafting visual grade derived in Rust for Canvas2D line styling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum GateVisualGrade {
+    /// Verified physical/regulatory limit: solid 2px object line + 45° ground hatch.
+    Wall,
+    /// Negotiated allocation with optional owner: phantom `[8,2,2,2]` line.
+    Target,
+    /// Ungrounded or provisional assumption: dotted `[1,2.5]` construction line.
+    #[default]
+    Guess,
+}
+
+/// Optional per-gate epistemic metadata on `ModelLayer`, keyed by canonical `GateKey` (e.g. `"T_j<="`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GateMeta {
+    #[serde(default)]
+    pub tier: GateTier,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+}
+
+impl GateMeta {
+    pub fn is_default(&self) -> bool {
+        self.tier == GateTier::Hard
+            && !self.muted
+            && self.provenance.is_none()
+            && self.rationale.as_deref().is_none_or(|s| s.trim().is_empty())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Provenance {
@@ -587,6 +666,7 @@ pub enum Provenance {
     Cited { reference: String },
     Plugin { plugin_id: String, input_hash: String },
     Estimate { author: String },
+    Target { owner: String },
 }
 
 /// Optional user-declared optimization preference on any input knob or output metric.
@@ -613,6 +693,9 @@ pub struct SymbolMeta {
     pub scale_by: MultiplicityScale,
     #[serde(default)]
     pub lock: SymbolLock,
+    /// Semantic role (Design knob vs Condition vs Assumption vs Limit).
+    #[serde(default)]
+    pub role: SymbolRole,
     /// Optional optimization direction (`Minimize` | `Maximize`) guiding Pareto & Back-Solve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub optimize: Option<OptimizeDir>,
@@ -687,6 +770,9 @@ pub enum ViewKind {
         gate_card: Option<CardId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gate_line_index: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        gate_key: Option<String>,
     },
     Blueprint2D,
     CompareMatrix,
@@ -805,6 +891,9 @@ pub struct Case {
     /// Cards muted/suppressed in this Case (e.g. N-1 fault or phased deployment).
     #[serde(default)]
     pub muted_cards: Vec<CardId>,
+    /// Gates temporarily muted/lifted in this Case (`card_id -> [gate_key, ...]`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub muted_gates: BTreeMap<CardId, Vec<String>>,
     /// Per-card `active_count` overrides (e.g. `Reactor-Out`: 3 of 4 reactors active).
     #[serde(default)]
     pub active_counts: BTreeMap<CardId, f64>,

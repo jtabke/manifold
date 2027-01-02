@@ -22,6 +22,10 @@ tabSelections: { [key in string]: string },
  */
 mutedCards: Array<string>, 
 /**
+ * Gates temporarily muted/lifted in this Case (`card_id -> [gate_key, ...]`).
+ */
+mutedGates?: { [key in string]: Array<string> }, 
+/**
  * Per-card `active_count` overrides (e.g. `Reactor-Out`: 3 of 4 reactors active).
  */
 activeCounts: { [key in string]: number }, 

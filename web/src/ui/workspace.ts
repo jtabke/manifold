@@ -1,4 +1,4 @@
-import type { BoundVerifyResult, CalibrateResult, CalibrateTarget, Document, FeasibleMap2DResult, FeasibleMap3DResult, ParetoResult, TornadoResult } from "../engine/generated/index.ts";
+import type { BoundVerifyResult, CalibrateResult, CalibrateTarget, ConstraintAuditResult, DecisionReversal, Document, FeasibleMap2DResult, FeasibleMap3DResult, ParetoResult, TornadoResult } from "../engine/generated/index.ts";
 import { activeCaseStack, activeTabOf, convertValueToUnit, downloadBlob, el, escapeHtml, makeCase, parseAssignSym, uniqueCaseId, type AppState } from "../state.ts";
 import { clamp, fmtDisplayValUnit, fmtValUnit, LITERAL_SCRUB_RE, parseQtyText, parseScrubLiteral, patchAssignmentLine } from "../viewport/mathFormat.ts";
 import { playGameTone } from "../viewport/overlays.ts";
@@ -9,7 +9,7 @@ import type { HudController } from "./hud.ts";
 import { ICON_CLOSE, ICON_HELP, ICON_LOCK, ICON_SPLIT_H, ICON_SPLIT_V } from "./icons.ts";
 import { renderShelfBody } from "./shelf.ts";
 
-export type PaneView = "canvas" | "budget" | "shelf" | "knobs" | "map3d" | "map2d" | "pareto" | "tornado" | "stress" | "compare" | "calibrate";
+export type PaneView = "canvas" | "budget" | "shelf" | "knobs" | "map3d" | "map2d" | "pareto" | "tornado" | "stress" | "audit" | "compare" | "calibrate";
 export type WorkspacePreset = "canvas" | "trade" | "stress" | "review";
 export interface PaneNode {
   kind: "pane"; id: string; view: PaneView;
@@ -58,7 +58,7 @@ export function parseBenchCsv(text: string, doc: Document): CalibrateTarget[] | 
 const VIEW_LABELS: ReadonlyArray<[PaneView, string]> = [
   ["canvas", "Canvas"], ["budget", "Budget Sizing"], ["shelf", "Block Shelf"], ["knobs", "Knob Deck"],
   ["map2d", "2D Slice"], ["pareto", "Pareto"], ["map3d", "3D Volume"], ["tornado", "3σ Tornado"],
-  ["stress", "Stress Lab"], ["compare", "Compare"], ["calibrate", "Calibrate"],
+  ["stress", "Stress Lab"], ["audit", "Audit · Who Says?"], ["compare", "Compare"], ["calibrate", "Calibrate"],
 ];
 const VIEW_HELP: Record<PaneView, string> = {
   canvas: "Infinite spatial whiteboard. Sketch the problem with I (Pen, Shapes, Text), map subsystems, scrub faders, switch to All Concepts for side-by-side artboards, or split for independent Visual/Math cameras.",
@@ -70,6 +70,7 @@ const VIEW_HELP: Record<PaneView, string> = {
   pareto: "Goal-vs-Goal trade-off frontier. Glide across the curve or drag the scrubber to morph the workspace live, then click Stamp Case to freeze any trade-off.",
   tornado: "3σ variance sensitivity breakdown showing which uncertain (±) inputs drive the largest margin swing on your tightest requirement gate.",
   stress: "Adversarial fault-injection & formal proof console. Click Prove Bounds for guaranteed affine enclosures & JSON certificates, hover corners to preview damage, or click Harden to back-solve.",
+  audit: "Who Says? constraint & assumption audit. Inspect gate coverage, recommended questions, break-even decision reversals, and 1-click counterfactual gate relaxations.",
   compare: "Side-by-side matrix comparing gate margins and dynamic system rollups across all active Cases and contingencies. Click any Case header to switch.",
   calibrate: "Levenberg-Marquardt bench calibration. Add measured bench values or drop a CSV to fit unlocked model parameters and inspect residuals.",
 };
@@ -80,9 +81,9 @@ const mkSplit = (dir: "h" | "v", ratio: number, a: LayoutNode, b: LayoutNode): S
 
 const PRESETS: Record<WorkspacePreset, () => LayoutNode> = {
   canvas: () => mkPane("canvas"),
-  trade: () => mkSplit("h", 0.56, mkPane("canvas"), mkSplit("v", 0.48, mkPane("budget"), mkPane("pareto"))),
-  stress: () => mkSplit("h", 0.56, mkPane("canvas", { lensIdx: 1 }), mkSplit("v", 0.56, mkPane("stress"), mkPane("tornado"))),
-  review: () => mkSplit("v", 0.54, mkPane("canvas"), mkPane("compare")),
+  trade: () => mkSplit("h", 0.68, mkPane("canvas"), mkSplit("v", 0.44, mkPane("budget"), mkPane("pareto"))),
+  stress: () => mkSplit("h", 0.68, mkPane("canvas", { lensIdx: 1 }), mkSplit("v", 0.56, mkPane("stress"), mkPane("tornado"))),
+  review: () => mkSplit("v", 0.64, mkPane("canvas"), mkPane("compare")),
 };
 
 function countPanes(n: LayoutNode): number { return n.kind === "pane" ? 1 : countPanes(n.a) + countPanes(n.b); }
@@ -118,7 +119,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
   let lastSyncedSnap: AppState["snap"] | null = null;
   let cachedRev = -1, cachedCases = "";
   let map2dCache: FeasibleMap2DResult | null = null, map3dCache: FeasibleMap3DResult | null = null;
-  let paretoCache: ParetoResult | null = null, tornadoCache: TornadoResult | null = null, boundCache: BoundVerifyResult | null = null;
+  let paretoCache: ParetoResult | null = null, tornadoCache: TornadoResult | null = null, boundCache: BoundVerifyResult | null = null, auditCache: ConstraintAuditResult | null = null;
   let calTargets: CalibrateTarget[] = [], calResult: CalibrateResult | null = null;
   const paneMapCursors = new Map<string, { x: number; y: number }>();
 
@@ -143,11 +144,12 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     if (cmds.length) state.commit(cmds, label); else state.refresh();
   };
 
-  const ensureCaches = () => { const rev = state.engine.revision(), ck = (activeCaseStack(state) ?? []).join(","); if (rev === cachedRev && ck === cachedCases) return; cachedRev = rev; cachedCases = ck; map2dCache = null; map3dCache = null; paretoCache = null; tornadoCache = null; boundCache = null; };
+  const ensureCaches = () => { const rev = state.engine.revision(), ck = (activeCaseStack(state) ?? []).join(","); if (rev === cachedRev && ck === cachedCases) return; cachedRev = rev; cachedCases = ck; map2dCache = null; map3dCache = null; paretoCache = null; tornadoCache = null; boundCache = null; auditCache = null; };
   const getMap2D = (off = 0): FeasibleMap2DResult => { ensureCaches(); if (!map2dCache) map2dCache = state.engine.feasibleMap2D({ resolution: 21, caseIds: activeCaseStack(state) }); if (off <= 0 || map2dCache.availableKnobs.length < 3) return map2dCache; const ks = map2dCache.availableKnobs, kx = ks[off % ks.length], ky = ks[(off + 1) % ks.length]; return state.engine.feasibleMap2D({ xCardId: kx.cardId, xSymbol: kx.symbol, yCardId: ky.cardId, ySymbol: ky.symbol, resolution: 21, caseIds: activeCaseStack(state) }); };
   const getMap3D = (off = 0): FeasibleMap3DResult => { ensureCaches(); if (!map3dCache) map3dCache = state.engine.feasibleMap3D({ resolution: 9, caseIds: activeCaseStack(state) }); if (off <= 0 || map3dCache.availableKnobs.length < 4) return map3dCache; const ks = map3dCache.availableKnobs, kx = ks[off % ks.length], ky = ks[(off + 1) % ks.length], kz = ks[(off + 2) % ks.length]; return state.engine.feasibleMap3D({ xCardId: kx.cardId, xSymbol: kx.symbol, yCardId: ky.cardId, ySymbol: ky.symbol, zCardId: kz.cardId, zSymbol: kz.symbol, resolution: 9, caseIds: activeCaseStack(state) }); };
   const getPareto = (): ParetoResult => { ensureCaches(); return paretoCache ??= state.engine.paretoExplore(activeCaseStack(state)); };
   const getTornado = (): TornadoResult => { ensureCaches(); return tornadoCache ??= state.engine.varianceTornado({ caseIds: activeCaseStack(state) }); };
+  const getAudit = (): ConstraintAuditResult => { ensureCaches(); return auditCache ??= state.engine.auditConstraints({ caseIds: activeCaseStack(state) }); };
 
   function renderKnobsBody(body: HTMLElement): void {
     body.className = "ws-body ws-scroll"; body.innerHTML = "";
@@ -165,7 +167,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     if (goals.length) for (const g of goals) {
       const pill = el("button", "ws-goal-chip", `${g.dir === "maximize" ? "↑" : "↓"} ${g.sym}`);
       pill.title = "Click to flip direction · Shift+Click to clear";
-      pill.onclick = (e) => { const m = state.doc.cards[g.cardId]?.model?.symbols[g.sym] ?? { scaleBy: "none" as const, lock: "tunable" as const }; state.commit([{ op: "setSymbolMeta", cardId: g.cardId, symbol: g.sym, meta: { ...m, optimize: e.shiftKey ? null : g.dir === "minimize" ? "maximize" : "minimize" } }], `Update goal ${g.sym}`); };
+      pill.onclick = (e) => { const m = state.doc.cards[g.cardId]?.model?.symbols[g.sym] ?? { scaleBy: "none" as const, lock: "tunable" as const, role: "design" as const }; state.commit([{ op: "setSymbolMeta", cardId: g.cardId, symbol: g.sym, meta: { ...m, optimize: e.shiftKey ? null : g.dir === "minimize" ? "maximize" : "minimize" } }], `Update goal ${g.sym}`); };
       goalPills.appendChild(pill);
     } else goalPills.innerHTML = `<span class="ws-goal-hint">Tag ↓/↑ goals on any knob or output</span>`;
     const btnOpt = el("button", "hud-btn primary-btn", "Stamp Knee");
@@ -199,7 +201,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
         const top = el("div", "ws-knob-top");
         const optBtn = el("button", `ws-opt-btn${o.opt ? " active" : ""}`, o.opt === "minimize" ? "↓" : o.opt === "maximize" ? "↑" : "·");
         optBtn.title = `Tag ${o.sym} as trade-off goal (↓ Min / ↑ Max / none)`;
-        optBtn.onclick = () => { const m = state.doc.cards[o.cardId]?.model?.symbols[o.sym] ?? { scaleBy: "none" as const, lock: "tunable" as const }; const next = o.opt === null ? "minimize" : o.opt === "minimize" ? "maximize" : null; state.commit([{ op: "setSymbolMeta", cardId: o.cardId, symbol: o.sym, meta: { ...m, optimize: next } }], `Set ${o.sym} goal → ${next ?? "none"}`); };
+        optBtn.onclick = () => { const m = state.doc.cards[o.cardId]?.model?.symbols[o.sym] ?? { scaleBy: "none" as const, lock: "tunable" as const, role: "design" as const }; const next = o.opt === null ? "minimize" : o.opt === "minimize" ? "maximize" : null; state.commit([{ op: "setSymbolMeta", cardId: o.cardId, symbol: o.sym, meta: { ...m, optimize: next } }], `Set ${o.sym} goal → ${next ?? "none"}`); };
         top.append(el("code", "ws-knob-sym", o.sym), el("span", "ws-knob-val", o.fmt), optBtn);
         oGrp.appendChild(top);
       }
@@ -300,6 +302,65 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
       btn.onclick = () => { const id = uniqueCaseId(state.doc, "stress"); state.commit([{ op: "upsertCase", case: { ...makeCase(id, `Stress: ${s.label}`, s.overrides), activeCounts: s.activeCounts, mutedCards: s.mutedCards } }, { op: "setActiveCases", caseIds: [id] }], `Adopt stress corner: ${s.label}`); state.showToast(`Adopted Case: Stress: ${s.label}`); };
       body.appendChild(btn);
     }
+  }
+
+  function renderAuditBody(body: HTMLElement): void {
+    body.className = "ws-body ws-scroll"; body.innerHTML = "";
+    const audit = getAudit(), cov = audit.coverage;
+    const covPill = (lbl: string, val: string, cls = "") => `<div class="ws-budget-pill${cls ? ` ${cls}` : ""}"><span>${lbl}</span><b>${val}</b></div>`;
+    const strip = el("div", "ws-budget-strip");
+    strip.innerHTML = covPill("Enforced", `${cov.passingEnforcedGates}/${cov.enforcedGates}`, cov.passingEnforcedGates < cov.enforcedGates ? "fail" : cov.enforcedGates > 0 ? "pass" : "") + covPill("Ungrounded", String(cov.ungroundedHardGates), cov.ungroundedHardGates > 0 ? "warn" : "") + covPill("Muted", String(cov.mutedGates), cov.mutedGates > 0 ? "warn" : "") + covPill("Stale", String(cov.staleProvenanceLinks), cov.staleProvenanceLinks > 0 ? "warn" : "");
+    body.appendChild(strip);
+
+    const draftFromActive = (id: string, name: string) => { const cur = state.getOverlayCase(); return cur ? { ...JSON.parse(JSON.stringify(cur)), id, name, status: "draft" as const } : makeCase(id, name); };
+    const breakEvenOverride = (r: DecisionReversal): string | null => {
+      const cur = state.getOverlayCase(), ov = cur?.overrides[`${r.cardId}.${r.symbol}`] ?? cur?.overrides[r.symbol];
+      const lit = activeTabOf(state.doc.cards[r.cardId], state.snap.cards[r.cardId])?.lines.map(parseScrubLiteral).find((l) => l?.sym === r.symbol);
+      const base = ov ? parseQtyText(ov) : lit ? { num: lit.num, unit: lit.unit } : null;
+      if (!base) return null;
+      return fmtValUnit(base.num * (1 + ((r.direction === "-" ? -1 : 1) * (r.breakEvenErrorPct + 0.5)) / 100), base.unit, 5);
+    };
+    const addAuditRow = (grp: HTMLElement, topHtml: string, descTxt: string, tip: string, cardId: string, actLabel: string, onAct: () => void) => {
+      const row = el("div", "audit-row"), top = el("div", "audit-top"), desc = el("div", "pareto-desc", descTxt), acts = el("div", "audit-acts");
+      top.innerHTML = topHtml; desc.title = tip;
+      const bJump = el("button", "ws-head-btn", "Jump"), bAct = el("button", "ws-head-btn", actLabel);
+      bJump.onclick = () => state.selectCard(cardId, true); bAct.onclick = onAct;
+      acts.append(bJump, bAct); row.append(top, desc, acts); grp.appendChild(row);
+    };
+
+    if (audit.recommendedQuestions.length) {
+      const grp = el("div", "ws-knob-group"); grp.appendChild(el("div", "ws-knob-hdr", "Recommended Questions"));
+      for (const q of audit.recommendedQuestions) { const row = el("div", "audit-q"); row.innerHTML = `<span class="ctx-icon">${ICON_HELP}</span><span>${escapeHtml(q)}</span>`; grp.appendChild(row); }
+      body.appendChild(grp);
+    }
+    if (audit.decisionReversals.length) {
+      const grp = el("div", "ws-knob-group"); grp.appendChild(el("div", "ws-knob-hdr", `Decision Reversals (${audit.decisionReversals.length})`));
+      for (const r of audit.decisionReversals) {
+        const gBadge = r.grounding !== "verified" ? `<span class="audit-badge warn">${escapeHtml(r.grounding.toUpperCase())}</span>` : "";
+        addAuditRow(grp, `<code class="ws-knob-sym">${escapeHtml(r.symbol)}</code><span class="audit-card-sub">${escapeHtml(r.cardName)}</span>${gBadge}<span class="pareto-gates ${r.breakEvenErrorPct <= 15 ? "fail" : ""}">${escapeHtml(r.direction)}${r.breakEvenErrorPct.toFixed(1)}%</span>`, `Flips: ${r.flipsWhat}`, r.summary, r.cardId, "Test Corner", () => {
+          const rhs = breakEvenOverride(r); if (!rhs) { state.showToast(`Cannot perturb ${r.symbol}`); return; }
+          const id = uniqueCaseId(state.doc, "corner"), k = draftFromActive(id, `Corner: ${r.symbol} ${r.direction}${r.breakEvenErrorPct.toFixed(0)}%`);
+          k.overrides[`${r.cardId}.${r.symbol}`] = rhs;
+          state.commit([{ op: "upsertCase", case: k }, { op: "setActiveCases", caseIds: [id] }], `Test corner ${r.symbol}`);
+          state.selectCard(r.cardId, true); state.showToast(`Draft Case: ${r.symbol} = ${rhs}`);
+        });
+      }
+      body.appendChild(grp);
+    }
+    if (audit.gateRelaxations.length) {
+      const grp = el("div", "ws-knob-group"); grp.appendChild(el("div", "ws-knob-hdr", `Gate Relaxations (${audit.gateRelaxations.length})`));
+      for (const g of audit.gateRelaxations) {
+        const badge = g.soleBlocker ? `<span class="audit-badge warn">SOLE BLOCKER</span>` : g.mutingUnlocksFeasibility ? `<span class="audit-badge">UNLOCKS</span>` : "";
+        addAuditRow(grp, `<code class="ws-knob-sym">${escapeHtml(g.raw)}</code><span class="audit-card-sub">${escapeHtml(g.cardName)}</span>${badge}<span class="pareto-gates ${g.pass ? "pass" : "fail"}">${g.marginPct >= 0 ? "+" : ""}${Math.round(g.marginPct)}%</span>`, g.summary, g.summary, g.cardId, "Lift as Case", () => {
+          const id = uniqueCaseId(state.doc, "lift"), k = draftFromActive(id, `Lift: ${g.cardName.slice(0, 14)}`);
+          k.mutedGates = { ...(k.mutedGates ?? {}), [g.cardId]: Array.from(new Set([...(k.mutedGates?.[g.cardId] ?? []), g.gateKey])) };
+          state.commit([{ op: "upsertCase", case: k }, { op: "setActiveCases", caseIds: [id] }], `Lift gate ${g.raw}`);
+          state.showToast(`Draft Case lifted gate: ${g.raw}`);
+        });
+      }
+      body.appendChild(grp);
+    }
+    if (!audit.recommendedQuestions.length && !audit.decisionReversals.length && !audit.gateRelaxations.length) body.appendChild(el("div", "explore-empty", "No decision reversals or binding gate relaxations detected."));
   }
 
   function discoverBudgetMetrics(): Array<[string, { count: number; rollup: boolean; unit: string }]> {
@@ -524,6 +585,8 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
 
     const mid = el("div", "ws-head-mid");
     if (node.view === "map3d" || node.view === "map2d" || node.view === "budget") { const bAx = el("button", "ws-head-btn", node.view === "budget" ? "Metric ↻" : "Axes ↻"); bAx.onclick = () => { node.axisOffset = (node.axisOffset ?? 0) + 1; playGameTone("tick"); rebuild(); }; mid.appendChild(bAx); }
+    if (node.view === "pareto" || node.view === "map2d" || node.view === "map3d" || node.view === "stress") { const bAud = el("button", "ws-head-btn", "Audit"); bAud.title = "Open Who Says? Constraint & Assumption Audit"; bAud.onclick = () => { node.view = "audit"; rebuild(); }; mid.appendChild(bAud); }
+    else if (node.view === "audit") { const bStr = el("button", "ws-head-btn", "Stress"); bStr.onclick = () => { node.view = "stress"; rebuild(); }; mid.appendChild(bStr); }
     else if (node.view === "canvas" && primaryCanvasMounted) {
       const bMode = el("button", "ws-head-btn", node.visualMode === false ? "Math" : "Visual"), bLens = el("button", "ws-head-btn", (node.lensIdx ?? 0) === 1 ? "Margin" : "Clean");
       bMode.onclick = () => { node.visualMode = node.visualMode === false; bMode.textContent = node.visualMode ? "Visual" : "Math"; state.scheduleDraw(); };
@@ -559,6 +622,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     else if (node.view === "shelf") renderShelfBody(body, state, hud);
     else if (node.view === "knobs") renderKnobsBody(body);
     else if (node.view === "stress") renderStressBody(body);
+    else if (node.view === "audit") renderAuditBody(body);
     else if (node.view === "compare") renderCompareBody(body);
     else if (node.view === "calibrate") renderCalibrateBody(body);
     else mountVisualCanvasPane(body, node);
@@ -614,7 +678,7 @@ export function initWorkspace(state: AppState, hud: HudController): WorkspaceCon
     calResult = autoFit && calTargets.length ? state.engine.calibrate({ targets: calTargets, caseIds: activeCaseStack(state) }) : null;
     ctrl.openView("calibrate");
   };
-  state.onResetWorkspace = () => { calTargets = []; calResult = null; boundCache = null; };
+  state.onResetWorkspace = () => { calTargets = []; calResult = null; boundCache = null; auditCache = null; };
   rebuild();
   return ctrl;
 }

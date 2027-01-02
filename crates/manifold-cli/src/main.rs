@@ -66,6 +66,9 @@ enum Commands {
         /// Run outward-rounded affine bound verification across `±` uncertainty envelopes (exits 1 unless all gates are Proven).
         #[arg(long)]
         prove_bounds: bool,
+        /// Run Constraint & Assumption Audit (load-bearing guesses, relaxation counterfactuals, decision reversals).
+        #[arg(long)]
+        audit: bool,
         /// Optional output path to write a self-contained Lean 4 proof certificate (requires `--prove-bounds`).
         #[arg(long)]
         emit_lean: Option<PathBuf>,
@@ -635,6 +638,7 @@ async fn main() {
             allow_stale,
             json,
             prove_bounds,
+            audit,
             emit_lean,
             plugins,
         } => {
@@ -664,6 +668,51 @@ async fn main() {
                     }
                     if res.overall_status != manifold_protocol::BoundStatus::Proven {
                         std::process::exit(1);
+                    }
+                    return Ok(());
+                }
+                if audit {
+                    let normalized = normalize_case_args(&case);
+                    let case_slice = if normalized.is_empty() {
+                        None
+                    } else {
+                        Some(normalized.as_slice())
+                    };
+                    let mut plugin_cache = PluginResultStore::new();
+                    evaluate_workspace_plugins_for_cases(
+                        eng.document(),
+                        case_slice,
+                        true,
+                        &reg,
+                        &mut plugin_cache,
+                    )?;
+                    let res = manifold_eval::audit_constraints_with_plugins(
+                        eng.document(),
+                        case_slice,
+                        None,
+                        &plugin_cache,
+                    );
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&res).map_err(|e| e.to_string())?
+                        );
+                    } else {
+                        println!(
+                            "manifold audit: {} ({}/{} enforced gates, {} ungrounded hard, {} muted, {} stale)",
+                            eng.document().id,
+                            res.coverage.passing_enforced_gates,
+                            res.coverage.enforced_gates,
+                            res.coverage.ungrounded_hard_gates,
+                            res.coverage.muted_gates,
+                            res.coverage.stale_provenance_links
+                        );
+                        for q in &res.recommended_questions {
+                            println!("  ? {q}");
+                        }
+                        for dr in res.decision_reversals.iter().take(5) {
+                            println!("  ~ {}", dr.summary);
+                        }
                     }
                     return Ok(());
                 }
@@ -1127,6 +1176,7 @@ mod tests {
                         }],
                         active_tab: "default".into(),
                         symbols: BTreeMap::new(),
+                        gates: BTreeMap::new(),
                         iterative: false,
                     }),
                     data: None,
@@ -1214,6 +1264,7 @@ mod tests {
                         }],
                         active_tab: "default".into(),
                         symbols: BTreeMap::new(),
+                        gates: BTreeMap::new(),
                         iterative: false,
                     }),
                     data: None,
@@ -1395,6 +1446,7 @@ mod tests {
                             }],
                             active_tab: "fea".into(),
                             symbols: BTreeMap::new(),
+                            gates: BTreeMap::new(),
                             iterative: false,
                         }),
                         data: None,
@@ -1581,6 +1633,7 @@ mod tests {
                         }],
                         active_tab: "default".into(),
                         symbols: BTreeMap::new(),
+                        gates: BTreeMap::new(),
                         iterative: false,
                     }),
                     data: None,
@@ -1635,6 +1688,7 @@ mod tests {
                 bus_op: None,
                 scale_by: MultiplicityScale::InstalledCount,
                 lock: SymbolLock::Sacred,
+                role: manifold_protocol::SymbolRole::Design,
                 optimize: None,
                 provenance: None,
             },
@@ -1680,6 +1734,7 @@ mod tests {
                             }],
                             active_tab: "default".into(),
                             symbols: syms_a,
+                            gates: BTreeMap::new(),
                             iterative: false,
                         }),
                         data: None,
@@ -1697,6 +1752,7 @@ mod tests {
                         overrides: BTreeMap::from([("c1.P".into(), "300 W".into())]),
                         tab_selections: BTreeMap::new(),
                         muted_cards: vec![],
+                        muted_gates: BTreeMap::new(),
                         active_counts: BTreeMap::new(),
                         added_cards: vec![],
                         added_links: vec![],
@@ -1776,6 +1832,7 @@ mod tests {
                         }],
                         active_tab: "default".into(),
                         symbols: BTreeMap::new(),
+                        gates: BTreeMap::new(),
                         iterative: false,
                     }),
                     data: None,
@@ -1846,6 +1903,7 @@ mod tests {
                 bus_op: None,
                 scale_by: MultiplicityScale::InstalledCount,
                 lock: SymbolLock::Sacred,
+                role: manifold_protocol::SymbolRole::Design,
                 optimize: None,
                 provenance: None,
             },
@@ -1891,6 +1949,7 @@ mod tests {
                             }],
                             active_tab: "default".into(),
                             symbols: syms,
+                            gates: BTreeMap::new(),
                             iterative: false,
                         }),
                         data: None,
@@ -1931,6 +1990,7 @@ mod tests {
                             }],
                             active_tab: "default".into(),
                             symbols: BTreeMap::new(),
+                            gates: BTreeMap::new(),
                             iterative: false,
                         }),
                         data: None,
@@ -1967,6 +2027,7 @@ mod tests {
                         overrides: BTreeMap::from([("c1.P_out".into(), "85 W".into())]),
                         tab_selections: BTreeMap::new(),
                         muted_cards: vec![],
+                        muted_gates: BTreeMap::new(),
                         active_counts: BTreeMap::new(),
                         added_cards: vec![],
                         added_links: vec![],
@@ -2117,6 +2178,7 @@ mod tests {
                 }],
                 active_tab: "default".into(),
                 symbols: BTreeMap::new(),
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,
@@ -2261,6 +2323,7 @@ mod tests {
                         overrides: BTreeMap::from([("c1.val".into(), "60 W".into())]),
                         tab_selections: BTreeMap::new(),
                         muted_cards: vec![],
+                        muted_gates: BTreeMap::new(),
                         active_counts: BTreeMap::new(),
                         added_cards: vec![],
                         added_links: vec![],
@@ -2276,6 +2339,7 @@ mod tests {
                         overrides: BTreeMap::from([("c1.val".into(), "125 W".into())]),
                         tab_selections: BTreeMap::new(),
                         muted_cards: vec![],
+                        muted_gates: BTreeMap::new(),
                         active_counts: BTreeMap::new(),
                         added_cards: vec![],
                         added_links: vec![],
@@ -2356,6 +2420,7 @@ mod tests {
                         }],
                         active_tab: "fea".into(),
                         symbols: BTreeMap::new(),
+                        gates: BTreeMap::new(),
                         iterative: false,
                     }),
                     data: None,

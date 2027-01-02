@@ -13,19 +13,19 @@ import {
   type ShadingLens, type ThemeId,
 } from "./viewport/renderer.ts";
 import { applyTheme, loadSavedThemeId } from "./viewport/theme.ts";
-import { drawMap2DCanvas } from "./viewport/viewCards.ts";
+import { drawMap2DCanvas, type MapWallPill } from "./viewport/viewCards.ts";
 
 export { ASSIGN_SYM_RE, parseAssignSym };
 export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 export const ERR_LINK_STATUS = new Set(["error", "cycle", "unit-mismatch", "missing-source"]);
 const AFFINE_TEMP_RE = /^(?:°|deg)[CF]$/;
 
-export interface CachedViewMap { key: string; res: FeasibleMap2DResult; offscreen: HTMLCanvasElement; }
+export interface CachedViewMap { key: string; res: FeasibleMap2DResult; offscreen: HTMLCanvasElement; pills?: MapWallPill[]; }
 export interface CachedViewMap3D { key: string; res: FeasibleMap3DResult; }
 export interface CachedViewPareto { key: string; res: ParetoResult; }
 export interface CachedViewTornado { key: string; res: TornadoResult; }
 export const DEFAULT_PLANES: [PlaneState, PlaneState, PlaneState] = [{ visible: true, opacity: 1 }, { visible: true, opacity: 1 }, { visible: true, opacity: 1 }];
-export const LENSES: ShadingLens[] = ["schematic", "margin"];
+export const LENSES: ShadingLens[] = ["schematic", "margin", "provenance"];
 export type ToolMode = "select" | "card" | "link" | "ink" | "pan";
 export type InkTool = "pen" | "line" | "rect" | "circle" | "text" | "eraser";
 export interface DraftInkState {
@@ -108,6 +108,9 @@ export interface AppState {
   cropCardId: string | null; cropDragRect: Rect | null; marquee: Rect | null; draftLink: DraftLinkState | null;
   grabAxis: GrabAxisState | null; alignGuides: AlignGuides | null; pieMenu: PieMenuState | null;
   probe: ProbeHudState | null; scrubLabel: string | null; lastMouseScreen: { x: number; y: number };
+  liftedGate?: { cardId: string; gateKey: string; raw: string } | null;
+  liftedBaseSnap?: EvaluatedSnapshot | null;
+  hoveredMapWall?: { cardId: string; gateIndex: number } | null; hoveredGateRow?: { cardId: string; lineIndex: number } | null;
   isDragging: boolean; daemonBridge: DaemonBridge | null;
   onCloseExplore: (() => void) | null; onResetWorkspace: (() => void) | null;
   refresh: (caseOverride?: string[]) => void; scheduleDraw: () => void;
@@ -536,14 +539,15 @@ export function createAppState(
         if (vk.kind === "feasibleMap2D") {
           activeIds.add(card.id);
           const w = Math.max(80, Math.round(card.bounds.width - 12)), h = Math.max(60, Math.round(computeCardHeight(card, state.snap.cards[card.id], state.cardPlots.has(card.id)) - 42));
-          const key = `${rev}:${caseKey}:${state.theme}:${vk.xCard}:${vk.xSymbol}:${vk.yCard}:${vk.ySymbol}:${w}x${h}`;
+          const lg = state.liftedGate, key = `${rev}:${caseKey}:${state.theme}:${vk.xCard}:${vk.xSymbol}:${vk.yCard}:${vk.ySymbol}:${w}x${h}:${lg ? `${lg.cardId}.${lg.gateKey}` : ""}`;
           if (state.viewMapCache.get(card.id)?.key === key) continue;
-          const res = state.engine.feasibleMap2D({ xCardId: vk.xCard || undefined, xSymbol: vk.xSymbol || undefined, yCardId: vk.yCard || undefined, ySymbol: vk.ySymbol || undefined, resolution: 21, caseIds: caseStack });
+          const res = state.engine.feasibleMap2D({ xCardId: vk.xCard || undefined, xSymbol: vk.xSymbol || undefined, yCardId: vk.yCard || undefined, ySymbol: vk.ySymbol || undefined, resolution: 21, caseIds: caseStack, mutedGates: lg ? { [lg.cardId]: [lg.gateKey] } : undefined });
           const offscreen = state.viewMapCache.get(card.id)?.offscreen ?? document.createElement("canvas");
           offscreen.width = Math.round(w * dpr); offscreen.height = Math.round(h * dpr);
           const offCtx = offscreen.getContext("2d");
-          if (offCtx) { offCtx.setTransform(dpr, 0, 0, dpr, 0, 0); drawMap2DCanvas(offCtx, w, h, res, { doc: state.doc, snap: state.snap, theme: state.theme, showCrosshair: false }); }
-          state.viewMapCache.set(card.id, { key, res, offscreen });
+          if (offCtx) offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          const pills = offCtx ? drawMap2DCanvas(offCtx, w, h, res, { doc: state.doc, snap: state.snap, theme: state.theme, showCrosshair: false }) : [];
+          state.viewMapCache.set(card.id, { key, res, offscreen, pills });
         } else if (vk.kind === "feasibleMap3D") {
           active3d.add(card.id);
           const key = `${rev}:${caseKey}:${vk.xCard}:${vk.xSymbol}:${vk.yCard}:${vk.ySymbol}:${vk.zCard}:${vk.zSymbol}`;

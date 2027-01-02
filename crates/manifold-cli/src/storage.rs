@@ -229,6 +229,7 @@ mod tests {
                         }],
                         active_tab: "default".into(),
                         symbols: BTreeMap::new(),
+                        gates: BTreeMap::new(),
                         iterative: false,
                     }),
                     data: None,

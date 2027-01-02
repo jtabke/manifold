@@ -139,6 +139,7 @@
         ],
         "activeTab": "vsa-15",
         "symbols": {
+          "sun_frac": { "role": "condition" },
           "P_out": {
             "unit": "kW",
             "scaleBy": "none",
@@ -203,11 +204,22 @@
               "P_avail = P_bus * eta_bus",
               "Q_reject = 0.35 * P_bus",
               "P_net = P_avail - P_load",
-              "P_avail >= P_load"
+              "P_avail >= P_load",
+              "P_net >= 2 kW"
             ]
           }
         ],
         "activeTab": "bus-v1",
+        "gates": {
+          "P_avail>=": {
+            "tier": "hard",
+            "provenance": { "kind": "cited", "reference": "Conservation of energy · steady-state bus balance without storage or load shedding" }
+          },
+          "P_net>=": {
+            "tier": "target",
+            "provenance": { "kind": "target", "owner": "Power systems team" }
+          }
+        },
         "symbols": {
           "P_bus": {
             "unit": "kW",
@@ -220,6 +232,7 @@
             "lock": "sacred"
           },
           "P_load": {
+            "role": "condition",
             "unit": "kW",
             "scaleBy": "none",
             "lock": "tunable"
@@ -320,7 +333,11 @@
           }
         ],
         "activeTab": "rad-v1",
+        "gates": {
+          "A_rad<=": { "tier": "hard" }
+        },
         "symbols": {
+          "T_sink": { "unit": "K", "role": "condition" },
           "Q_reject": {
             "unit": "kW",
             "scaleBy": "none",

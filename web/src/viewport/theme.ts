@@ -159,3 +159,23 @@ export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w
   ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ctx.lineTo(x + r, y + h);
   ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
 }
+export function gradeDash(grade: "wall" | "target" | "guess"): number[] {
+  return grade === "wall" ? [] : grade === "target" ? [8, 2, 2, 2] : [1, 2.5];
+}
+export function drawGateGradeTick(ctx: CanvasRenderingContext2D, x: number, y: number, grade: "wall" | "target" | "guess", t: ThemePalette): void {
+  const rx = Math.round(x);
+  ctx.save();
+  if (grade === "wall") {
+    ctx.fillStyle = t.ink; ctx.fillRect(rx - 0.5, y - 2.5, 2, 9.5);
+    ctx.strokeStyle = t.inkMuted; ctx.lineWidth = 1; ctx.beginPath();
+    for (let k = 0; k < 3; k++) { const hy = y - 1.5 + k * 3; ctx.moveTo(rx - 0.5, hy); ctx.lineTo(rx - 3.5, hy + 2.5); }
+    ctx.stroke();
+  } else if (grade === "target") {
+    ctx.strokeStyle = t.inkMuted; ctx.lineWidth = 1.2; ctx.setLineDash([3, 1.5, 1, 1.5]);
+    ctx.beginPath(); ctx.moveTo(rx + 0.5, y - 2.5); ctx.lineTo(rx + 0.5, y + 7); ctx.stroke();
+  } else {
+    ctx.strokeStyle = t.inkMuted; ctx.globalAlpha = 0.6; ctx.lineWidth = 1; ctx.setLineDash([1, 2]);
+    ctx.beginPath(); ctx.moveTo(rx + 0.5, y - 2); ctx.lineTo(rx + 0.5, y + 6.5); ctx.stroke();
+  }
+  ctx.restore();
+}

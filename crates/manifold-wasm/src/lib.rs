@@ -39,6 +39,7 @@ struct CaseOverlayPreview {
     overrides: BTreeMap<String, String>,
     tab_selections: BTreeMap<String, String>,
     muted_cards: Vec<String>,
+    muted_gates: BTreeMap<String, Vec<String>>,
     active_counts: BTreeMap<String, f64>,
 }
 
@@ -56,6 +57,14 @@ struct FeasibleMap2DOptions {
     y_max: Option<f64>,
     y_unit: Option<String>,
     resolution: Option<usize>,
+    case_ids: Option<Vec<CaseId>>,
+    muted_gates: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct AuditConstraintsOptions {
+    relax_pct: Option<f64>,
     case_ids: Option<Vec<CaseId>>,
 }
 
@@ -1216,7 +1225,24 @@ impl WasmEngine {
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// Evaluates any candidate `Case` overlay (Pareto, 2D Map, Back-Solve, Stress Test)
+    #[wasm_bindgen(js_name = auditConstraintsJson)]
+    pub fn audit_constraints_json(&self, options_json: Option<String>) -> Result<String, JsValue> {
+        let opts: AuditConstraintsOptions = match options_json {
+            Some(s) if !s.trim().is_empty() => {
+                serde_json::from_str(&s).map_err(|e| JsValue::from_str(&e.to_string()))?
+            }
+            _ => AuditConstraintsOptions::default(),
+        };
+        let res = manifold_eval::audit_constraints_with_plugins(
+            self.graph.document(),
+            opts.case_ids.as_deref(),
+            opts.relax_pct,
+            &self.plugins,
+        );
+        serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Evaluates any candidate `Case` overlay (Pareto, 2D Map, Back-Solve, Stress Test, or Alt+Hold Gate Lift)
     /// transiently without mutating the document or Undo stack.
     #[wasm_bindgen(js_name = previewCaseOverlayJson)]
     pub fn preview_case_overlay_json(&self, overlay_json: &str) -> Result<String, JsValue> {
@@ -1233,6 +1259,7 @@ impl WasmEngine {
             overrides: cand.overrides,
             tab_selections: cand.tab_selections,
             muted_cards: cand.muted_cards,
+            muted_gates: cand.muted_gates,
             active_counts: cand.active_counts,
             added_cards: Vec::new(),
             added_links: Vec::new(),
@@ -1528,6 +1555,43 @@ impl WasmEngine {
             None => None,
         };
 
+        if !opts.muted_gates.is_empty() {
+            let mut temp_doc = self.graph.document().clone();
+            let probe_id = "__lift_preview__".to_string();
+            temp_doc.cases.push(Case {
+                id: probe_id.clone(),
+                name: "Lifted Wall Preview".to_string(),
+                status: CaseStatus::Draft,
+                author: None,
+                kind: CaseKind::Overlay,
+                overrides: BTreeMap::new(),
+                tab_selections: BTreeMap::new(),
+                muted_cards: Vec::new(),
+                muted_gates: opts.muted_gates,
+                active_counts: BTreeMap::new(),
+                added_cards: Vec::new(),
+                added_links: Vec::new(),
+            });
+            let mut cases = opts
+                .case_ids
+                .unwrap_or_else(|| temp_doc.active_cases.clone());
+            cases.push(probe_id);
+            return Ok(manifold_eval::feasible_map_2d_with_plugins(
+                &temp_doc,
+                opts.x_card_id.as_deref(),
+                opts.x_symbol.as_deref(),
+                x_min,
+                x_max,
+                opts.y_card_id.as_deref(),
+                opts.y_symbol.as_deref(),
+                y_min,
+                y_max,
+                opts.resolution,
+                Some(&cases),
+                &self.plugins,
+            ));
+        }
+
         Ok(manifold_eval::feasible_map_2d_with_plugins(
             self.graph.document(),
             opts.x_card_id.as_deref(),
@@ -1742,6 +1806,7 @@ mod tests {
                 }],
                 active_tab: "main".to_string(),
                 symbols,
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,
@@ -1881,6 +1946,7 @@ mod tests {
                             )]),
                             tab_selections: BTreeMap::new(),
                             muted_cards: Vec::new(),
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: Vec::new(),
                             added_links: Vec::new(),
@@ -2040,6 +2106,7 @@ mod tests {
                 y_unit: Some("kW".to_string()),
                 resolution: Some(5),
                 case_ids: None,
+                muted_gates: BTreeMap::new(),
             })
             .expect("feasible_map_2d in kW");
         assert_eq!(map.resolution, 5);
@@ -2132,6 +2199,7 @@ mod tests {
                             overrides: BTreeMap::from([("pwr.P_in".to_string(), "50 W".to_string())]),
                             tab_selections: BTreeMap::new(),
                             muted_cards: Vec::new(),
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: Vec::new(),
                             added_links: Vec::new(),
@@ -2160,6 +2228,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: Vec::new(),
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: Vec::new(),
                             added_links: Vec::new(),
@@ -2287,6 +2356,7 @@ mod tests {
                             )]),
                             tab_selections: BTreeMap::new(),
                             muted_cards: Vec::new(),
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: Vec::new(),
                             added_links: Vec::new(),
@@ -2305,6 +2375,7 @@ mod tests {
                             )]),
                             tab_selections: BTreeMap::new(),
                             muted_cards: Vec::new(),
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: Vec::new(),
                             added_links: Vec::new(),

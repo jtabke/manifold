@@ -7,6 +7,7 @@
 //! - Quantized `PluginResultStore` (`CardStatus::PendingPlugin`)
 //! - Pre-binned Canvas2D telemetry (`slack_ratio`, `fail_prob`, `sparkline`)
 
+pub mod audit;
 pub mod bound;
 pub mod explore;
 pub(crate) mod sketch;
@@ -20,11 +21,13 @@ use manifold_math::{
     solve_lines_draw, BinaryOp, Expr, Relation,
 };
 use manifold_protocol::{
-    ArtifactRef, Card, CardEval, CardId, CardStatus, CardTelemetry, Case, CaseId, CaseKind,
-    Command, CommandBatch, CompareCell, CompareColumn, CompareMatrix, CompareRow, CompareRowKind,
-    Document, EvaluatedSnapshot, GateDelta, GateEval, IssueSeverity, Link, LinkAnchor, LinkEval,
-    LinkKind, LinkStatus, MultiplicityScale, PluginEvalResponse, Proposal, ProposalDiff,
-    RollupKind, SemanticChange, StaleLink, SymbolEval, SymbolLock, Tab, TabFidelity,
+    compute_tab_gate_keys, gate_key_symbol, ArtifactRef, BottleneckGate, Card, CardEval, CardId,
+    CardStatus, CardTelemetry, Case, CaseId, CaseKind, Command, CommandBatch, CompareCell,
+    CompareColumn, CompareMatrix, CompareRow, CompareRowKind, Document, EvaluatedSnapshot,
+    GateDelta, GateEval, GateTier, GateVisualGrade, GroundingStatus, IssueSeverity, Link,
+    LinkAnchor, LinkEval, LinkKind, LinkStatus, LoadBearingItem, LoadBearingKind, ModelLayer,
+    MultiplicityScale, PluginEvalResponse, Proposal, ProposalDiff, Provenance, RollupKind,
+    SemanticChange, StaleLink, SymbolEval, SymbolLock, SymbolRole, Tab, TabFidelity,
     ValidationIssue, Value,
 };
 use manifold_units::{
@@ -32,6 +35,7 @@ use manifold_units::{
 };
 use sha2::{Digest, Sha256};
 
+pub use audit::{audit_constraints, audit_constraints_with_plugins};
 pub use bound::{emit_lean_certificate, verify_bounds};
 pub use explore::{
     adversarial_stress, adversarial_stress_with_plugins, back_solve, back_solve_with_plugins,
@@ -531,15 +535,15 @@ pub fn prepare_edit_with_plugins(
                 link_id: None,
             });
         }
-        // Surface material tight-margin regression on passing gates (keeping protocol unchanged)
+        // Surface material tight-margin regression and epistemic guardrails on gates
         if let Some(c_before) = before.cards.get(cid) {
             for g_after in &c.gates {
+                let prev_gate = c_before.gates.iter().find(|gb| {
+                    (!g_after.gate_key.is_empty() && gb.gate_key == g_after.gate_key)
+                        || gb.raw == g_after.raw
+                });
                 if let (true, Some(after_m)) = (g_after.pass, g_after.margin_pct) {
-                    if let Some(before_m) = c_before
-                        .gates
-                        .iter()
-                        .find(|gb| gb.raw == g_after.raw && gb.pass)
-                        .and_then(|gb| gb.margin_pct)
+                    if let Some(before_m) = prev_gate.filter(|gb| gb.pass).and_then(|gb| gb.margin_pct)
                     {
                         if after_m < 5.0 && (before_m - after_m) > 1.0 {
                             issues.push(ValidationIssue {
@@ -548,6 +552,80 @@ pub fn prepare_edit_with_plugins(
                                 message: format!(
                                     "Gate '{}' margin tightened from {:.1}% to {:.1}%.",
                                     g_after.raw, before_m, after_m
+                                ),
+                                card_id: Some(cid.clone()),
+                                link_id: None,
+                            });
+                        }
+                    }
+                }
+                // Guardrail 1: proposal introduces or tightens an ungrounded Hard gate
+                if is_gate_enforced(g_after.tier, g_after.muted)
+                    && g_after.grounding == GroundingStatus::Ungrounded
+                {
+                    let is_new_or_tightened = match prev_gate {
+                        None => true,
+                        Some(gb) => g_after
+                            .margin_pct
+                            .zip(gb.margin_pct)
+                            .is_some_and(|(am, bm)| (bm - am) > 0.5),
+                    };
+                    if is_new_or_tightened {
+                        issues.push(ValidationIssue {
+                            severity: IssueSeverity::Warning,
+                            code: "ungrounded_hard_gate".to_string(),
+                            message: format!(
+                                "Hard gate '{}' has no provenance or citation; verify before sizing around it.",
+                                g_after.raw
+                            ),
+                            card_id: Some(cid.clone()),
+                            link_id: None,
+                        });
+                    }
+                }
+                // Guardrail 2: proposal mutes or demotes a Verified Hard gate
+                if let Some(gb) = prev_gate {
+                    if gb.tier == GateTier::Hard
+                        && !gb.muted
+                        && gb.grounding == GroundingStatus::Verified
+                        && (g_after.muted || g_after.tier != GateTier::Hard)
+                    {
+                        issues.push(ValidationIssue {
+                            severity: IssueSeverity::Warning,
+                            code: "verified_gate_muted".to_string(),
+                            message: format!(
+                                "Verified Hard gate '{}' was muted or demoted; confirm human authority before applying.",
+                                g_after.raw
+                            ),
+                            card_id: Some(cid.clone()),
+                            link_id: None,
+                        });
+                    }
+                }
+            }
+        }
+        // Guardrail 3: proposal modifies an environmental/operating Condition symbol
+        if let (Some(card_before), Some(card_after)) =
+            (engine.document().cards.get(cid), candidate_doc.cards.get(cid))
+        {
+            if let (Some(mb), Some(ma)) = (&card_before.model, &card_after.model) {
+                for (sym, meta) in &mb.symbols {
+                    if meta.role == SymbolRole::Condition {
+                        let before_v = before
+                            .cards
+                            .get(cid)
+                            .and_then(|ce| ce.symbols.get(sym))
+                            .map(|s| s.formatted.as_str());
+                        let after_v = c.symbols.get(sym).map(|s| s.formatted.as_str());
+                        if before_v != after_v && ma.symbols.contains_key(sym) {
+                            issues.push(ValidationIssue {
+                                severity: IssueSeverity::Warning,
+                                code: "condition_modified".to_string(),
+                                message: format!(
+                                    "Operating condition '{}' changed ({} -> {}); verify boundary condition rather than relaxing environment.",
+                                    sym,
+                                    before_v.unwrap_or("—"),
+                                    after_v.unwrap_or("—")
                                 ),
                                 card_id: Some(cid.clone()),
                                 link_id: None,
@@ -1088,7 +1166,12 @@ fn evaluate_sequence_internal(
             for (_, ev) in &all_steps {
                 if let Some(prev_ce) = ev.snapshot.cards.get(cid) {
                     for (g_idx, pg) in prev_ce.gates.iter().enumerate() {
-                        if let Some(lg) = ce.gates.get_mut(g_idx) {
+                        let target_gate = if !pg.gate_key.is_empty() {
+                            ce.gates.iter_mut().find(|lg| lg.gate_key == pg.gate_key)
+                        } else {
+                            ce.gates.get_mut(g_idx)
+                        };
+                        if let Some(lg) = target_gate {
                             if !pg.pass && lg.pass {
                                 *lg = pg.clone();
                             } else if pg.pass == lg.pass {
@@ -1103,10 +1186,13 @@ fn evaluate_sequence_internal(
                 }
             }
         }
-        // Recompute card telemetry and snapshot gate totals from merged gates
+        // Recompute card telemetry and snapshot gate totals from merged gates (enforced only)
         if ce.status != CardStatus::Muted {
             let mut min_slack: Option<f64> = None;
             for g in &ce.gates {
+                if !is_gate_enforced(g.tier, g.muted) {
+                    continue;
+                }
                 if let Some(m) = g.margin_pct {
                     let ratio = m / 100.0;
                     min_slack = Some(min_slack.map_or(ratio, |prev| prev.min(ratio)));
@@ -1117,7 +1203,11 @@ fn evaluate_sequence_internal(
                 }
             }
             ce.telemetry.slack_ratio = min_slack;
-            ce.telemetry.fail_prob = if ce.gates.iter().any(|g| !g.pass) {
+            ce.telemetry.fail_prob = if ce
+                .gates
+                .iter()
+                .any(|g| is_gate_enforced(g.tier, g.muted) && !g.pass)
+            {
                 1.0
             } else {
                 0.0
@@ -1150,6 +1240,7 @@ fn evaluate_sequence_internal(
     last.snapshot.total_gates = total_gates;
     last.snapshot.passing_gates = passing_gates;
     last.snapshot.active_cases = base_cases.to_vec();
+    populate_snapshot_epistemics(doc, &mut last.snapshot);
     last
 }
 
@@ -1817,6 +1908,9 @@ fn evaluate_sequence_stateful_internal(
                     g.bound_formatted = display(wg.bound, None);
                 }
             }
+            if !is_gate_enforced(g.tier, g.muted) {
+                continue;
+            }
             if let Some(m) = g.margin_pct {
                 let ratio = m / 100.0;
                 min_slack = Some(min_slack.map_or(ratio, |prev| prev.min(ratio)));
@@ -1827,7 +1921,11 @@ fn evaluate_sequence_stateful_internal(
             }
         }
         ce.telemetry.slack_ratio = min_slack;
-        ce.telemetry.fail_prob = if ce.gates.iter().any(|g| !g.pass) {
+        ce.telemetry.fail_prob = if ce
+            .gates
+            .iter()
+            .any(|g| is_gate_enforced(g.tier, g.muted) && !g.pass)
+        {
             1.0
         } else {
             0.0
@@ -1837,6 +1935,7 @@ fn evaluate_sequence_stateful_internal(
     last.snapshot.total_gates = total_gates;
     last.snapshot.passing_gates = passing_gates;
     last.snapshot.active_cases = base_cases.to_vec();
+    populate_snapshot_epistemics(doc, &mut last.snapshot);
     last
 }
 
@@ -1845,6 +1944,7 @@ pub(crate) struct MergedCaseOverlay {
     pub(crate) scoped_overrides: BTreeMap<CardId, BTreeMap<String, Quantity>>,
     pub(crate) tab_selections: BTreeMap<CardId, String>,
     pub(crate) muted_cards: HashSet<CardId>,
+    pub(crate) muted_gates: BTreeMap<CardId, HashSet<String>>,
     pub(crate) active_counts: BTreeMap<CardId, f64>,
     pub(crate) added_cards: Vec<Card>,
     pub(crate) added_links: Vec<Link>,
@@ -1856,6 +1956,7 @@ pub(crate) fn merge_cases(doc: &Document, case_ids: &[CaseId]) -> MergedCaseOver
     let mut scoped_exprs: BTreeMap<CardId, BTreeMap<String, String>> = BTreeMap::new();
     let mut tab_selections = BTreeMap::new();
     let mut muted_cards = HashSet::new();
+    let mut muted_gates: BTreeMap<CardId, HashSet<String>> = BTreeMap::new();
     let mut active_counts = BTreeMap::new();
     let mut added_cards = Vec::new();
     let mut added_links = Vec::new();
@@ -1879,6 +1980,12 @@ pub(crate) fn merge_cases(doc: &Document, case_ids: &[CaseId]) -> MergedCaseOver
         }
         for m in &case.muted_cards {
             muted_cards.insert(m.clone());
+        }
+        for (card_id, keys) in &case.muted_gates {
+            let entry = muted_gates.entry(card_id.clone()).or_default();
+            for k in keys {
+                entry.insert(k.clone());
+            }
         }
         for (card_id, &ac) in &case.active_counts {
             active_counts.insert(card_id.clone(), ac);
@@ -1957,11 +2064,268 @@ pub(crate) fn merge_cases(doc: &Document, case_ids: &[CaseId]) -> MergedCaseOver
         scoped_overrides,
         tab_selections,
         muted_cards,
+        muted_gates,
         active_counts,
         added_cards,
         added_links,
         errors,
     }
+}
+
+pub(crate) fn is_gate_enforced(tier: GateTier, muted: bool) -> bool {
+    !muted && tier == GateTier::Hard
+}
+
+fn provenance_grounding(prov: &Provenance) -> (GroundingStatus, Option<String>) {
+    match prov {
+        Provenance::Measured { .. } => (GroundingStatus::Verified, Some("measured".to_string())),
+        Provenance::Cited { reference } => (
+            GroundingStatus::Verified,
+            if reference.trim().is_empty() {
+                Some("cited".to_string())
+            } else {
+                Some(reference.clone())
+            },
+        ),
+        Provenance::Plugin { plugin_id, .. } => (
+            GroundingStatus::Verified,
+            Some(format!("plugin:{plugin_id}")),
+        ),
+        Provenance::Target { owner } => (
+            GroundingStatus::Estimated,
+            if owner.trim().is_empty() {
+                Some("target".to_string())
+            } else {
+                Some(owner.clone())
+            },
+        ),
+        Provenance::Estimate { author } => (
+            GroundingStatus::Estimated,
+            if author.trim().is_empty() {
+                Some("estimate".to_string())
+            } else {
+                Some(format!("est:{author}"))
+            },
+        ),
+    }
+}
+
+pub(crate) fn resolve_gate_epistemics(
+    eff_cards: &BTreeMap<&str, &Card>,
+    eff_links: &[&Link],
+    cid: &str,
+    model: &ModelLayer,
+    overlay: &MergedCaseOverlay,
+    gate_key: &str,
+) -> (GateTier, bool, GroundingStatus, GateVisualGrade, Option<String>) {
+    let meta = model.gates.get(gate_key);
+    let tier = meta.map(|m| m.tier).unwrap_or(GateTier::Hard);
+    let overlay_muted = overlay
+        .muted_gates
+        .get(cid)
+        .is_some_and(|set| set.contains(gate_key));
+    let muted = meta.is_some_and(|m| m.muted) || overlay_muted;
+    let lhs_sym = gate_key_symbol(gate_key);
+
+    // 1. Incoming Provenance links targeting this card or the gate's LHS symbol
+    let mut linked_fresh: Option<String> = None;
+    let mut linked_stale: Option<String> = None;
+    for l in eff_links {
+        if l.muted || l.to.card_id() != cid {
+            continue;
+        }
+        let anchor_matches = match &l.to {
+            LinkAnchor::Card { .. } => true,
+            LinkAnchor::Symbol { symbol, .. } => symbol == lhs_sym,
+            LinkAnchor::Region { .. } => false,
+        };
+        if !anchor_matches {
+            continue;
+        }
+        if let LinkKind::Provenance {
+            pinned_revision, ..
+        } = &l.kind
+        {
+            let src_card = eff_cards.get(l.from.card_id());
+            let src_name = src_card
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| l.from.card_id().to_string());
+            let cur_rev = src_card.map(|c| c.revision).unwrap_or(0);
+            if cur_rev > *pinned_revision {
+                linked_stale = Some(format!("stale: {src_name}"));
+            } else if linked_fresh.is_none() {
+                linked_fresh = Some(src_name);
+            }
+        }
+    }
+
+    let (grounding, basis_source) = if let Some(s) = linked_stale {
+        (GroundingStatus::Stale, Some(s))
+    } else if let Some(f) = linked_fresh {
+        (GroundingStatus::Verified, Some(f))
+    } else if let Some(prov) = meta.and_then(|m| m.provenance.as_ref()) {
+        provenance_grounding(prov)
+    } else if let Some(prov) = model
+        .symbols
+        .get(lhs_sym)
+        .and_then(|s| s.provenance.as_ref())
+    {
+        provenance_grounding(prov)
+    } else {
+        (GroundingStatus::Ungrounded, None)
+    };
+
+    let is_sacred = model
+        .symbols
+        .get(lhs_sym)
+        .is_some_and(|s| s.lock == SymbolLock::Sacred);
+    let has_target_prov = matches!(
+        meta.and_then(|m| m.provenance.as_ref()),
+        Some(Provenance::Target { .. })
+    );
+
+    let visual_grade = if tier == GateTier::Target || has_target_prov {
+        GateVisualGrade::Target
+    } else if tier == GateTier::Hypothesis {
+        GateVisualGrade::Guess
+    } else if grounding == GroundingStatus::Verified || is_sacred {
+        GateVisualGrade::Wall
+    } else {
+        GateVisualGrade::Guess
+    };
+
+    (tier, muted, grounding, visual_grade, basis_source)
+}
+
+pub(crate) fn populate_snapshot_epistemics(doc: &Document, snapshot: &mut EvaluatedSnapshot) {
+    let mut enforced_total = 0u32;
+    let mut enforced_pass = 0u32;
+    let mut advisory_total = 0u32;
+    let mut advisory_pass = 0u32;
+    let mut muted_count = 0u32;
+    let mut ungrounded_hard = 0u32;
+
+    let mut best_enforced: Option<BottleneckGate> = None;
+    let mut best_advisory: Option<BottleneckGate> = None;
+    let mut load_bearing: Vec<LoadBearingItem> = Vec::new();
+
+    for (cid, ce) in &snapshot.cards {
+        if ce.status == CardStatus::Muted {
+            continue;
+        }
+        let card_name = doc
+            .cards
+            .get(cid)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| cid.clone());
+        for g in &ce.gates {
+            if g.muted {
+                muted_count += 1;
+                continue;
+            }
+            let margin = g
+                .margin_pct
+                .unwrap_or(if g.pass { 100.0 } else { -100.0 });
+            if g.tier == GateTier::Hard {
+                enforced_total += 1;
+                if g.pass {
+                    enforced_pass += 1;
+                }
+                if matches!(
+                    g.grounding,
+                    GroundingStatus::Ungrounded | GroundingStatus::Estimated | GroundingStatus::Stale
+                ) {
+                    if g.grounding == GroundingStatus::Ungrounded {
+                        ungrounded_hard += 1;
+                    }
+                    // Flag ungrounded/estimated/stale enforced gates that are failing or tight (< 15%)
+                    if !g.pass || margin < 15.0 {
+                        let urgency = if !g.pass {
+                            100.0 + (-margin).min(100.0)
+                        } else {
+                            (15.0 - margin).max(1.0) * 4.0
+                        };
+                        let reason = if !g.pass {
+                            format!("failing ({:.1}%) & {:?}", margin, g.grounding)
+                        } else {
+                            format!("tight ({:.1}% margin) & {:?}", margin, g.grounding)
+                        };
+                        load_bearing.push(LoadBearingItem {
+                            card_id: cid.clone(),
+                            card_name: card_name.clone(),
+                            kind: LoadBearingKind::Gate,
+                            symbol: Some(gate_key_symbol(&g.gate_key).to_string()),
+                            gate_key: Some(g.gate_key.clone()),
+                            line_index: Some(g.line_index),
+                            raw: g.raw.clone(),
+                            grounding: g.grounding,
+                            visual_grade: g.visual_grade,
+                            score: (urgency * 10.0).round() / 10.0,
+                            reason,
+                        });
+                    }
+                }
+                let cand = BottleneckGate {
+                    card_id: cid.clone(),
+                    card_name: card_name.clone(),
+                    line_index: g.line_index,
+                    gate_key: g.gate_key.clone(),
+                    raw: g.raw.clone(),
+                    margin_pct: margin,
+                    pass: g.pass,
+                    tier: g.tier,
+                    grounding: g.grounding,
+                    visual_grade: g.visual_grade,
+                };
+                if best_enforced
+                    .as_ref()
+                    .is_none_or(|b| cand.margin_pct < b.margin_pct)
+                {
+                    best_enforced = Some(cand);
+                }
+            } else {
+                advisory_total += 1;
+                if g.pass {
+                    advisory_pass += 1;
+                }
+                let cand = BottleneckGate {
+                    card_id: cid.clone(),
+                    card_name: card_name.clone(),
+                    line_index: g.line_index,
+                    gate_key: g.gate_key.clone(),
+                    raw: g.raw.clone(),
+                    margin_pct: margin,
+                    pass: g.pass,
+                    tier: g.tier,
+                    grounding: g.grounding,
+                    visual_grade: g.visual_grade,
+                };
+                if best_advisory
+                    .as_ref()
+                    .is_none_or(|b| cand.margin_pct < b.margin_pct)
+                {
+                    best_advisory = Some(cand);
+                }
+            }
+        }
+    }
+
+    load_bearing.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.card_id.cmp(&b.card_id))
+    });
+    load_bearing.truncate(12);
+
+    snapshot.total_gates = enforced_total;
+    snapshot.passing_gates = enforced_pass;
+    snapshot.advisory_total_gates = advisory_total;
+    snapshot.advisory_passing_gates = advisory_pass;
+    snapshot.muted_gates = muted_count;
+    snapshot.ungrounded_hard_gates = ungrounded_hard;
+    snapshot.bottleneck = best_enforced.or(best_advisory);
+    snapshot.load_bearing = load_bearing;
 }
 
 pub(crate) fn parse_unit_dim(unit: &str) -> Option<(Dimension, bool)> {
@@ -2637,6 +3001,9 @@ pub(crate) fn evaluate_core(
             continue;
         }
         for g in &ce.gates {
+            if !is_gate_enforced(g.tier, g.muted) {
+                continue;
+            }
             total_gates += 1;
             if g.pass {
                 passing_gates += 1;
@@ -2689,18 +3056,27 @@ pub(crate) fn evaluate_core(
         })
         .collect();
 
+    let mut snapshot = EvaluatedSnapshot {
+        revision: doc.revision,
+        active_cases: active_cases.to_vec(),
+        cards: card_evals,
+        links: final_links,
+        total_gates,
+        passing_gates,
+        advisory_total_gates: 0,
+        advisory_passing_gates: 0,
+        muted_gates: 0,
+        ungrounded_hard_gates: 0,
+        bottleneck: None,
+        load_bearing: Vec::new(),
+        case_errors: overlay.errors,
+        compare_matrix: CompareMatrix::default(),
+        stale_links: Vec::new(),
+    };
+    populate_snapshot_epistemics(doc, &mut snapshot);
+
     InternalEval {
-        snapshot: EvaluatedSnapshot {
-            revision: doc.revision,
-            active_cases: active_cases.to_vec(),
-            cards: card_evals,
-            links: final_links,
-            total_gates,
-            passing_gates,
-            case_errors: overlay.errors,
-            compare_matrix: CompareMatrix::default(),
-            stale_links: Vec::new(),
-        },
+        snapshot,
         raw_card_values,
         raw_display_units,
     }
@@ -3297,17 +3673,33 @@ fn eval_single_card(
         );
     }
 
+    let tab_gate_keys = compute_tab_gate_keys(&tab.lines);
     let mut gates = Vec::new();
     let mut min_slack: Option<f64> = None;
     for (line_id, c) in &solved.constraints {
         let line_index = line_id.parse::<u32>().unwrap_or(0);
+        let gate_key = tab_gate_keys
+            .get(&line_index)
+            .cloned()
+            .unwrap_or_else(|| c.raw.clone());
+        let (tier, muted, grounding, visual_grade, basis_source) = resolve_gate_epistemics(
+            eff_cards,
+            eff_links,
+            cid,
+            model,
+            overlay,
+            &gate_key,
+        );
         let margin_pct = compute_gate_margin_pct(c.relation, c.actual, c.bound);
-        if let Some(m) = margin_pct {
-            let ratio = m / 100.0;
-            min_slack = Some(min_slack.map_or(ratio, |prev| prev.min(ratio)));
+        if is_gate_enforced(tier, muted) {
+            if let Some(m) = margin_pct {
+                let ratio = m / 100.0;
+                min_slack = Some(min_slack.map_or(ratio, |prev| prev.min(ratio)));
+            }
         }
         gates.push(GateEval {
             line_index,
+            gate_key,
             raw: c.raw.clone(),
             pass: c.pass,
             actual_formatted: display(c.actual, None),
@@ -3315,6 +3707,11 @@ fn eval_single_card(
             margin_pct,
             fail_prob: if c.pass { 0.0 } else { 1.0 },
             boundary_note: c.boundary.clone(),
+            tier,
+            muted,
+            grounding,
+            visual_grade,
+            basis_source,
         });
     }
     gates.sort_by_key(|g| g.line_index);
@@ -3329,7 +3726,10 @@ fn eval_single_card(
         errors.insert(line_index, msg);
     }
 
-    let fail_prob = if gates.iter().any(|g| !g.pass) {
+    let fail_prob = if gates
+        .iter()
+        .any(|g| is_gate_enforced(g.tier, g.muted) && !g.pass)
+    {
         1.0
     } else {
         0.0
@@ -3391,14 +3791,30 @@ fn compute_gate_margin_pct(
 }
 
 #[derive(Clone)]
+pub(crate) struct FastGateMeta {
+    pub(crate) gate_key: String,
+    pub(crate) tier: GateTier,
+    pub(crate) muted: bool,
+    pub(crate) grounding: GroundingStatus,
+    pub(crate) visual_grade: GateVisualGrade,
+    pub(crate) basis_source: Option<String>,
+}
+
+#[derive(Clone)]
 pub(crate) struct FastGate {
     pub(crate) card_id: CardId,
     pub(crate) line_index: u32,
+    pub(crate) gate_key: String,
     pub(crate) raw: String,
     pub(crate) pass: bool,
     pub(crate) margin_pct: Option<f64>,
     pub(crate) actual: Quantity,
     pub(crate) bound: Quantity,
+    pub(crate) tier: GateTier,
+    pub(crate) muted: bool,
+    pub(crate) grounding: GroundingStatus,
+    pub(crate) visual_grade: GateVisualGrade,
+    pub(crate) basis_source: Option<String>,
 }
 
 pub(crate) struct FastEvalOut {
@@ -3425,6 +3841,7 @@ pub(crate) struct FastEvalContext<'a> {
     preparsed_lines: BTreeMap<String, manifold_math::ParsedLines>,
     raw_numbered_lines: BTreeMap<String, Vec<(String, String)>>,
     tab_refs: BTreeMap<String, HashSet<String>>,
+    card_gate_meta: BTreeMap<String, BTreeMap<u32, FastGateMeta>>,
     base_raw_values: BTreeMap<CardId, BTreeMap<String, Quantity>>,
     base_raw_series: BTreeMap<CardId, BTreeMap<String, Value>>,
     base_card_gates: BTreeMap<CardId, Vec<FastGate>>,
@@ -3681,6 +4098,53 @@ impl<'a> FastEvalContext<'a> {
             .map(|s| s.into_iter().collect())
             .collect();
 
+        let mut card_gate_meta: BTreeMap<String, BTreeMap<u32, FastGateMeta>> = BTreeMap::new();
+        {
+            let mut eff_cards_map: BTreeMap<&str, &Card> = BTreeMap::new();
+            for (cid, card) in &doc.cards {
+                eff_cards_map.insert(cid.as_str(), card);
+            }
+            for card in &overlay.added_cards {
+                eff_cards_map.insert(card.id.as_str(), card);
+            }
+            let eff_link_refs: Vec<&Link> = eff_links.iter().collect();
+            for cid in &model_card_ids {
+                if let Some(card) = get_card(cid) {
+                    if let Some(model) = &card.model {
+                        if let Some((_, tab)) = active_tab_for_card(card, &overlay) {
+                            let keys = compute_tab_gate_keys(&tab.lines);
+                            let mut per_line = BTreeMap::new();
+                            for (line_idx, gate_key) in keys {
+                                let (tier, muted, grounding, visual_grade, basis_source) =
+                                    resolve_gate_epistemics(
+                                        &eff_cards_map,
+                                        &eff_link_refs,
+                                        cid,
+                                        model,
+                                        &overlay,
+                                        &gate_key,
+                                    );
+                                per_line.insert(
+                                    line_idx,
+                                    FastGateMeta {
+                                        gate_key,
+                                        tier,
+                                        muted,
+                                        grounding,
+                                        visual_grade,
+                                        basis_source,
+                                    },
+                                );
+                            }
+                            if !per_line.is_empty() {
+                                card_gate_meta.insert(cid.clone(), per_line);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Self {
             doc,
             plugins,
@@ -3696,6 +4160,7 @@ impl<'a> FastEvalContext<'a> {
             preparsed_lines,
             raw_numbered_lines,
             tab_refs,
+            card_gate_meta,
             base_raw_values: BTreeMap::new(),
             base_raw_series: BTreeMap::new(),
             base_card_gates: BTreeMap::new(),
@@ -3792,6 +4257,52 @@ impl<'a> FastEvalContext<'a> {
         total.saturating_sub(1)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn make_fast_gate(
+        &self,
+        cid: &str,
+        line_index: u32,
+        raw: String,
+        pass: bool,
+        margin_pct: Option<f64>,
+        actual: Quantity,
+        bound: Quantity,
+    ) -> FastGate {
+        if let Some(m) = self.card_gate_meta.get(cid).and_then(|map| map.get(&line_index)) {
+            FastGate {
+                card_id: cid.to_string(),
+                line_index,
+                gate_key: m.gate_key.clone(),
+                raw,
+                pass,
+                margin_pct,
+                actual,
+                bound,
+                tier: m.tier,
+                muted: m.muted,
+                grounding: m.grounding,
+                visual_grade: m.visual_grade,
+                basis_source: m.basis_source.clone(),
+            }
+        } else {
+            FastGate {
+                card_id: cid.to_string(),
+                line_index,
+                gate_key: raw.clone(),
+                raw,
+                pass,
+                margin_pct,
+                actual,
+                bound,
+                tier: GateTier::Hard,
+                muted: false,
+                grounding: GroundingStatus::Ungrounded,
+                visual_grade: GateVisualGrade::Guess,
+                basis_source: None,
+            }
+        }
+    }
+
     pub(crate) fn eval_fast(
         &self,
         transient_overrides: Option<&BTreeMap<CardId, BTreeMap<String, Quantity>>>,
@@ -3805,6 +4316,9 @@ impl<'a> FastEvalContext<'a> {
                     continue;
                 }
                 for g in gs {
+                    if !is_gate_enforced(g.tier, g.muted) {
+                        continue;
+                    }
                     total_gates += 1;
                     if g.pass {
                         passing_gates += 1;
@@ -3830,6 +4344,9 @@ impl<'a> FastEvalContext<'a> {
                 continue;
             }
             for g in gs {
+                if !is_gate_enforced(g.tier, g.muted) {
+                    continue;
+                }
                 total_gates += 1;
                 if g.pass {
                     passing_gates += 1;
@@ -3861,6 +4378,9 @@ impl<'a> FastEvalContext<'a> {
                 continue;
             }
             for g in gs {
+                if !is_gate_enforced(g.tier, g.muted) {
+                    continue;
+                }
                 total_gates += 1;
                 if g.pass {
                     passing_gates += 1;
@@ -3893,6 +4413,9 @@ impl<'a> FastEvalContext<'a> {
                 continue;
             }
             for g in gs {
+                if !is_gate_enforced(g.tier, g.muted) {
+                    continue;
+                }
                 total_gates += 1;
                 if g.pass {
                     passing_gates += 1;
@@ -3964,6 +4487,9 @@ impl<'a> FastEvalContext<'a> {
                 continue;
             }
             for g in gs {
+                if !is_gate_enforced(g.tier, g.muted) {
+                    continue;
+                }
                 total_gates += 1;
                 if g.pass {
                     passing_gates += 1;
@@ -3976,6 +4502,9 @@ impl<'a> FastEvalContext<'a> {
                 continue;
             }
             for g in gs {
+                if !is_gate_enforced(g.tier, g.muted) {
+                    continue;
+                }
                 total_gates += 1;
                 if g.pass {
                     passing_gates += 1;
@@ -4439,14 +4968,16 @@ impl<'a> FastEvalContext<'a> {
             let mut gs: Vec<FastGate> = fast
                 .constraints
                 .into_iter()
-                .map(|(line_id, rel, actual, bound, pass, raw)| FastGate {
-                    card_id: cid.to_string(),
-                    line_index: line_id.parse::<u32>().unwrap_or(0),
-                    raw,
-                    pass,
-                    margin_pct: compute_gate_margin_pct(rel, actual, bound),
-                    actual,
-                    bound,
+                .map(|(line_id, rel, actual, bound, pass, raw)| {
+                    self.make_fast_gate(
+                        cid,
+                        line_id.parse::<u32>().unwrap_or(0),
+                        raw,
+                        pass,
+                        compute_gate_margin_pct(rel, actual, bound),
+                        actual,
+                        bound,
+                    )
                 })
                 .collect();
             gs.sort_by_key(|g| g.line_index);
@@ -4501,14 +5032,16 @@ impl<'a> FastEvalContext<'a> {
             let mut gs: Vec<FastGate> = solved
                 .constraints
                 .into_iter()
-                .map(|(line_id, c)| FastGate {
-                    card_id: cid.to_string(),
-                    line_index: line_id.parse::<u32>().unwrap_or(0),
-                    raw: c.raw,
-                    pass: c.pass,
-                    margin_pct: compute_gate_margin_pct(c.relation, c.actual, c.bound),
-                    actual: c.actual,
-                    bound: c.bound,
+                .map(|(line_id, c)| {
+                    self.make_fast_gate(
+                        cid,
+                        line_id.parse::<u32>().unwrap_or(0),
+                        c.raw,
+                        c.pass,
+                        compute_gate_margin_pct(c.relation, c.actual, c.bound),
+                        c.actual,
+                        c.bound,
+                    )
                 })
                 .collect();
             gs.sort_by_key(|g| g.line_index);
@@ -4565,14 +5098,16 @@ impl<'a> FastEvalContext<'a> {
                 gates = re_fast
                     .constraints
                     .into_iter()
-                    .map(|(line_id, rel, actual, bound, pass, raw)| FastGate {
-                        card_id: cid.to_string(),
-                        line_index: line_id.parse::<u32>().unwrap_or(0),
-                        raw,
-                        pass,
-                        margin_pct: compute_gate_margin_pct(rel, actual, bound),
-                        actual,
-                        bound,
+                    .map(|(line_id, rel, actual, bound, pass, raw)| {
+                        self.make_fast_gate(
+                            cid,
+                            line_id.parse::<u32>().unwrap_or(0),
+                            raw,
+                            pass,
+                            compute_gate_margin_pct(rel, actual, bound),
+                            actual,
+                            bound,
+                        )
                     })
                     .collect();
                 gates.sort_by_key(|g| g.line_index);
@@ -4601,14 +5136,16 @@ impl<'a> FastEvalContext<'a> {
                     gates = re_solved
                         .constraints
                         .into_iter()
-                        .map(|(line_id, c)| FastGate {
-                            card_id: cid.to_string(),
-                            line_index: line_id.parse::<u32>().unwrap_or(0),
-                            raw: c.raw,
-                            pass: c.pass,
-                            margin_pct: compute_gate_margin_pct(c.relation, c.actual, c.bound),
-                            actual: c.actual,
-                            bound: c.bound,
+                        .map(|(line_id, c)| {
+                            self.make_fast_gate(
+                                cid,
+                                line_id.parse::<u32>().unwrap_or(0),
+                                c.raw,
+                                c.pass,
+                                compute_gate_margin_pct(c.relation, c.actual, c.bound),
+                                c.actual,
+                                c.bound,
+                            )
                         })
                         .collect();
                     gates.sort_by_key(|g| g.line_index);
@@ -4717,6 +5254,9 @@ pub fn evaluate_compare_matrix(
             name: case.name.clone(),
             total_gates: ev.snapshot.total_gates,
             passing_gates: ev.snapshot.passing_gates,
+            advisory_total_gates: ev.snapshot.advisory_total_gates,
+            advisory_passing_gates: ev.snapshot.advisory_passing_gates,
+            muted_gates: ev.snapshot.muted_gates,
         });
         per_col_vals.push(ev.raw_card_values);
     }
@@ -4988,6 +5528,7 @@ mod tests {
                 }],
                 active_tab: "default".into(),
                 symbols,
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,
@@ -5121,6 +5662,7 @@ mod tests {
                             overrides: BTreeMap::from([("solar.sun_frac".into(), "0".into())]),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::from([("fsp".into(), 3.0)]),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5150,6 +5692,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5335,6 +5878,7 @@ mod tests {
                             overrides: BTreeMap::from([("tank.q_in".into(), "0 L/s".into())]),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5363,6 +5907,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5435,6 +5980,7 @@ mod tests {
                             overrides: BTreeMap::from([("batt.I_chg".into(), "0 A".into())]),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5463,6 +6009,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5584,6 +6131,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec!["sub".into()],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5809,6 +6357,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5824,6 +6373,7 @@ mod tests {
                             overrides: cool_overrides,
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5852,6 +6402,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5950,6 +6501,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5965,6 +6517,7 @@ mod tests {
                             overrides: phase2_overrides,
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -5993,6 +6546,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -6093,6 +6647,7 @@ mod tests {
                                 note: None,
                             }],
                             symbols,
+                            gates: BTreeMap::new(),
                             iterative: false,
                         }),
                         data: None,
@@ -6330,6 +6885,7 @@ mod tests {
                             overrides: BTreeMap::from([("dst.P_in".into(), "250 W".into())]),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -6487,6 +7043,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::from([("gen".into(), 3.0)]),
                             added_cards: vec![],
                             added_links: vec![],
@@ -6628,6 +7185,7 @@ mod tests {
                 }],
                 active_tab: "t1".into(),
                 symbols: BTreeMap::new(),
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,
@@ -6789,6 +7347,7 @@ mod tests {
                             overrides: BTreeMap::new(),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -6841,6 +7400,7 @@ mod tests {
                         overrides: BTreeMap::from([("pwr.P_in".into(), "50 W".into())]),
                         tab_selections: BTreeMap::new(),
                         muted_cards: vec![],
+                        muted_gates: BTreeMap::new(),
                         active_counts: BTreeMap::new(),
                         added_cards: vec![],
                         added_links: vec![],
@@ -6869,6 +7429,7 @@ mod tests {
                         overrides: BTreeMap::new(),
                         tab_selections: BTreeMap::new(),
                         muted_cards: vec![],
+                        muted_gates: BTreeMap::new(),
                         active_counts: BTreeMap::new(),
                         added_cards: vec![],
                         added_links: vec![],
@@ -6971,6 +7532,7 @@ mod tests {
                 }],
                 active_tab: "t1".into(),
                 symbols: BTreeMap::new(),
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,
@@ -7025,6 +7587,7 @@ mod tests {
                         overrides: BTreeMap::from([("bus.V_bus".into(), "12 V".into())]),
                         tab_selections: BTreeMap::new(),
                         muted_cards: vec![],
+                        muted_gates: BTreeMap::new(),
                         active_counts: BTreeMap::new(),
                         added_cards: vec![],
                         added_links: vec![],
@@ -7189,6 +7752,7 @@ mod tests {
             overrides: BTreeMap::new(),
             tab_selections: BTreeMap::new(),
             muted_cards: Vec::new(),
+            muted_gates: BTreeMap::new(),
             active_counts: BTreeMap::new(),
             added_cards: Vec::new(),
             added_links: Vec::new(),

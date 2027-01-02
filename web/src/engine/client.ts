@@ -1,7 +1,7 @@
 import initWasm, { WasmEngine } from "./wasm/manifold_wasm.js";
 import type {
   AdversarialStressResult, BackSolveResult, BoundVerifyResult, CalibrateResult, CalibrateTarget, CommandBatch,
-  CompareMatrix, DispatchResponse, Document, EvaluatedSnapshot, FeasibleMap2DResult, FeasibleMap3DResult,
+  CompareMatrix, ConstraintAuditResult, DispatchResponse, Document, EvaluatedSnapshot, FeasibleMap2DResult, FeasibleMap3DResult,
   GoalSeekResult, ImpactGraph, ParetoCandidate, ParetoResult, PluginEvalResponse, Proposal,
   RoutedLink, SensitivityEntry, SweepResult, TornadoResult,
 } from "./generated/index.ts";
@@ -9,7 +9,7 @@ import type {
 export interface FeasibleMap2DOptions {
   xCardId?: string; xSymbol?: string; xMin?: number; xMax?: number; xUnit?: string;
   yCardId?: string; ySymbol?: string; yMin?: number; yMax?: number; yUnit?: string;
-  resolution?: number; caseIds?: string[];
+  resolution?: number; caseIds?: string[]; mutedGates?: Record<string, string[]>;
 }
 export interface FeasibleMap3DOptions extends FeasibleMap2DOptions {
   zCardId?: string; zSymbol?: string; zMin?: number; zMax?: number; zUnit?: string;
@@ -26,7 +26,7 @@ export interface CalibrateOptions {
 }
 export interface CaseOverlayPreview {
   summary?: string; overrides?: Record<string, string>; tabSelections?: Record<string, string>;
-  mutedCards?: string[]; activeCounts?: Record<string, number>;
+  mutedCards?: string[]; mutedGates?: Record<string, string[]>; activeCounts?: Record<string, number>;
 }
 export interface TransientOverride { cardId: string; symbol: string; value: number; unit: string; }
 export interface PortCandidate { cardId: string; symbol: string; unit: string; }
@@ -125,6 +125,9 @@ export class EngineClient {
   }
   varianceTornado(opts?: { gateCardId?: string; gateLineIndex?: number; caseIds?: string[] }): TornadoResult {
     return JSON.parse(this.wasm.varianceTornadoJson(optJson(opts))) as TornadoResult;
+  }
+  auditConstraints(opts?: { relaxPct?: number; caseIds?: string[] }): ConstraintAuditResult {
+    return JSON.parse(this.wasm.auditConstraintsJson(optJson(opts))) as ConstraintAuditResult;
   }
   autoOrganizeBatch(cardIds?: string[]): CommandBatch {
     return JSON.parse(this.wasm.autoOrganizeBatchJson(cardIds && cardIds.length > 0 ? JSON.stringify(cardIds) : undefined)) as CommandBatch;

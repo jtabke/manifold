@@ -1,4 +1,4 @@
-import type { Card, Command, EvaluatedSnapshot, FeasibleMap2DResult, MarkupPoint, Point2D, Rect, SketchMark } from "../engine/generated/index.ts";
+import type { Card, Command, EvaluatedSnapshot, FeasibleMap2DResult, MarkupPoint, Point2D, Provenance, Rect, SketchMark } from "../engine/generated/index.ts";
 import {
   activeTabOf, addCardLine, addCardTab, cardsByTag, convertValueToUnit, ERR_LINK_STATUS, LENSES, makeCard,
   muteCards, parseAssignSym, pointInRect, topHitRegion, upsertCaseDelta, type AppState, type InkTool,
@@ -27,13 +27,14 @@ type DragMode =
   | { kind: "erase" }
   | { kind: "wire" }
   | { kind: "poke"; cardId: string }
+  | { kind: "lift"; cardId: string; gateKey: string }
   | { kind: "map2dScrub"; cardId: string; rect: Rect; res: FeasibleMap2DResult; x: number; y: number }
   | { kind: "map3dOrbit"; cardId: string; startScreen: { x: number; y: number }; startYaw: number; startPitch: number }
   | { kind: "plotScrub"; cardId: string; rect: Rect; isSweep: boolean; currentX: number; minX: number; maxX: number; inputSymbol: string; inputUnit: string; outputLabel: string; outputUnit: string; xs: number[]; ys: number[] }
   | { kind: "scrub"; startScreenX: number; startScreenY?: number; vertical?: boolean; cardId: string; tabId: string; lineIndex: number; lit: ScrubLiteral; currentNum: number };
 
 const CURSOR_BY_KIND: Partial<Record<string, string>> = {
-  scrub: "ew-resize", sketchHandle: "ew-resize", plot: "ew-resize", map2d: "crosshair", map3d: "grab", mapAxes: "pointer", outHandle: "crosshair", inHandle: "crosshair", resize: "nwse-resize",
+  scrub: "ew-resize", sketchHandle: "ew-resize", plot: "ew-resize", map2d: "crosshair", mapWall: "pointer", map3d: "grab", mapAxes: "pointer", outHandle: "crosshair", inHandle: "crosshair", resize: "nwse-resize",
   tab: "pointer", addTab: "pointer", addLine: "pointer", gate: "pointer", count: "pointer", link: "pointer", csvBadge: "pointer",
   runPlugin: "pointer", sankeyUnit: "pointer", valueXray: "pointer", errorRow: "pointer", extrude: "pointer", toggleFx: "pointer", unitPip: "pointer", artboardFocus: "pointer", artboardFork: "pointer",
 };
@@ -47,6 +48,11 @@ export function initInteractions(state: AppState, hud: HudController): void {
   const getTab = (cardId: string, tabId?: string) => state.doc.cards[cardId]?.model?.tabs.find((t) => t.id === tabId);
   const runAction = (id: string) => { const act = ACTIONS.find((a) => a.id === id); if (act && (!act.when || act.when(state))) act.run(state, hud); };
   const topHit = (wx: number, wy: number, pred?: (r: HitRegion) => boolean) => topHitRegion(state.hitRegions, wx, wy, pred);
+  const gateOfHit = (r: HitRegion) => {
+    const ref = r.kind === "mapWall" ? state.viewMapCache.get(r.cardId)?.res.gates[r.gateIndex ?? -1] : undefined, cardId = ref?.cardId ?? r.cardId;
+    const gate = r.kind === "gate" || ref ? state.snap.cards[cardId]?.gates.find((g) => g.lineIndex === (ref ? ref.lineIndex : r.lineIndex)) : undefined;
+    return gate?.gateKey ? { cardId, gate, gateKey: gate.gateKey } : null;
+  };
   const startWireDrag = (fromCardId: string, fromSymbol: string, startWorld: { x: number; y: number }, cursorWorld: { x: number; y: number }) => {
     setMode({ kind: "wire" });
     const compat = state.engine.compatiblePorts(fromCardId, fromSymbol);
@@ -218,6 +224,9 @@ export function initInteractions(state: AppState, hud: HudController): void {
       state.doc.cards[mode.cardId].bounds = { ...mode.orig };
     } else if (mode.kind === "map2dScrub") {
       state.map2dCursors.delete(mode.cardId);
+    } else if (mode.kind === "lift") {
+      if (state.liftedBaseSnap) state.snap = state.liftedBaseSnap;
+      state.liftedGate = null; state.liftedBaseSnap = null; state.syncViewCards();
     }
     clearMoveOverlays();
     state.scrubLabel = null; state.baselineSnap = null; state.deltaFadeUntil = 0;
@@ -338,6 +347,20 @@ export function initInteractions(state: AppState, hud: HudController): void {
       state.scheduleDraw();
       return true;
     }
+    if ((r.kind === "gate" || r.kind === "mapWall") && e.altKey) {
+      const hit = gateOfHit(r);
+      if (!hit) return false;
+      const { cardId, gate, gateKey } = hit;
+      state.liftedGate = { cardId, gateKey, raw: gate.raw };
+      state.liftedBaseSnap = state.snap;
+      state.snap = state.engine.previewCaseOverlay({ summary: `Lift ${gate.raw}`, mutedGates: { [cardId]: [gateKey] } });
+      state.syncViewCards();
+      setMode({ kind: "lift", cardId, gateKey });
+      playGameTone("tick");
+      state.showToast(`Lifted wall: ${gate.raw} (release to snap back)`);
+      hud.renderHud(); state.scheduleDraw();
+      return true;
+    }
     if (r.kind === "title" && e.altKey) {
       const card = state.doc.cards[r.cardId];
       if (!card) return false;
@@ -395,7 +418,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
           kind: "item" as const,
           label: `Wire All ${sym} (${list.length} cards → Bus Sum)`,
           onClick: () => {
-            const curMeta = state.doc.cards[targetCardId]?.model?.symbols[targetSym] ?? { scaleBy: "none" as const, lock: "tunable" as const };
+            const curMeta = state.doc.cards[targetCardId]?.model?.symbols[targetSym] ?? { scaleBy: "none" as const, lock: "tunable" as const, role: "design" as const };
             state.commit([
               { op: "setSymbolMeta", cardId: targetCardId, symbol: targetSym, meta: { ...curMeta, busOp: "sum" } },
               ...list.map((cand) => ({ op: "addLink" as const, link: { id: "", kind: { type: "flow" as const }, muted: false, waypoints: [], from: { anchor: "symbol" as const, cardId: cand.cardId, symbol: cand.symbol }, to: { anchor: "symbol" as const, cardId: targetCardId, symbol: targetSym } } })),
@@ -689,6 +712,8 @@ export function initInteractions(state: AppState, hud: HudController): void {
         state.hoveredSubsystemTag = nextSubHover; state.hoveredBundleKey = nextBundleHover; state.hoveredError = nextErr; state.scheduleDraw();
       }
       canvas.style.cursor = cursor;
+      const nextWall = r?.kind === "mapWall" ? { cardId: r.cardId, gateIndex: r.gateIndex ?? -1 } : null, nextRow = r?.kind === "gate" ? { cardId: r.cardId, lineIndex: r.lineIndex ?? -1 } : null;
+      if (JSON.stringify([nextWall, nextRow]) !== JSON.stringify([state.hoveredMapWall ?? null, state.hoveredGateRow ?? null])) { state.hoveredMapWall = nextWall; state.hoveredGateRow = nextRow; state.scheduleDraw(); }
       if (e.altKey && nextHover) {
         const card = state.doc.cards[nextHover];
         const symList = Object.entries(state.snap.cards[nextHover]?.symbols ?? {});
@@ -787,7 +812,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
     } else return;
     state.scheduleDraw();
   });
-  canvas.addEventListener("pointerleave", () => { if (state.hoveredError) { state.hoveredError = null; state.scheduleDraw(); } });
+  canvas.addEventListener("pointerleave", () => { if (state.hoveredError || state.hoveredMapWall || state.hoveredGateRow) { state.hoveredError = null; state.hoveredMapWall = null; state.hoveredGateRow = null; state.scheduleDraw(); } });
   canvas.addEventListener("pointerup", (e) => {
     if (mode.kind === "grab") return;
     if (mode.kind === "map2dScrub") {
@@ -868,6 +893,11 @@ export function initInteractions(state: AppState, hud: HudController): void {
         state.showToast(`Cropped region from ${c.name}`);
       } else state.scheduleDraw();
     } else if (mode.kind === "poke") { state.undo(); setMode({ kind: "none" }); state.refresh(); }
+    else if (mode.kind === "lift") {
+      if (state.liftedBaseSnap) state.snap = state.liftedBaseSnap;
+      state.liftedGate = null; state.liftedBaseSnap = null; state.syncViewCards();
+      setMode({ kind: "none" }); playGameTone("tick"); hud.renderHud(); state.scheduleDraw();
+    }
     else if (mode.kind === "move" || mode.kind === "resize") commitMoveDrag();
     else if (mode.kind === "marquee" && state.marquee) { const { x, y, width, height } = state.marquee; state.selectedCardIds = new Set(state.engine.queryRect(x, y, width, height)); if (state.selectedCardIds.size > 0) state.selectionChangedAt = performance.now(); state.marquee = null; setMode({ kind: "none" }); state.scheduleDraw(); }
     else if (mode.kind === "ink" && mode.points.length >= 2) { const { cardId, tool, points } = mode; setMode({ kind: "none" }); state.commit([{ op: "attachMarkup", cardId, strokes: [{ id: `ink-${Date.now()}`, color: state.inkColor, width: state.inkWidth, points: shapeToCardMarkup(tool, points) }] }], "Attach ink markup"); }
@@ -999,7 +1029,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       else if (state.selectedCardIds.size) { const ids = Array.from(state.selectedCardIds); state.selectedCardIds.clear(); state.impact = null; state.commit([{ op: "deleteCards", cardIds: ids }], "Delete cards"); }
       return;
     }
-    if (k === "z" && !mod && !e.repeat) { state.lensIdx = (state.lensIdx + 1) % LENSES.length; hud.renderHud(); state.scheduleDraw(); return; }
+    if (k === "z" && !mod && !e.repeat) { state.lensIdx = e.shiftKey ? (state.lensIdx === 2 ? 0 : 2) : (state.lensIdx === 1 ? 0 : 1); hud.renderHud(); state.scheduleDraw(); return; }
     if (k === "q" && !mod && !e.altKey && !e.repeat) { e.preventDefault(); state.pieMenu = { screenX: state.lastMouseScreen.x, screenY: state.lastMouseScreen.y, hovered: null }; playGameTone("tick"); state.scheduleDraw(); return; }
     if (e.code === "Space" && !state.blinkActive) {
       e.preventDefault();
@@ -1007,6 +1037,30 @@ export function initInteractions(state: AppState, hud: HudController): void {
       const curId = state.snap.activeCases[0] ?? state.doc.cases[0]?.id, altCase = state.doc.cases.find((c) => c.id !== curId)?.id;
       if (altCase) { state.blinkActive = true; state.baselineSnap = state.snap; state.refresh([altCase]); }
       return;
+    }
+    if (k === "w" && !mod && !e.altKey) {
+      const wpt = state.screenToWorld(state.lastMouseScreen.x, state.lastMouseScreen.y);
+      const gh = topHit(wpt.x, wpt.y, (r) => r.kind === "gate" || r.kind === "mapWall"), hit = gh ? gateOfHit(gh) : null;
+      if (gh && hit) {
+        e.preventDefault();
+        const { cardId, gate: g, gateKey } = hit, order = ["hypothesis", "target", "hard"] as const;
+        const nextTier = order[(order.indexOf(g.tier ?? "hard") + (e.shiftKey ? 2 : 1)) % 3];
+        const prevMeta = state.doc.cards[cardId]?.model?.gates?.[gateKey], prov0 = prevMeta?.provenance ?? null, box = { ...gh.rect, width: Math.max(gh.rect.width, 220), height: 24 };
+        const save = (provenance: Provenance | null) => {
+          state.commit([{ op: "setGateMeta", cardId, gateKey, meta: { tier: nextTier, muted: prevMeta?.muted ?? false, provenance, rationale: prevMeta?.rationale ?? null } }], `Set gate ${gateKey} -> ${nextTier}`);
+          state.showToast(`Gate ${g.raw} → ${nextTier.toUpperCase()}`);
+        };
+        if (nextTier === "hypothesis") save(prov0);
+        else if (nextTier === "target") {
+          const owner0 = prov0?.kind === "target" ? prov0.owner : "";
+          save({ kind: "target", owner: owner0 });
+          hud.openTransientInput(box, owner0, (val) => { if (val.trim() !== owner0) save({ kind: "target", owner: val.trim() }); }, { placeholder: "Target owner (optional) · Enter/Esc accepts" });
+        } else {
+          const ref0 = prov0?.kind === "cited" ? prov0.reference : "";
+          hud.openTransientInput(box, ref0, (val) => { if (val.trim()) save({ kind: "cited", reference: val.trim() }); else state.showToast("Walls require evidence: cite a datasheet or card"); }, { placeholder: "Wall evidence: datasheet / card (Esc aborts)" });
+        }
+        return;
+      }
     }
     if (!mod && !e.altKey && (!e.shiftKey || !["v", "l", "h"].includes(k))) SIMPLE_KEYS[k]?.(e);
   });

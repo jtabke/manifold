@@ -160,6 +160,13 @@ fn collect_card_assets<'a>(card: &'a Card, out: &mut HashSet<&'a str>) {
                 }
             }
         }
+        for meta in model.gates.values() {
+            if let Some(Provenance::Measured { asset }) = &meta.provenance {
+                if !asset.is_empty() {
+                    out.insert(asset.as_str());
+                }
+            }
+        }
     }
 }
 
@@ -674,6 +681,16 @@ fn validate_card_assets(
                 if !assets.contains_key(asset) {
                     return Err(GraphError::Archive(format!(
                         "Card '{}' symbol '{sym}' references missing measured asset '{asset}'.",
+                        card.id
+                    )));
+                }
+            }
+        }
+        for (gate_key, meta) in &model.gates {
+            if let Some(Provenance::Measured { asset }) = &meta.provenance {
+                if !assets.contains_key(asset) {
+                    return Err(GraphError::Archive(format!(
+                        "Card '{}' gate '{gate_key}' references missing measured asset '{asset}'.",
                         card.id
                     )));
                 }

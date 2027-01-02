@@ -315,7 +315,24 @@ export function openCardContextMenu(
   const activeTab = activeTabOf(card, state.snap.cards[cardId]);
   if (world) {
     const gateHit = state.hitRegions.find((r) => r.cardId === cardId && r.kind === "gate" && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect));
-    if (gateHit?.lineIndex !== undefined) entries.push(hdr("GATE"), item("Back-Solve Gate (Multi-Knob)", () => { if (!state.previewBackSolve({ gateCardId: cardId, gateLineIndex: gateHit.lineIndex! })) state.showToast("Back-Solve: no tunable upstream knobs found"); }, { icon: ICON_SPARK }), "sep");
+    if (gateHit?.lineIndex !== undefined) {
+      const gEval = state.snap.cards[cardId]?.gates.find((g) => g.lineIndex === gateHit.lineIndex);
+      const gKey = gEval?.gateKey ?? "";
+      const gMeta = gKey ? card.model?.gates?.[gKey] : undefined;
+      const patchGate = (patch: Partial<{ tier: "hard" | "target" | "hypothesis"; muted: boolean }>, desc: string) => {
+        if (!gKey) return;
+        state.commit([{ op: "setGateMeta", cardId, gateKey: gKey, meta: { tier: patch.tier ?? gMeta?.tier ?? "hard", muted: patch.muted ?? gMeta?.muted ?? false, provenance: gMeta?.provenance ?? null, rationale: gMeta?.rationale ?? null } }], desc);
+      };
+      entries.push(
+        hdr("GATE"),
+        item("Back-Solve Gate (Multi-Knob)", () => { if (!state.previewBackSolve({ gateCardId: cardId, gateLineIndex: gateHit.lineIndex! })) state.showToast("Back-Solve: no tunable upstream knobs found"); }, { icon: ICON_SPARK }),
+        ...(gKey ? [
+          metaSubmenu("Gate Tier", [["hard", "Hard (Enforced)"], ["target", "Target (Advisory)"], ["hypothesis", "Hypothesis (Guess)"]] as const, gMeta?.tier ?? "hard", (v, lbl) => patchGate({ tier: v }, `Set gate ${gKey} -> ${lbl}`)),
+          item(gMeta?.muted ? "Unmute Gate" : "Mute Gate (Non-Destructive)", () => patchGate({ muted: !(gMeta?.muted ?? false) }, `${gMeta?.muted ? "Unmute" : "Mute"} gate ${gKey}`)),
+        ] : []),
+        "sep",
+      );
+    }
 
     const lineHit = state.hitRegions.find((r) => r.cardId === cardId && (r.kind === "line" || r.kind === "scrub" || r.kind === "valueXray" || r.kind === "errorRow") && r.lineIndex !== undefined && pointInRect(world.x, world.y, r.rect));
     if (lineHit?.lineIndex !== undefined) {
@@ -334,7 +351,7 @@ export function openCardContextMenu(
             entries.push(item(`Override in ${activeCase.name}…`, () => hud.openTransientInput(lineHit.rect, defaultRhs, (val) => { const rhs = val.trim(); if (!rhs) return; state.commit([{ op: "upsertCase", case: { ...activeCase, overrides: { ...activeCase.overrides, [ovKey]: rhs } } }], `Override ${sym} in ${activeCase.name}`); state.showToast(`Override ${sym} = ${rhs} in ${activeCase.name}`); }, { autocomplete: true }), { icon: ICON_SPARK }));
             if (curOv !== undefined) entries.push(item(`Clear Override (${activeCase.name})`, () => { const nextOv = { ...activeCase.overrides }; delete nextOv[ovKey]; state.commit([{ op: "upsertCase", case: { ...activeCase, overrides: nextOv } }], `Clear ${sym} override in ${activeCase.name}`); }));
           }
-          const meta = card.model.symbols[sym], baseMeta: SymbolMeta = meta ?? { scaleBy: "none", lock: "tunable" }, isSacred = meta?.lock === "sacred";
+          const meta = card.model.symbols[sym], baseMeta: SymbolMeta = meta ?? { scaleBy: "none", lock: "tunable", role: "design" }, isSacred = meta?.lock === "sacred";
           const patchMeta = (patch: Partial<SymbolMeta>, desc: string) => state.commit([{ op: "setSymbolMeta", cardId, symbol: sym, meta: { ...baseMeta, ...patch } }], `${desc} ${sym}`);
           entries.push(
             item(isSacred ? `Unlock ${sym}` : `Lock ${sym} as Sacred`, () => patchMeta({ lock: isSacred ? "tunable" : "sacred" }, isSacred ? "Unlock" : "Lock"), { icon: ICON_LOCK }),
@@ -342,6 +359,7 @@ export function openCardContextMenu(
               icon: ICON_SLIDERS,
               submenu: [
                 item("Rename Symbol…", () => hud.openTransientInput(lineHit.rect, sym, (val) => { const nextName = val.trim(); if (nextName && nextName !== sym) state.commit([{ op: "renameSymbol", cardId, oldName: sym, newName: nextName }], `Rename ${sym} → ${nextName}`); })),
+                metaSubmenu("Role", [["design", "Design Knob"], ["condition", "Condition (Env)"], ["assumption", "Assumption"], ["limit", "Requirement Limit"]] as const, meta?.role ?? "design", (v, lbl) => patchMeta({ role: v }, `Set role ${lbl}`)),
                 metaSubmenu("Rollup", ROLLUP_OPTS, meta?.rollup ?? null, (v, lbl) => patchMeta({ rollup: v }, `Set rollup ${lbl}`)),
                 metaSubmenu("Scale By", SCALE_OPTS, meta?.scaleBy ?? "none", (v, lbl) => patchMeta({ scaleBy: v }, `Set scaleBy ${lbl}`)),
                 metaSubmenu("Bus Op", BUS_OPTS, meta?.busOp ?? "sum", (v, lbl) => patchMeta({ busOp: v }, `Set busOp ${lbl}`)),

@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use manifold_protocol::{
-    Card, CaseStatus, Command, CommandBatch, Document, Link, LinkAnchor, LinkKind, ModelLayer,
-    PlaneState, ProposalDiff, Rect, RevId, ScalarOrExpr, SemanticChange, SketchMark,
-    SketchModifier, Tab, TabFidelity, ViewKind, VisualLayer,
+    compute_tab_gate_keys, normalize_rhs, parse_gate_header, rename_gate_key_symbol, Card,
+    CaseStatus, Command, CommandBatch, Document, GateMeta, Link, LinkAnchor, LinkKind, ModelLayer,
+    PlaneState, ProposalChangeClass, ProposalDiff, Rect, RevId, ScalarOrExpr, SemanticChange,
+    SketchMark, SketchModifier, SymbolRole, Tab, TabFidelity, ViewKind, VisualLayer,
 };
 use manifold_units::{is_known_unit, parse_unit_expression};
 
@@ -172,6 +173,7 @@ pub fn execute_batch(
                 for case in &mut doc.cases {
                     case.tab_selections.retain(|cid, _| !to_remove.contains(cid));
                     case.muted_cards.retain(|cid| !to_remove.contains(cid));
+                    case.muted_gates.retain(|cid, _| !to_remove.contains(cid));
                     case.active_counts.retain(|cid, _| !to_remove.contains(cid));
                     case.overrides.retain(|k, _| {
                         k.split_once('.')
@@ -227,6 +229,7 @@ pub fn execute_batch(
                     tabs: Vec::new(),
                     active_tab: t.id.clone(),
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 });
                 if let Some(existing) = model.tabs.iter_mut().find(|x| x.id == t.id) {
@@ -254,8 +257,30 @@ pub fn execute_batch(
                         card_id: id.clone(),
                         reason: format!("Unknown tab {tab_id}."),
                     })?;
-                tab.lines = lines.clone();
+                let old_lines = std::mem::replace(&mut tab.lines, lines.clone());
+                let key_remap = compute_gate_key_migration(&old_lines, lines);
+                if !key_remap.is_empty() {
+                    let mut migrated = BTreeMap::new();
+                    for (old_k, meta) in std::mem::take(&mut model.gates) {
+                        let new_k = key_remap.get(&old_k).cloned().unwrap_or(old_k);
+                        migrated.insert(new_k, meta);
+                    }
+                    model.gates = migrated;
+                }
                 card.revision = next_rev;
+                if !key_remap.is_empty() {
+                    for case in &mut doc.cases {
+                        if let Some(list) = case.muted_gates.get_mut(&id) {
+                            for k in list.iter_mut() {
+                                if let Some(nk) = key_remap.get(k) {
+                                    *k = nk.clone();
+                                }
+                            }
+                            list.sort();
+                            list.dedup();
+                        }
+                    }
+                }
             }
             Command::RemoveTab { card_id, tab_id } => {
                 let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
@@ -295,6 +320,33 @@ pub fn execute_batch(
                 }
                 let model = model_mut(&id, card)?;
                 model.symbols.insert(symbol.clone(), meta.clone());
+                card.revision = next_rev;
+            }
+            Command::SetGateMeta {
+                card_id,
+                gate_key,
+                meta,
+            } => {
+                let (id, card) = card_mut(&mut doc, card_id, &aliases)?;
+                let key = gate_key.trim();
+                if key.is_empty() {
+                    return Err(GraphError::InvalidModel {
+                        card_id: id,
+                        reason: "gateKey must be non-empty.".to_string(),
+                    });
+                }
+                let model = model_mut(&id, card)?;
+                match meta {
+                    None => {
+                        model.gates.remove(key);
+                    }
+                    Some(m) if m.is_default() => {
+                        model.gates.remove(key);
+                    }
+                    Some(m) => {
+                        model.gates.insert(key.to_string(), m.clone());
+                    }
+                }
                 card.revision = next_rev;
             }
             Command::SetMuted { card_id, muted } => {
@@ -395,6 +447,18 @@ pub fn execute_batch(
                     .into_iter()
                     .map(|cid| resolve_alias(&cid, &aliases))
                     .collect::<Result<_, _>>()?;
+                c.muted_gates = c
+                    .muted_gates
+                    .into_iter()
+                    .map(|(cid, mut keys)| {
+                        let resolved = resolve_alias(&cid, &aliases)?;
+                        keys.retain(|k| !k.trim().is_empty());
+                        keys.sort();
+                        keys.dedup();
+                        Ok((resolved, keys))
+                    })
+                    .collect::<Result<BTreeMap<_, _>, GraphError>>()?;
+                c.muted_gates.retain(|_, keys| !keys.is_empty());
                 c.active_counts = c
                     .active_counts
                     .into_iter()
@@ -466,6 +530,17 @@ pub fn execute_batch(
                     if let Some(card) = doc.cards.get_mut(cid) {
                         card.muted = true;
                         card.revision = next_rev;
+                    }
+                }
+                for (cid, keys) in &case.muted_gates {
+                    if let Some(card) = doc.cards.get_mut(cid) {
+                        if let Some(model) = &mut card.model {
+                            for key in keys {
+                                let entry = model.gates.entry(key.clone()).or_default();
+                                entry.muted = true;
+                            }
+                            card.revision = next_rev;
+                        }
                     }
                 }
                 for (cid, &ac) in &case.active_counts {
@@ -633,6 +708,14 @@ pub fn execute_batch(
                     if let Some(meta) = model.symbols.remove(old_sym) {
                         model.symbols.insert(new_sym.to_string(), meta);
                     }
+                    if !model.gates.is_empty() {
+                        let mut renamed_gates = BTreeMap::new();
+                        for (k, v) in std::mem::take(&mut model.gates) {
+                            let nk = rename_gate_key_symbol(&k, old_sym, new_sym).unwrap_or(k);
+                            renamed_gates.insert(nk, v);
+                        }
+                        model.gates = renamed_gates;
+                    }
                     card.revision = next_rev;
 
                     // Cascade to LinkAnchor::Symbol on document links & case added_links
@@ -644,6 +727,15 @@ pub fn execute_batch(
                     for case in &mut doc.cases {
                         if let Some(expr) = case.overrides.remove(&old_scoped) {
                             case.overrides.insert(new_scoped.clone(), expr);
+                        }
+                        if let Some(keys) = case.muted_gates.get_mut(&id) {
+                            for k in keys.iter_mut() {
+                                if let Some(nk) = rename_gate_key_symbol(k, old_sym, new_sym) {
+                                    *k = nk;
+                                }
+                            }
+                            keys.sort();
+                            keys.dedup();
                         }
                         for link in &mut case.added_links {
                             rename_symbol_in_link(link, &id, old_sym, new_sym);
@@ -1552,7 +1644,20 @@ fn rename_symbol_in_view(
                 }
             }
         }
-        ViewKind::Tornado { .. } | ViewKind::Blueprint2D | ViewKind::CompareMatrix => {}
+        ViewKind::Tornado {
+            gate_card,
+            gate_key,
+            ..
+        } => {
+            if gate_card.as_deref() == Some(target_card_id) {
+                if let Some(gk) = gate_key.as_mut() {
+                    if let Some(nk) = rename_gate_key_symbol(gk, old_name, new_name) {
+                        *gk = nk;
+                    }
+                }
+            }
+        }
+        ViewKind::Blueprint2D | ViewKind::CompareMatrix => {}
     }
 }
 
@@ -1882,6 +1987,22 @@ pub fn compute_diff(before: &Document, after: &Document) -> ProposalDiff {
                             }
                         }
                     }
+                    if bm.gates != am.gates {
+                        let all_keys: BTreeSet<&String> =
+                            bm.gates.keys().chain(am.gates.keys()).collect();
+                        for key in all_keys {
+                            let bg = bm.gates.get(key).cloned().unwrap_or_else(GateMeta::default);
+                            let ag = am.gates.get(key).cloned().unwrap_or_else(GateMeta::default);
+                            if bg != ag {
+                                semantic_changes.push(SemanticChange::GateMetaChanged {
+                                    card_id: id.clone(),
+                                    gate_key: key.clone(),
+                                    tier: ag.tier,
+                                    muted: ag.muted,
+                                });
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
@@ -1904,6 +2025,8 @@ pub fn compute_diff(before: &Document, after: &Document) -> ProposalDiff {
         .map(|s| (*s).clone())
         .collect();
 
+    let change_classes = classify_proposal_changes(before, after, &semantic_changes);
+
     ProposalDiff {
         added_cards,
         updated_cards,
@@ -1911,5 +2034,137 @@ pub fn compute_diff(before: &Document, after: &Document) -> ProposalDiff {
         added_links,
         removed_links,
         semantic_changes,
+        change_classes,
     }
+}
+
+fn compute_gate_key_migration(
+    old_lines: &[String],
+    new_lines: &[String],
+) -> BTreeMap<String, String> {
+    let old_keys = compute_tab_gate_keys(old_lines);
+    let new_keys = compute_tab_gate_keys(new_lines);
+    let new_set: HashSet<&String> = new_keys.values().collect();
+    let old_set: HashSet<&String> = old_keys.values().collect();
+
+    let mut disappeared: Vec<(String, String, String)> = Vec::new();
+    for (idx, key) in &old_keys {
+        if !new_set.contains(key) {
+            if let Some((lhs, _, rhs)) = parse_gate_header(&old_lines[*idx as usize]) {
+                disappeared.push((key.clone(), lhs, normalize_rhs(rhs)));
+            }
+        }
+    }
+    let mut appeared: Vec<(String, String, String)> = Vec::new();
+    for (idx, key) in &new_keys {
+        if !old_set.contains(key) {
+            if let Some((lhs, _, rhs)) = parse_gate_header(&new_lines[*idx as usize]) {
+                appeared.push((key.clone(), lhs, normalize_rhs(rhs)));
+            }
+        }
+    }
+    let mut remap = BTreeMap::new();
+    for (ok, olhs, orhs) in &disappeared {
+        let matches: Vec<&String> = appeared
+            .iter()
+            .filter(|(_, nlhs, nrhs)| nlhs == olhs && nrhs == orhs)
+            .map(|(nk, _, _)| nk)
+            .collect();
+        if matches.len() == 1 {
+            remap.insert(ok.clone(), matches[0].clone());
+        }
+    }
+    remap
+}
+
+fn classify_proposal_changes(
+    before: &Document,
+    after: &Document,
+    semantic_changes: &[SemanticChange],
+) -> Vec<ProposalChangeClass> {
+    let mut classes = BTreeSet::new();
+    for sc in semantic_changes {
+        match sc {
+            SemanticChange::GateMetaChanged { .. } => {
+                classes.insert(ProposalChangeClass::RequirementChange);
+            }
+            SemanticChange::TabSwitched { .. }
+            | SemanticChange::CardMuted { .. }
+            | SemanticChange::SketchChanged { .. } => {
+                classes.insert(ProposalChangeClass::DesignChange);
+            }
+            SemanticChange::LinesChanged {
+                card_id,
+                before: bl,
+                after: al,
+                ..
+            } => {
+                let model_syms = after
+                    .cards
+                    .get(card_id)
+                    .and_then(|c| c.model.as_ref())
+                    .map(|m| &m.symbols);
+                let old_gates: HashSet<&str> = bl
+                    .iter()
+                    .filter(|l| parse_gate_header(l).is_some())
+                    .map(String::as_str)
+                    .collect();
+                let new_gates: HashSet<&str> = al
+                    .iter()
+                    .filter(|l| parse_gate_header(l).is_some())
+                    .map(String::as_str)
+                    .collect();
+                if old_gates != new_gates {
+                    classes.insert(ProposalChangeClass::RequirementChange);
+                }
+                let old_eqs: HashSet<&str> = bl
+                    .iter()
+                    .filter(|l| parse_gate_header(l).is_none())
+                    .map(String::as_str)
+                    .collect();
+                let new_eqs: HashSet<&str> = al
+                    .iter()
+                    .filter(|l| parse_gate_header(l).is_none())
+                    .map(String::as_str)
+                    .collect();
+                if old_eqs != new_eqs {
+                    let mut saw_role = false;
+                    for line in new_eqs.symmetric_difference(&old_eqs) {
+                        let (code, _) = split_code_and_comment(line);
+                        if let Some((_, lhs, _, _)) = match_assignment(code) {
+                            let role = model_syms
+                                .and_then(|m| m.get(lhs))
+                                .map(|sm| sm.role)
+                                .unwrap_or(SymbolRole::Design);
+                            match role {
+                                SymbolRole::Design => {
+                                    classes.insert(ProposalChangeClass::DesignChange);
+                                }
+                                SymbolRole::Condition | SymbolRole::Assumption => {
+                                    classes.insert(ProposalChangeClass::AssumptionChange);
+                                }
+                                SymbolRole::Limit => {
+                                    classes.insert(ProposalChangeClass::RequirementChange);
+                                }
+                            }
+                            saw_role = true;
+                        }
+                    }
+                    if !saw_role {
+                        classes.insert(ProposalChangeClass::DesignChange);
+                    }
+                }
+            }
+            SemanticChange::QuantityChanged { .. } => {
+                classes.insert(ProposalChangeClass::DesignChange);
+            }
+        }
+    }
+    // Check if any Case muted_gates changed
+    if before.cases.iter().map(|c| (&c.id, &c.muted_gates)).collect::<Vec<_>>()
+        != after.cases.iter().map(|c| (&c.id, &c.muted_gates)).collect::<Vec<_>>()
+    {
+        classes.insert(ProposalChangeClass::RequirementChange);
+    }
+    classes.into_iter().collect()
 }

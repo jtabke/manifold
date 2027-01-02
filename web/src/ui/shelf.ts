@@ -46,7 +46,7 @@ export function spawnPhysicsBlock(state: AppState, hud: HudController, block: Ph
   }
   const id = state.commit(cmds, `Add ${block.name}`).aliases["blk"] ?? null;
   if (id) {
-    if (block.id === "bus") state.commit([{ op: "setSymbolMeta", cardId: id, symbol: "bus_in", meta: { scaleBy: "none", lock: "tunable", busOp: "sum" } }], "Configure bus sum");
+    if (block.id === "bus") state.commit([{ op: "setSymbolMeta", cardId: id, symbol: "bus_in", meta: { scaleBy: "none", lock: "tunable", role: "design", busOp: "sum" } }], "Configure bus sum");
     state.expandedMathCards.add(id); state.selectCard(id); hud.renderHud();
   }
   playGameTone("pass");

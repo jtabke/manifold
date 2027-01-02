@@ -118,7 +118,7 @@ pub fn mcp_tools_list() -> JsonValue {
     });
     let inspect = json!({
         "name": "inspect_graph",
-        "description": "Inspect Cards, Links, Cases, gates, equations, and optional Compare Matrix or assets.",
+        "description": "Read revision, Cards, Links, Cases, gates and equations. Check constraintHealth for ungroundedHardGates and mutedGates, then explore with action audit.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -134,7 +134,7 @@ pub fn mcp_tools_list() -> JsonValue {
     });
     let prepare = json!({
         "name": "prepare_edit",
-        "description": "Stage a CommandBatch and return Proposal diff, semantic changes, gate deltas, and issues. Routes to live manifoldd when connected.",
+        "description": "After audit and verification, propose a CommandBatch for review. Check diff.changeClasses, gate deltas and issues. Never mute or relax verified gates without human authorization. Stages in manifoldd when connected.",
         "inputSchema": {
             "type": "object",
             "required": ["batch"],
@@ -154,12 +154,12 @@ pub fn mcp_tools_list() -> JsonValue {
     });
     let explore = json!({
         "name": "explore",
-        "description": "Run Rust physics & layout queries: impact, sensitivity, sweep, solve_for, pareto, feasible_map_2d, feasible_map_3d, back_solve, adversarial_stress, bound, calibrate, tornado, or auto_organize.",
+        "description": "Run physics and layout queries. Start with action audit. Use recommendedQuestions and decisionReversals to verify ungrounded blockers with the human or a source before back_solve or sizing hardware. Then propose via prepare_edit.",
         "inputSchema": {
             "type": "object",
             "required": ["action"],
             "properties": {
-                "action": { "type": "string", "enum": ["impact", "sensitivity", "sweep", "solve_for", "pareto", "feasible_map_2d", "feasible_map_3d", "back_solve", "adversarial_stress", "bound", "calibrate", "tornado", "auto_organize"] },
+                "action": { "type": "string", "enum": ["impact", "sensitivity", "sweep", "solve_for", "pareto", "feasible_map_2d", "feasible_map_3d", "back_solve", "adversarial_stress", "bound", "calibrate", "tornado", "audit", "auto_organize"] },
                 "cardId": { "type": "string" },
                 "cardIds": { "type": "array", "items": { "type": "string" } },
                 "symbol": { "type": "string" },
@@ -183,6 +183,7 @@ pub fn mcp_tools_list() -> JsonValue {
                 "yMax": { "type": "number" },
                 "yUnit": { "type": "string" },
                 "resolution": { "type": "integer" },
+                "relaxPct": { "type": "number" },
                 "targetMarginPct": { "type": "number" },
                 "maxDeltaPct": { "type": "number" },
                 "targets": { "type": "array", "items": { "type": "object" } },
@@ -283,10 +284,17 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
             "symbolMeta": {
                 "unit?": "string",
                 "lock": "tunable|sacred",
+                "role": "design|condition|assumption|limit",
                 "optimize?": "minimize|maximize",
                 "rollup": "sum|max|min",
                 "busOp": "sum|max|min",
                 "scaleBy": "none|installedCount|activeCount"
+            },
+            "gateMeta": {
+                "tier": "hard|target|hypothesis",
+                "muted": "bool",
+                "provenance?": "measured|cited|plugin|estimate|target",
+                "rationale?": "string"
             },
             "tabFidelityVariants": [
                 { "kind": "equations" },
@@ -324,7 +332,7 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                     "id": "night", "name": "336h Night", "status": "draft",
                     "kind": { "kind": "overlay" },
                     "overrides": { "c1.T_sink": "120 K" },
-                    "tabSelections": {}, "mutedCards": [], "activeCounts": {},
+                    "tabSelections": {}, "mutedCards": [], "mutedGates": {}, "activeCounts": {},
                     "addedCards": [], "addedLinks": []
                 }
             },
@@ -351,6 +359,7 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "bound": { "optional": ["cardId", "gateLineIndex", "maxBoxes", "caseIds"] },
                 "calibrate": { "required": ["targets"], "optional": ["knobs", "maxDeltaPct", "caseIds"] },
                 "tornado": { "optional": ["cardId", "gateLineIndex", "caseIds"] },
+                "audit": { "optional": ["relaxPct", "caseIds"], "returns": "ConstraintAuditResult (loadBearing, gateRelaxations, decisionReversals, recommendedQuestions, coverage)" },
                 "auto_organize": { "optional": ["cardIds"], "returns": "CommandBatch ready for prepare_edit" }
             },
             "registeredPlugins": ctx.effective_registered_plugins()
@@ -369,6 +378,7 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
                 "patchTabLines": { "cardId": "id", "tabId": "id", "lines": ["x = 10 kW"] },
                 "removeTab": { "cardId": "id", "tabId": "id" },
                 "setSymbolMeta": { "cardId": "id", "symbol": "sym", "meta": "SymbolMeta" },
+                "setGateMeta": { "cardId": "id", "gateKey": "T_j<=", "meta": "GateMeta|null" },
                 "setMuted": { "cardId": "id", "muted": true },
                 "setTags": { "cardId": "id", "tags": ["subsystem"] },
                 "setPlanes": { "cardId": "id", "planes": "PlaneState[3]" },
@@ -506,6 +516,7 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                             if let Some(model) = &c.model {
                                 map.insert("tabs".into(), serde_json::to_value(&model.tabs).unwrap_or(json!([])));
                                 map.insert("symbolMeta".into(), serde_json::to_value(&model.symbols).unwrap_or(json!({})));
+                                map.insert("gateMeta".into(), json!(model.gates));
                             }
                             map.insert("planes".into(), serde_json::to_value(c.planes).unwrap_or(json!([])));
                         }
@@ -520,6 +531,13 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                 "activeCases": snap.active_cases,
                 "passingGates": snap.passing_gates,
                 "totalGates": snap.total_gates,
+                "constraintHealth": {
+                    "advisoryPassingGates": snap.advisory_passing_gates,
+                    "advisoryTotalGates": snap.advisory_total_gates,
+                    "mutedGates": snap.muted_gates,
+                    "ungroundedHardGates": snap.ungrounded_hard_gates,
+                    "topLoadBearing": snap.load_bearing.iter().take(5).collect::<Vec<_>>(),
+                },
                 "caseErrors": snap.case_errors,
                 "cards": cards,
                 "staleLinks": snap.stale_links,
@@ -893,6 +911,16 @@ fn call_tool(name: &str, args: &JsonValue, ctx: &mut McpContext) -> Result<(Json
                         case_ids.as_deref(),
                         card_id.zip(gate_line),
                         max_boxes,
+                    );
+                    Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
+                }
+                "audit" => {
+                    let relax_pct = args.get("relaxPct").and_then(JsonValue::as_f64);
+                    let res = manifold_eval::audit_constraints_with_plugins(
+                        ctx.engine.document(),
+                        case_ids.as_deref(),
+                        relax_pct,
+                        &ctx.plugin_cache,
                     );
                     Ok((serde_json::to_value(res).map_err(|e| e.to_string())?, false))
                 }
@@ -1430,6 +1458,76 @@ mod tests {
     };
 
     #[test]
+    fn audit_then_preview_surfaces_requirement_changes_and_gate_warnings() {
+        let mut engine = GraphEngine::new("audit");
+        let mut call = |id: u32, name: &str, arguments: JsonValue| -> JsonValue {
+            let req = json!({
+                "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            });
+            let resp = handle_mcp_request_simple(&req, &mut engine, None).unwrap();
+            assert_eq!(resp["result"]["isError"], false, "{resp}");
+            serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        let cited = json!({ "kind": "cited", "reference": "Fixture spec, section 1" });
+        let setup = call(
+            1,
+            "prepare_edit",
+            json!({
+                "apply": true,
+                "batch": { "expectedRevision": 0, "commands": [{
+                    "op": "addCard", "card": {
+                        "id": "c", "name": "Fixture",
+                        "bounds": { "x": 0, "y": 0, "width": 240, "height": 160 },
+                        "model": {
+                            "activeTab": "t",
+                            "tabs": [{ "id": "t", "name": "Test", "fidelity": { "kind": "equations" },
+                                "lines": ["x = 11", "x <= 10", "x >= 5"] }],
+                            "gates": { "x>=": { "tier": "hard", "provenance": cited } }
+                        }
+                    }
+                }] }
+            }),
+        );
+        let audit = call(2, "explore", json!({ "action": "audit" }));
+        assert_eq!(audit["coverage"]["ungroundedHardGates"], 1);
+        assert_eq!(audit["loadBearing"][0]["gateKey"], "x<=");
+        assert!(audit["recommendedQuestions"][0]
+            .as_str()
+            .unwrap()
+            .contains("x <= 10"));
+
+        let preview = call(
+            3,
+            "prepare_edit",
+            json!({
+                "batch": { "expectedRevision": setup["currentRevision"], "commands": [
+                    { "op": "patchTabLines", "cardId": "c", "tabId": "t",
+                      "lines": ["x = 11", "x <= 9", "x >= 5"] },
+                    { "op": "setGateMeta", "cardId": "c", "gateKey": "x>=",
+                      "meta": { "tier": "hard", "muted": true, "provenance": cited } }
+                ] }
+            }),
+        );
+        assert_eq!(preview["applied"], false);
+        assert_eq!(preview["currentRevision"], setup["currentRevision"]);
+        assert_eq!(
+            preview["diff"]["changeClasses"],
+            json!(["requirementChange"])
+        );
+        for code in ["ungrounded_hard_gate", "verified_gate_muted"] {
+            assert!(
+                preview["issues"].as_array().unwrap().iter().any(|issue| {
+                    issue["severity"] == "warning"
+                        && issue["code"] == code
+                        && issue["cardId"] == "c"
+                }),
+                "{preview}"
+            );
+        }
+    }
+
+    #[test]
     fn mcp_tools_list_stays_under_6kb_and_calibrate_roundtrips() {
         let manifest_bytes = serde_json::to_string(&mcp_tools_list()).unwrap().len();
         assert!(
@@ -1470,6 +1568,7 @@ mod tests {
                 }],
                 active_tab: "default".into(),
                 symbols: BTreeMap::new(),
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,
@@ -1570,6 +1669,7 @@ mod tests {
                 }],
                 active_tab: "default".into(),
                 symbols: BTreeMap::new(),
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,
@@ -1607,6 +1707,7 @@ mod tests {
                 }],
                 active_tab: "default".into(),
                 symbols: BTreeMap::new(),
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,
@@ -1797,6 +1898,7 @@ mod tests {
             overrides: back_res.overrides,
             tab_selections: BTreeMap::new(),
             muted_cards: vec![],
+            muted_gates: BTreeMap::new(),
             active_counts: BTreeMap::new(),
             added_cards: vec![],
             added_links: vec![],
@@ -1887,6 +1989,7 @@ mod tests {
                         }],
                         active_tab: "default".into(),
                         symbols: BTreeMap::new(),
+                        gates: BTreeMap::new(),
                         iterative: true,
                     }),
                     data: None,
@@ -1989,6 +2092,7 @@ mod tests {
                                 }],
                                 active_tab: "default".into(),
                                 symbols: BTreeMap::new(),
+                                gates: BTreeMap::new(),
                                 iterative: false,
                             }),
                             data: None,
@@ -2159,6 +2263,7 @@ mod tests {
                         }],
                         active_tab: "rc".into(),
                         symbols: BTreeMap::new(),
+                        gates: BTreeMap::new(),
                         iterative: false,
                     }),
                     data: None,

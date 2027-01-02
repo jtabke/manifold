@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::graph::{
-    Card, CardId, Case, CaseId, DataLayer, Link, LinkAnchor, LinkId, LinkKind, MarkupStroke,
-    ModelLayer, PlaneState, Point2D, Rect, RevId, RollupKind, SketchFrame, SketchMark,
-    SketchModifier, SymbolMeta, Tab, TabId, VisualLayer,
+    Card, CardId, Case, CaseId, DataLayer, GateMeta, GateTier, Link, LinkAnchor, LinkId, LinkKind,
+    MarkupStroke, ModelLayer, PlaneState, Point2D, Rect, RevId, RollupKind, SketchFrame,
+    SketchMark, SketchModifier, SymbolMeta, Tab, TabId, VisualLayer,
 };
 
 mod double_option {
@@ -117,6 +117,13 @@ pub enum Command {
         card_id: CardId,
         symbol: String,
         meta: SymbolMeta,
+    },
+    /// Surgically set or clear epistemic metadata (`GateTier`, `muted`, `provenance`, `rationale`) on a gate.
+    SetGateMeta {
+        card_id: CardId,
+        gate_key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        meta: Option<GateMeta>,
     },
     SetMuted {
         card_id: CardId,
@@ -284,6 +291,22 @@ pub enum SemanticChange {
         mark_count_after: u32,
         modifier_count_after: u32,
     },
+    GateMetaChanged {
+        card_id: CardId,
+        gate_key: String,
+        tier: GateTier,
+        muted: bool,
+    },
+}
+
+/// High-level semantic classification of a staged Proposal so humans immediately see
+/// whether an agent is proposing a hardware redesign, an assumption edit, or a requirement relaxation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProposalChangeClass {
+    DesignChange,
+    AssumptionChange,
+    RequirementChange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
@@ -296,6 +319,8 @@ pub struct ProposalDiff {
     pub removed_links: Vec<LinkId>,
     #[serde(default)]
     pub semantic_changes: Vec<SemanticChange>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub change_classes: Vec<ProposalChangeClass>,
 }
 
 /// Staged proposal returned by `prepare_edit` for human Apply / Dismiss review.

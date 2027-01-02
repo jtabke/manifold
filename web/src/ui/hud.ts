@@ -9,7 +9,7 @@ import {
 import { FONT_MONO_BOLD, getTheme, subsystemAccent, THEME_LIST, truncateToWidth } from "../viewport/theme.ts";
 import { ACTIONS, addCsvCard, addFeasibleMapCard, addOutputCard, addSankeyCard, matchActions } from "./actions.ts";
 import { openCardContextMenu, openCrystallizeMenu, showContextMenu } from "./contextMenu.ts";
-import { ICON_BP, ICON_CARD, ICON_CHEVRON, ICON_EDIT, ICON_MAP, ICON_ORG, ICON_PAUSE, ICON_PLAY, ICON_RADAR, ICON_SANKEY, ICON_SEQ, ICON_TABLE } from "./icons.ts";
+import { ICON_BP, ICON_CARD, ICON_CHEVRON, ICON_EDIT, ICON_MAP, ICON_ORG, ICON_PAUSE, ICON_PLAY, ICON_RADAR, ICON_SANKEY, ICON_SEQ, ICON_TABLE, svg16 } from "./icons.ts";
 import { openCardInspector, openCaseInspector } from "./inspector.ts";
 import { openWorkspaceView, setWorkspacePreset, toggleWorkspacePreset } from "./workspace.ts";
 
@@ -32,6 +32,9 @@ export interface InputOpts {
 
 const AC_FUNCS = ["solve(", "state(", "prev(", "lookup(", "interp(", "interp2d(", "min(", "max(", "clamp(", "sqrt(", "exp(", "ln(", "sin(", "cos("];
 type AcItem = { text: string; kind: "sym" | "fn" | "unit" | "wire"; cardId?: string; sub?: string };
+const ICON_WARN = svg16('<path d="M8 2.2L14 13.2H2L8 2.2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.2V9.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.7" fill="currentColor"/>', 11);
+const PROP_CLASS_LBL: Record<string, string> = { designChange: "DESIGN", assumptionChange: "ASSUMPTION", requirementChange: "REQUIREMENT" };
+const PROP_GUARD_LBL: Record<string, string> = { ungrounded_hard_gate: "UNGROUNDED GATE", verified_gate_muted: "VERIFIED MUTED", condition_modified: "CONDITION EDITED" };
 
 const fmtDur = (s: number): string =>
   s >= 3600 ? `${+(s / 3600).toFixed(1)} h` : s >= 60 ? `${+(s / 60).toFixed(1)} m` : `${+s.toFixed(1)} s`;
@@ -88,26 +91,18 @@ export function initHud(state: AppState): HudController {
       statusErrors.textContent = `${activeErrors.length} error${activeErrors.length === 1 ? "" : "s"}`;
       statusErrors.title = `${activeErrors[0].message} — click to jump`;
     }
-    let best: { cardId: string; cardName: string; gateRaw: string; marginPct: number; pass: boolean } | null = null;
-    if (snap.totalGates > 0) {
-      for (const ce of Object.values(snap.cards)) {
-        const card = state.doc.cards[ce.cardId];
-        if (!card) continue;
-        for (const g of ce.gates) {
-          if (g.marginPct == null || !Number.isFinite(g.marginPct)) continue;
-          if (!best || (!g.pass && best.pass) || (g.pass === best.pass && g.marginPct < best.marginPct)) {
-            best = { cardId: ce.cardId, cardName: card.name, gateRaw: g.raw, marginPct: g.marginPct, pass: g.pass };
-          }
-        }
-      }
-    }
+    const best = snap.bottleneck ?? null;
     bottleneckCardId = best?.cardId ?? null;
     statusBottleneck.classList.toggle("hidden", !best);
     if (best) {
       const pctStr = `${best.marginPct >= 0 ? "+" : ""}${Math.round(best.marginPct) || 0}%`;
-      statusBottleneck.innerHTML = `${ICON_RADAR}<span class="bottleneck-label">${escapeHtml(best.cardName)}</span> <span class="bottleneck-pct">${pctStr}</span>`;
+      const guessStyle = best.visualGrade === "guess" ? ' style="text-decoration:underline dotted"' : "";
+      const lbCount = snap.loadBearing?.length ?? 0;
+      const lbTag = lbCount > 0 ? ` · ${lbCount}?` : "";
+      const shortSym = best.gateKey.replace(/[<>=#].*$/, "").trim() || best.cardName;
+      statusBottleneck.innerHTML = `${ICON_RADAR}<span class="bottleneck-label"${guessStyle}>${escapeHtml(shortSym)}</span> <span class="bottleneck-pct">${pctStr}${lbTag}</span>`;
       statusBottleneck.classList.toggle("is-fail", !best.pass);
-      statusBottleneck.title = `Tightest gate: ${best.cardName} (${best.gateRaw}, ${pctStr}) — click to jump`;
+      statusBottleneck.title = `Tightest gate: ${best.cardName} (${best.raw}, ${pctStr}, ${best.visualGrade})${lbCount > 0 ? ` · ${lbCount} load-bearing ungrounded assumption(s)` : ""} — click to jump`;
     }
   };
   function stopSeqPlayback(): void {
@@ -527,6 +522,7 @@ export function initHud(state: AppState): HudController {
       addSection("Analyze & View");
       addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_CARD}</span>Open Block Shelf Pane</span><span class="status-muted">Shelf</span>`, () => openWorkspaceView("shelf"));
       addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_MAP}</span>Explore Frontier &amp; 2D Feasible Map</span><span class="status-muted">Explore</span>`, () => openWorkspaceView("map2d"));
+      addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_RADAR}</span>Audit Constraints &amp; Assumptions (Who Says?)</span><span class="status-muted">Audit</span>`, () => openWorkspaceView("audit"));
       addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_TABLE}</span>Compare Cases Matrix</span><kbd>C</kbd>`, () => toggleWorkspacePreset("review"));
       addItem(`<span class="ctx-label"><span class="ctx-icon">${ICON_ORG}</span>Auto-Organize Layout</span><kbd>⇧L</kbd>`, () => state.organizeLayout());
       return;
@@ -627,6 +623,23 @@ export function initHud(state: AppState): HudController {
     foot.append(btnAdd, btnNewPhase, btnCreate); wrap.append(nameIn, rowsEl, foot);
     casePopover.appendChild(wrap); casePopover.classList.remove("hidden"); nameIn.focus(); nameIn.select();
   }
+  const adoptEpistemic = (sn: EvaluatedSnapshot, fallback: string) => {
+    const lb = sn.loadBearing?.length ?? 0, mg = sn.mutedGates ?? 0;
+    const bits = [...(lb > 0 ? [`${lb} ${lb === 1 ? "guess" : "guesses"}`] : []), ...(mg > 0 ? [`${mg} lifted`] : [])];
+    return bits.length ? { text: `Adopt · ${bits.join(", ")}`, title: `Epistemic risk: ${bits.join(" and ")}` } : { text: fallback, title: "" };
+  };
+  const renderProposalMeta = () => {
+    const metaEl = document.getElementById("proposal-meta"); if (!metaEl) return;
+    const list = Array.from(state.proposalQueue.values()), p = list.length ? list[((state.proposalIndex % list.length) + list.length) % list.length] : null;
+    const classes = (p?.diff.changeClasses ?? []).filter((c) => c in PROP_CLASS_LBL), warns = (p?.issues ?? []).filter((i) => i.code in PROP_GUARD_LBL);
+    metaEl.innerHTML = ""; metaEl.classList.toggle("hidden", !p || (!classes.length && !warns.length));
+    if (!p || (!classes.length && !warns.length)) return;
+    if (classes.length) { const row = el("div", "prop-pills"); for (const cls of classes) row.appendChild(el("span", `prop-pill is-${cls}`, PROP_CLASS_LBL[cls])); metaEl.appendChild(row); }
+    for (const iss of warns) { const w = el("div", "prop-warn"); w.innerHTML = `<span class="prop-warn-tag">${ICON_WARN}${PROP_GUARD_LBL[iss.code]}</span><span>${escapeHtml(iss.message)}</span>`; if (iss.cardId && state.doc.cards[iss.cardId]) w.onclick = () => state.selectCard(iss.cardId!, true); metaEl.appendChild(w); }
+  };
+  const propMo = new MutationObserver(renderProposalMeta);
+  if (document.getElementById("proposal-summary")) propMo.observe($("proposal-summary"), { childList: true, characterData: true, subtree: true });
+  if (document.getElementById("proposal-bar")) propMo.observe($("proposal-bar"), { attributes: true, attributeFilter: ["class"] });
   function renderHud(): void {
     const docNameEl = $("doc-name");
     docNameEl.textContent = state.doc.id;
@@ -646,14 +659,15 @@ export function initHud(state: AppState): HudController {
       const endPreview = (restore: boolean) => { state.hoverPreviewCase = null; state.blinkActive = false; if (restore && state.baselineSnap) state.snap = state.baselineSnap; state.baselineSnap = null; blinkEl.textContent = "BLINK COMPARE"; if (restore) { blinkEl.classList.add("hidden"); state.scheduleDraw(); } };
       btn.onmouseenter = () => { if (c.id === activeCaseId || state.blinkActive) return; if (seqPlaying) stopSeqPlayback(); state.hoverPreviewCase = c.id; state.baselineSnap = state.snap; state.snap = state.engine.evaluateActive([c.id]); state.blinkActive = true; blinkEl.textContent = `PREVIEW: ${c.name}`; blinkEl.classList.remove("hidden"); state.scheduleDraw(); };
       btn.onmouseleave = () => { if (state.hoverPreviewCase === c.id) endPreview(true); };
-      btn.onclick = () => { endPreview(false); casePopover.classList.add("hidden"); if (c.id === activeCaseId) { const r = btn.getBoundingClientRect(); openCaseInspector(state, c.id, { x: r.left, y: r.bottom + 6 }, openSequenceBuilder); } else state.commit([{ op: "setActiveCases", caseIds: [c.id] }]); };
+      btn.onclick = () => { endPreview(false); casePopover.classList.add("hidden"); if (c.id === activeCaseId) { const r = btn.getBoundingClientRect(); openCaseInspector(state, c.id, { x: r.left, y: r.bottom + 6 }, openSequenceBuilder); const b = document.querySelector<HTMLButtonElement>("#inspector-popover .insp-actions .primary-btn"); if (b) { const info = adoptEpistemic(state.snap, "Adopt to Baseline"); b.textContent = info.text; if (info.title) b.title = info.title; } } else state.commit([{ op: "setActiveCases", caseIds: [c.id] }]); };
       btn.oncontextmenu = (e) => {
         e.preventDefault(); endPreview(true);
+        const adoptInfo = c.status !== "adopted" ? adoptEpistemic(c.id === activeCaseId ? state.snap : state.engine.evaluateActive([c.id]), "Adopt as Baseline") : null;
         showContextMenu(state, e.clientX, e.clientY, [
           { kind: "header", text: "CASE · ", sym: c.name },
           { kind: "item", label: "Rename…", onClick: () => openScreenInput(btn.getBoundingClientRect(), c.name, (val) => { if (val.trim()) state.commit([{ op: "upsertCase", case: { ...c, name: val.trim() } }], `Rename Case ${c.name}`); }) },
           { kind: "item", label: "Duplicate", onClick: () => { const id = uniqueCaseId(state.doc, "case"); state.commit([{ op: "upsertCase", case: { ...JSON.parse(JSON.stringify(c)), id, name: `${c.name} copy`, status: "draft" as const } }, { op: "setActiveCases", caseIds: [id] }], `Duplicate ${c.name}`); } },
-          ...(c.status !== "adopted" ? [{ kind: "item" as const, label: "Adopt as Baseline", onClick: () => { state.commit([{ op: "adoptCase", caseId: c.id }], `Adopt ${c.name}`); state.showToast(`Adopted Case: ${c.name}`); } }] : []),
+          ...(adoptInfo ? [{ kind: "item" as const, label: adoptInfo.text, onClick: () => { state.commit([{ op: "adoptCase", caseId: c.id }], `Adopt ${c.name}`); state.showToast(`Adopted Case: ${c.name}`); } }] : []),
           ...(state.doc.cases.length > 1 ? ["sep" as const, { kind: "item" as const, label: "Delete Case", danger: true, onClick: () => { state.commit([{ op: "deleteCase", caseId: c.id }], `Delete ${c.name}`); state.showToast(`Deleted Case: ${c.name}`); } }] : []),
         ]);
       };
@@ -706,6 +720,7 @@ export function initHud(state: AppState): HudController {
     btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`;
     const perfStr = `rev ${state.doc.revision} · ${state.engine.lastEvalMs.toFixed(1)} ms`;
     syncGateStatus(state.snap); statusGates.title = `Jump to failing requirement gate · ${perfStr}`;
+    renderProposalMeta();
     renderSequenceBar(activeCaseObj);
     if (!outlinerRail.classList.contains("hidden")) renderOutliner();
   }
@@ -840,7 +855,7 @@ export function initHud(state: AppState): HudController {
   planePillsEl.querySelectorAll<HTMLButtonElement>("button[data-plane]").forEach((btn) => {
     btn.onclick = () => { state.globalPlanes[Number(btn.dataset.plane)] = !state.globalPlanes[Number(btn.dataset.plane)]; renderHud(); state.scheduleDraw(); };
   });
-  btnMargins.onclick = () => { state.lensIdx = (state.lensIdx + 1) % LENSES.length; renderHud(); state.scheduleDraw(); };
+  btnMargins.onclick = () => { state.lensIdx = state.lensIdx === 1 ? 0 : 1; renderHud(); state.scheduleDraw(); };
   $("btn-share").onclick = async () => {
     try {
       const encoded = await encodeShareDoc(state.engine.saveCanonicalJson());

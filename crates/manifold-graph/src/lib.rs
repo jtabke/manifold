@@ -161,6 +161,7 @@ impl GraphEngine {
                 overrides: BTreeMap::new(),
                 tab_selections: BTreeMap::new(),
                 muted_cards: Vec::new(),
+                muted_gates: BTreeMap::new(),
                 active_counts: BTreeMap::new(),
                 added_cards: Vec::new(),
                 added_links: Vec::new(),
@@ -433,6 +434,7 @@ mod tests {
                 }],
                 active_tab: "default".into(),
                 symbols: BTreeMap::new(),
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,
@@ -745,6 +747,7 @@ mod tests {
             ]),
             tab_selections: BTreeMap::new(),
             muted_cards: Vec::new(),
+            muted_gates: BTreeMap::new(),
             active_counts: BTreeMap::new(),
             added_cards: Vec::new(),
             added_links: Vec::new(),
@@ -1026,6 +1029,7 @@ mod tests {
                             overrides: BTreeMap::from([("pwr.C".into(), "220 uF".into())]),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -1256,6 +1260,7 @@ mod tests {
                         overrides: BTreeMap::new(),
                         tab_selections: BTreeMap::new(),
                         muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                         active_counts: BTreeMap::new(),
                         added_cards: vec![make_card("extra", "Extra", vec!["y = 2"])],
                         added_links: vec![dup_link.clone(), dup_link, dup_link_diff_id],
@@ -1391,6 +1396,7 @@ mod tests {
                     overrides: BTreeMap::new(),
                     tab_selections: BTreeMap::new(),
                     muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                     active_counts: BTreeMap::new(),
                     added_cards: vec![],
                     added_links: vec![],
@@ -1433,6 +1439,7 @@ mod tests {
                             overrides: BTreeMap::from([("a.m".into(), "9 kg".into())]),
                             tab_selections: BTreeMap::new(),
                             muted_cards: vec![],
+                            muted_gates: BTreeMap::new(),
                             active_counts: BTreeMap::new(),
                             added_cards: vec![],
                             added_links: vec![],
@@ -1464,5 +1471,78 @@ mod tests {
                 "fn g(k) = k + m_tot",
             ]
         );
+    }
+
+    #[test]
+    fn gate_meta_migration_rename_and_archive_asset_gc() {
+        use manifold_protocol::{GateMeta, GateTier, Provenance};
+        let mut engine = GraphEngine::new("gate-test");
+        let asset_hash =
+            engine.put_asset(b"bench-csv-bytes".to_vec(), "text/csv", Some("bench.csv".into()));
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: None,
+                commands: vec![
+                    Command::AddCard {
+                        card: make_card("c1", "Thermal", vec!["T_j = 100 degC", "T_j <= 125 degC"]),
+                        alias: None,
+                    },
+                    Command::SetGateMeta {
+                        card_id: "c1".into(),
+                        gate_key: "T_j<=".into(),
+                        meta: Some(GateMeta {
+                            tier: GateTier::Target,
+                            muted: false,
+                            provenance: Some(Provenance::Measured {
+                                asset: asset_hash.clone(),
+                            }),
+                            rationale: Some("Lab bench derating".into()),
+                        }),
+                    },
+                ],
+            })
+            .unwrap();
+        assert_eq!(
+            engine.document().cards["c1"].model.as_ref().unwrap().gates["T_j<="].tier,
+            GateTier::Target
+        );
+
+        // Inserting a line above and changing `<=` -> `<` migrates GateMeta cleanly!
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: None,
+                commands: vec![Command::PatchTabLines {
+                    card_id: "c1".into(),
+                    tab_id: "default".into(),
+                    lines: vec![
+                        "# comment inserted above".into(),
+                        "T_j = 100 degC".into(),
+                        "T_j < 125 degC".into(),
+                    ],
+                }],
+            })
+            .unwrap();
+        assert!(engine.document().cards["c1"].model.as_ref().unwrap().gates.contains_key("T_j<"));
+
+        // Renaming symbol cascades into GateMeta keys
+        engine
+            .apply_batch(&CommandBatch {
+                expected_revision: engine.revision(),
+                summary: None,
+                commands: vec![Command::RenameSymbol {
+                    card_id: "c1".into(),
+                    old_name: "T_j".into(),
+                    new_name: "T_junc".into(),
+                }],
+            })
+            .unwrap();
+        assert!(engine.document().cards["c1"].model.as_ref().unwrap().gates.contains_key("T_junc<"));
+
+        // Archive round-trip must NOT GC asset referenced only by GateMeta.provenance
+        let zip_bytes = engine.save_archive().unwrap();
+        let reloaded = GraphEngine::load_archive(&zip_bytes).unwrap();
+        assert!(reloaded.document().assets.contains_key(&asset_hash));
     }
 }

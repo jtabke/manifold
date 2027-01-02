@@ -208,7 +208,7 @@ fn card_lines_with_overrides(card: &Card, tab_id: &str, overrides: &BTreeMap<Str
         let Ok(mut stmt) = parse_statement(raw) else { continue; };
         if stmt.relation == Relation::Assign {
             let key = format!("{}.{}", card.id, stmt.name);
-            if let Some(ov_rhs) = overrides.get(&key) {
+            if let Some(ov_rhs) = overrides.get(&key).or_else(|| overrides.get(&stmt.name)) {
                 if let Ok(ov_stmt) = parse_statement(&format!("{} = {}", stmt.name, ov_rhs)) {
                     stmt.expression = ov_stmt.expression;
                 }
@@ -267,14 +267,21 @@ pub fn verify_bounds(
         }
     }
 
-    // Collect target gates
+    // Collect target gates (enforced only by default; explicit gate_filter may target any non-muted gate)
     let mut target_gates: Vec<(String, String, usize, String)> = Vec::new();
     for cid in &order {
         let Some(cc) = compiled.get(cid) else { continue; };
         for (line_idx, stmt) in &cc.stmts {
             if stmt.relation == Relation::Assign { continue; }
+            let gate_eval = snap
+                .cards
+                .get(cid)
+                .and_then(|ce| ce.gates.iter().find(|g| g.line_index as usize == *line_idx));
             if let Some((fcid, fline)) = gate_filter {
                 if fcid != cid || fline != *line_idx { continue; }
+                if gate_eval.is_some_and(|g| g.muted) { continue; }
+            } else if gate_eval.is_some_and(|g| !crate::is_gate_enforced(g.tier, g.muted)) {
+                continue;
             }
             target_gates.push((cid.clone(), cc.name.clone(), *line_idx, stmt.raw.clone()));
         }
@@ -471,6 +478,7 @@ mod tests {
                 }],
                 active_tab: "default".into(),
                 symbols: BTreeMap::new(),
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,

@@ -8,9 +8,10 @@ use manifold_math::{
 use manifold_protocol::{
     AdversarialStressResult, BackSolveAdjustment, BackSolveResult, CalibrateResidual,
     CalibrateResult, CalibrateTarget, Card, CardId, Case, CaseId, CaseKind, CaseStatus, Document,
-    FeasibleMap2DResult, FeasibleMap3DResult, GateRef, GoalSeekResult, LinkKind, MultiplicityScale, ParetoCandidate,
-    ParetoResult, RollupKind, SensitivityEntry, ShadowPriceDriver, StressScenario,
-    StressScenarioKind, SweepResult, SymbolLock, TornadoResult, Value, VarianceDriver,
+    FeasibleMap2DResult, FeasibleMap3DResult, FeasibleMapWall, GateRef, GoalSeekResult, LinkKind,
+    MultiplicityScale, ParetoCandidate, ParetoResult, RollupKind, SensitivityEntry,
+    ShadowPriceDriver, StressScenario, StressScenarioKind, SweepResult, SymbolLock, SymbolRole,
+    TornadoResult, Value, VarianceDriver,
 };
 use manifold_units::{display, format_parseable, reading_unit, Dimension, Quantity};
 
@@ -643,6 +644,7 @@ pub fn pareto_explore_configured(
             overrides: overrides.clone(),
             tab_selections: tab_selections.clone(),
             muted_cards: muted_cards.clone(),
+            muted_gates: BTreeMap::new(),
             active_counts: active_counts.clone(),
             added_cards: Vec::new(),
             added_links: Vec::new(),
@@ -662,6 +664,7 @@ pub fn pareto_explore_configured(
             summary,
             passing_gates: ev.snapshot.passing_gates,
             total_gates: ev.snapshot.total_gates,
+            missing_baseline_gates: base_eval.snapshot.total_gates.saturating_sub(ev.snapshot.total_gates),
             worst_margin_pct: round1(worst_margin),
             objective_value: val,
             objective_formatted: display(qty, None),
@@ -1098,6 +1101,7 @@ pub fn pareto_explore_configured(
                 summary: format!("{label_prefix}: {}", parts.join(", ")),
                 passing_gates: ev.passing_gates,
                 total_gates: ev.total_gates,
+                missing_baseline_gates: base_eval.snapshot.total_gates.saturating_sub(ev.total_gates),
                 worst_margin_pct: round1(worst_margin),
                 objective_value: obj_val,
                 objective_formatted: display(obj_qty, None),
@@ -1312,11 +1316,13 @@ pub fn pareto_explore_configured(
     //    primary objective, plus secondary objective when dual-goal mode is active).
     let obj_dir = if maximize { 1.0_f64 } else { -1.0_f64 };
     let sec_dir = if sec_maximize { 1.0_f64 } else { -1.0_f64 };
+    let baseline_total_gates = base_eval.snapshot.total_gates;
     let pass_ratio = |c: &ParetoCandidate| -> f64 {
-        if c.total_gates == 0 {
+        let denom = c.total_gates.max(baseline_total_gates);
+        if denom == 0 {
             1.0
         } else {
-            (c.passing_gates as f64) / (c.total_gates as f64)
+            (c.passing_gates as f64) / (denom as f64)
         }
     };
     let mut frontier: Vec<ParetoCandidate> = Vec::new();
@@ -1705,11 +1711,11 @@ fn collect_tunable_knobs(
             if stmt.relation != Relation::Assign || !is_quantity_literal(&stmt.expression) {
                 continue;
             }
-            let is_sacred = model
+            let is_non_design = model
                 .symbols
                 .get(&stmt.name)
-                .is_some_and(|s| s.lock == SymbolLock::Sacred);
-            if is_sacred {
+                .is_some_and(|s| s.lock == SymbolLock::Sacred || s.role != SymbolRole::Design);
+            if is_non_design {
                 continue;
             }
             let Some(&raw_q) = base
@@ -2099,7 +2105,11 @@ pub fn feasible_map_2d_with_plugins(
                 .map(|c| c.name.clone())
                 .unwrap_or_else(|| g.card_id.clone()),
             line_index: g.line_index,
+            gate_key: g.gate_key.clone(),
             raw: g.raw.clone(),
+            visual_grade: g.visual_grade,
+            grounding: g.grounding,
+            basis_source: g.basis_source.clone(),
         })
         .collect();
     gates.sort_by(|a, b| {
@@ -2128,6 +2138,8 @@ pub fn feasible_map_2d_with_plugins(
             total_gates: base.total_gates,
             worst_margin_pct: Vec::new(),
             binding_gate_index: Vec::new(),
+            sole_blocker_gate_index: Vec::new(),
+            walls: Vec::new(),
             available_knobs,
         };
     };
@@ -2152,11 +2164,15 @@ pub fn feasible_map_2d_with_plugins(
     let mut passing_gates = Vec::with_capacity(total_cells);
     let mut worst_margin_pct = Vec::with_capacity(total_cells);
     let mut binding_gate_index = Vec::with_capacity(total_cells);
+    let mut sole_blocker_gate_index = Vec::with_capacity(total_cells);
+    let mut sole_block_counts = vec![0usize; gates.len()];
+    let mut per_gate_pass = vec![vec![true; total_cells]; gates.len()];
 
     let dirty_mask = fast.dirty_scc_mask_for_cards([xk.card_id.as_str(), yk.card_id.as_str()]);
     let mut ov: BTreeMap<String, BTreeMap<String, Quantity>> = BTreeMap::new();
-    for &yv in &y_values {
-        for &xv in &x_values {
+    for (iy, &yv) in y_values.iter().enumerate() {
+        for (ix, &xv) in x_values.iter().enumerate() {
+            let cell_idx = iy * res + ix;
             ov.clear();
             ov.entry(xk.card_id.clone())
                 .or_default()
@@ -2171,15 +2187,31 @@ pub fn feasible_map_2d_with_plugins(
 
             let mut worst_m = f64::INFINITY;
             let mut binding_idx = -1i32;
+            let mut fail_count = 0usize;
+            let mut last_fail_idx = -1i32;
             for g in &ev.gates {
+                let g_idx = gate_index_map
+                    .get(&(g.card_id.clone(), g.line_index))
+                    .copied()
+                    .unwrap_or(-1);
+                if g_idx >= 0 {
+                    per_gate_pass[g_idx as usize][cell_idx] = g.pass;
+                    if !g.pass {
+                        fail_count += 1;
+                        last_fail_idx = g_idx;
+                    }
+                }
                 let m = gate_margin_fallback(g.margin_pct, g.pass);
                 if m < worst_m {
                     worst_m = m;
-                    binding_idx = gate_index_map
-                        .get(&(g.card_id.clone(), g.line_index))
-                        .copied()
-                        .unwrap_or(-1);
+                    binding_idx = g_idx;
                 }
+            }
+            if fail_count == 1 && last_fail_idx >= 0 {
+                sole_blocker_gate_index.push(last_fail_idx);
+                sole_block_counts[last_fail_idx as usize] += 1;
+            } else {
+                sole_blocker_gate_index.push(-1);
             }
             worst_margin_pct.push(if worst_m.is_finite() {
                 round2(worst_m)
@@ -2189,6 +2221,8 @@ pub fn feasible_map_2d_with_plugins(
             binding_gate_index.push(binding_idx);
         }
     }
+
+    let walls = trace_feasible_map_walls(res, &gates, &per_gate_pass, &sole_block_counts);
 
     FeasibleMap2DResult {
         x_card_id: xk.card_id,
@@ -2209,8 +2243,80 @@ pub fn feasible_map_2d_with_plugins(
         total_gates: base.total_gates,
         worst_margin_pct,
         binding_gate_index,
+        sole_blocker_gate_index,
+        walls,
         available_knobs,
     }
+}
+
+fn trace_feasible_map_walls(
+    res: usize,
+    gates: &[GateRef],
+    per_gate_pass: &[Vec<bool>],
+    sole_block_counts: &[usize],
+) -> Vec<FeasibleMapWall> {
+    if res < 2 || gates.is_empty() {
+        return Vec::new();
+    }
+    let total_cells = (res * res) as f64;
+    let denom = res as f64;
+    let mut walls = Vec::new();
+    for (gi, gate) in gates.iter().enumerate() {
+        let grid = &per_gate_pass[gi];
+        let mut segments = Vec::new();
+        let mut sum_u = 0.0;
+        let mut sum_v = 0.0;
+        let mut sum_nx = 0.0_f64;
+        let mut sum_ny = 0.0_f64;
+        let mut count = 0usize;
+
+        for iy in 0..res {
+            for ix in 0..res {
+                let p = grid[iy * res + ix];
+                // Right neighbor boundary (vertical segment at x = (ix + 1) / res)
+                if ix + 1 < res {
+                    let pr = grid[iy * res + (ix + 1)];
+                    if p != pr {
+                        let u = (ix + 1) as f64 / denom;
+                        let v0 = iy as f64 / denom;
+                        let v1 = (iy + 1) as f64 / denom;
+                        segments.extend_from_slice(&[u, v0, u, v1]);
+                        sum_u += u;
+                        sum_v += 0.5 * (v0 + v1);
+                        // Normal pointing toward failing side
+                        sum_nx += if p { 1.0 } else { -1.0 };
+                        count += 1;
+                    }
+                }
+                // Top neighbor boundary (horizontal segment at y = (iy + 1) / res)
+                if iy + 1 < res {
+                    let pt = grid[(iy + 1) * res + ix];
+                    if p != pt {
+                        let u0 = ix as f64 / denom;
+                        let u1 = (ix + 1) as f64 / denom;
+                        let v = (iy + 1) as f64 / denom;
+                        segments.extend_from_slice(&[u0, v, u1, v]);
+                        sum_u += 0.5 * (u0 + u1);
+                        sum_v += v;
+                        sum_ny += if p { 1.0 } else { -1.0 };
+                        count += 1;
+                    }
+                }
+            }
+        }
+        if count > 0 {
+            let nlen = (sum_nx * sum_nx + sum_ny * sum_ny).sqrt().max(1e-9);
+            walls.push(FeasibleMapWall {
+                gate_index: gi as u32,
+                visual_grade: gate.visual_grade,
+                segments,
+                label_anchor: [sum_u / count as f64, sum_v / count as f64],
+                fail_normal: [sum_nx / nlen, sum_ny / nlen],
+                sole_block_pct: round1((sole_block_counts[gi] as f64 / total_cells) * 100.0),
+            });
+        }
+    }
+    walls
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2332,7 +2438,11 @@ pub fn feasible_map_3d_with_plugins(
         card_id: g.card_id.clone(),
         card_name: doc.cards.get(&g.card_id).map(|c| c.name.clone()).unwrap_or_else(|| g.card_id.clone()),
         line_index: g.line_index,
+        gate_key: g.gate_key.clone(),
         raw: g.raw.clone(),
+        visual_grade: g.visual_grade,
+        grounding: g.grounding,
+        basis_source: g.basis_source.clone(),
     }).collect();
     gates.sort_by(|a, b| a.card_id.cmp(&b.card_id).then_with(|| a.line_index.cmp(&b.line_index)));
 
@@ -2880,6 +2990,7 @@ pub fn adversarial_stress_with_plugins(
             overrides: overrides.clone(),
             tab_selections: BTreeMap::new(),
             muted_cards: muted_cards.clone(),
+            muted_gates: BTreeMap::new(),
             active_counts: active_counts.clone(),
             added_cards: Vec::new(),
             added_links: Vec::new(),
@@ -4094,6 +4205,7 @@ mod tests {
                         note: None,
                     }],
                     symbols,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4165,6 +4277,7 @@ mod tests {
                         note: None,
                     }],
                     symbols,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4230,6 +4343,7 @@ mod tests {
                         note: None,
                     }],
                     symbols,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4316,6 +4430,7 @@ mod tests {
                         note: None,
                     }],
                     symbols,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4345,6 +4460,7 @@ mod tests {
             overrides: res.overrides.clone(),
             tab_selections: BTreeMap::new(),
             muted_cards: Vec::new(),
+            muted_gates: BTreeMap::new(),
             active_counts: BTreeMap::new(),
             added_cards: Vec::new(),
             added_links: Vec::new(),
@@ -4397,6 +4513,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: gen_syms,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4438,6 +4555,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4546,6 +4664,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: gen_syms,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4583,6 +4702,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4649,6 +4769,7 @@ mod tests {
             overrides: BTreeMap::new(),
             tab_selections: BTreeMap::new(),
             muted_cards: Vec::new(),
+            muted_gates: BTreeMap::new(),
             active_counts: n1_counts,
             added_cards: Vec::new(),
             added_links: Vec::new(),
@@ -4702,6 +4823,7 @@ mod tests {
             overrides: bs.overrides.clone(),
             tab_selections: BTreeMap::new(),
             muted_cards: Vec::new(),
+            muted_gates: BTreeMap::new(),
             active_counts: BTreeMap::new(),
             added_cards: Vec::new(),
             added_links: Vec::new(),
@@ -4762,6 +4884,7 @@ mod tests {
                         note: None,
                     }],
                     symbols,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4819,6 +4942,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4900,6 +5024,7 @@ mod tests {
                         note: None,
                     }],
                     symbols,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -4962,6 +5087,7 @@ mod tests {
                         note: None,
                     }],
                     symbols,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5048,6 +5174,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5080,6 +5207,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5111,6 +5239,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5142,6 +5271,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5245,6 +5375,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: syms,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5325,6 +5456,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: syms,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5358,6 +5490,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5402,6 +5535,7 @@ mod tests {
                 overrides: cand.overrides.clone(),
                 tab_selections: cand.tab_selections.clone(),
                 muted_cards: cand.muted_cards.clone(),
+                muted_gates: BTreeMap::new(),
                 active_counts: cand.active_counts.clone(),
                 added_cards: vec![],
                 added_links: vec![],
@@ -5454,6 +5588,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: syms,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5485,6 +5620,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5556,6 +5692,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5605,6 +5742,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5648,6 +5786,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5698,6 +5837,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5772,6 +5912,7 @@ mod tests {
                             note: None,
                         }],
                         symbols: BTreeMap::new(),
+                        gates: BTreeMap::new(),
                         iterative: false,
                     }),
                     data: None,
@@ -5816,6 +5957,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5847,6 +5989,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,
@@ -5923,6 +6066,7 @@ mod tests {
                         note: None,
                     }],
                     symbols: syms,
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,

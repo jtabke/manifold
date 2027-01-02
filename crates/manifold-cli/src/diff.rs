@@ -1,8 +1,9 @@
-//! Semantic Engineering Git Diff (`manifold diff <base> <head> [--format md|html|json]`).
+//! Semantic Engineering Git Diff (`manifold diff <base> <head> [--format md|text|html|json]`).
 //!
 //! Compares two Manifold workspaces (`base` vs `head`) across:
 //! - Structural graph changes (added/removed/modified Cards, Links, and Cases)
-//! - Gate transitions (`regressed`, `fixed`, `shifted`, `added`, `removed`)
+//! - Enforced gate transitions (`regressed`, `fixed`, `shifted`, `added`, `removed`)
+//! - Constraint coverage and load-bearing warnings for both snapshots
 //! - Rolled-up budget deltas (derived dynamically from `CompareMatrix` rollups / `SymbolMeta`)
 //! - Provenance staleness regressions (`stale_links_before` -> `stale_links_after`)
 //!
@@ -16,7 +17,7 @@ use clap::ValueEnum;
 use manifold_eval::{evaluate_document_with_plugins, PluginResultStore};
 use manifold_protocol::{
     Card, CardStatus, Case, CaseKind, CompareRowKind, Document, EvaluatedSnapshot,
-    GateEval, Link, LinkAnchor, LinkKind, RollupKind, Value,
+    GateEval, GateTier, Link, LinkAnchor, LinkKind, LoadBearingItem, RollupKind, Value,
 };
 use manifold_units::{display, parse_unit_expression, Dimension, Quantity};
 use serde::Serialize;
@@ -30,6 +31,7 @@ const MARGIN_SHIFT_EPS_PCT: f64 = 0.05;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum DiffFormat {
     Md,
+    Text,
     Html,
     Json,
 }
@@ -45,9 +47,49 @@ pub struct WorkspaceDiffReport {
     pub structural: StructuralDiff,
     pub gate_transitions: Vec<GateTransition>,
     pub budget_deltas: Vec<BudgetDelta>,
+    pub coverage_before: GateCoverage,
+    pub coverage_after: GateCoverage,
     pub stale_links_before: usize,
     pub stale_links_after: usize,
     pub has_regressions: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GateCoverage {
+    ungrounded_hard_gates: u32,
+    muted_gates: u32,
+    muted_gate_details: Vec<String>,
+    top_load_bearing: Vec<LoadBearingItem>,
+}
+
+impl GateCoverage {
+    fn from_snapshot(snap: &EvaluatedSnapshot) -> Self {
+        let mut muted_gate_details = Vec::new();
+        for (id, card) in &snap.cards {
+            for gate in card.gates.iter().filter(|g| g.muted) {
+                muted_gate_details.push(format!("{id} · {} ({:?})", gate.raw, gate.visual_grade));
+            }
+        }
+        Self {
+            ungrounded_hard_gates: snap.ungrounded_hard_gates,
+            muted_gates: snap.muted_gates,
+            muted_gate_details,
+            top_load_bearing: snap.load_bearing.iter().take(5).cloned().collect(),
+        }
+    }
+
+    fn warnings(&self) -> impl Iterator<Item = String> + '_ {
+        self.muted_gate_details
+            .iter()
+            .map(|s| format!("Muted · {s}"))
+            .chain(self.top_load_bearing.iter().map(|item| {
+                format!(
+                    "Load-bearing · {} ({}) · {} — {}",
+                    item.card_name, item.card_id, item.raw, item.reason
+                )
+            }))
+    }
 }
 
 /// Structural changes across Cards, Links, and Cases.
@@ -209,16 +251,19 @@ pub fn compute_workspace_diff_with_plugins(
         structural,
         gate_transitions,
         budget_deltas,
+        coverage_before: GateCoverage::from_snapshot(&base_snap),
+        coverage_after: GateCoverage::from_snapshot(&head_snap),
         stale_links_before,
         stale_links_after,
         has_regressions,
     }
 }
 
-/// Render a `WorkspaceDiffReport` to Markdown, self-contained HTML, or pretty-printed JSON.
+/// Render a `WorkspaceDiffReport` to Markdown, plain text, self-contained HTML, or JSON.
 pub fn render_diff(report: &WorkspaceDiffReport, format: DiffFormat) -> Result<String, String> {
     match format {
         DiffFormat::Md => Ok(render_markdown(report)),
+        DiffFormat::Text => Ok(render_text(report)),
         DiffFormat::Html => Ok(render_html(report)),
         DiffFormat::Json => serde_json::to_string_pretty(report).map_err(|e| e.to_string()),
     }
@@ -387,6 +432,19 @@ fn summarize_card_changes(base: &Card, head: &Card) -> Vec<String> {
                 }
             }
 
+            if bm.gates != hm.gates {
+                let keys: BTreeSet<_> = bm
+                    .gates
+                    .keys()
+                    .chain(hm.gates.keys())
+                    .filter(|key| bm.gates.get(*key) != hm.gates.get(*key))
+                    .map(String::as_str)
+                    .collect();
+                changes.push(format!(
+                    "gate metadata: {}",
+                    keys.into_iter().collect::<Vec<_>>().join(", ")
+                ));
+            }
             if bm.symbols != hm.symbols {
                 let mut sym_keys: BTreeSet<&str> = BTreeSet::new();
                 sym_keys.extend(bm.symbols.keys().map(String::as_str));
@@ -475,6 +533,9 @@ fn summarize_case_changes(base: &Case, head: &Case) -> Vec<String> {
     }
     if base.muted_cards != head.muted_cards {
         changes.push("muted cards changed".to_string());
+    }
+    if base.muted_gates != head.muted_gates {
+        changes.push("muted gates changed".to_string());
     }
     if base.active_counts != head.active_counts {
         changes.push("active counts changed".to_string());
@@ -601,8 +662,12 @@ fn collect_gate_map(snap: &EvaluatedSnapshot) -> BTreeMap<(String, String, usize
         let mut seen_counts: BTreeMap<&str, usize> = BTreeMap::new();
         for g in &ce.gates {
             let occ = seen_counts.entry(g.raw.as_str()).or_insert(0);
-            map.insert((cid.clone(), g.raw.clone(), *occ), g);
             *occ += 1;
+            // Keep occurrence identity even when a duplicate is muted or advisory.
+            if g.muted || g.tier != GateTier::Hard {
+                continue;
+            }
+            map.insert((cid.clone(), g.raw.clone(), *occ), g);
         }
     }
     map
@@ -880,6 +945,92 @@ fn format_rollup_quantity(value: f64, unit: &str, absolute: bool) -> String {
     }
 }
 
+fn coverage_lines(report: &WorkspaceDiffReport) -> Vec<String> {
+    let (base, head) = (&report.coverage_before, &report.coverage_after);
+    let mut lines = vec![
+        format!(
+            "Ungrounded hard gates: {} -> {}",
+            base.ungrounded_hard_gates, head.ungrounded_hard_gates
+        ),
+        format!("Muted gates: {} -> {}", base.muted_gates, head.muted_gates),
+    ];
+    for (label, coverage) in [("Base", base), ("Head", head)] {
+        lines.extend(
+            coverage
+                .warnings()
+                .map(|warning| format!("{label} · {warning}")),
+        );
+    }
+    lines
+}
+
+fn render_text(report: &WorkspaceDiffReport) -> String {
+    let status = if report.has_regressions {
+        "REGRESSION"
+    } else {
+        "PASS"
+    };
+    let mut out = format!(
+        "Manifold Engineering Diff: {status}\n{} (rev {}) -> {} (rev {})\nStale provenance links: {} -> {}\n",
+        report.base_doc_id, report.base_revision, report.head_doc_id, report.head_revision,
+        report.stale_links_before, report.stale_links_after
+    );
+    for line in coverage_lines(report) {
+        let _ = writeln!(out, "{line}");
+    }
+    for g in &report.gate_transitions {
+        let _ = writeln!(
+            out,
+            "{} · {} ({}) · {} · {} -> {} · {}",
+            g.status.as_str(),
+            g.card_name,
+            g.card_id,
+            g.raw,
+            fmt_pass_opt(g.before_pass),
+            fmt_pass_opt(g.after_pass),
+            fmt_margin_transition(g.before_margin_pct, g.after_margin_pct)
+        );
+    }
+    for b in &report.budget_deltas {
+        let _ = write!(
+            out,
+            "{}: {} -> {}",
+            b.symbol, b.before_formatted, b.after_formatted
+        );
+        if let Some(delta) = b.delta_pct {
+            let _ = write!(out, " ({delta:+.1}%)");
+        }
+        out.push('\n');
+    }
+    let s = &report.structural;
+    for (label, cards) in [("Added", &s.added_cards), ("Removed", &s.removed_cards)] {
+        for c in cards {
+            let _ = writeln!(out, "{label} card {} ({})", c.name, c.id);
+        }
+    }
+    for c in &s.modified_cards {
+        let _ = writeln!(out, "Modified card {} ({}): {}", c.name, c.id, c.summary);
+    }
+    for (label, links) in [("Added", &s.added_links), ("Removed", &s.removed_links)] {
+        for l in links {
+            let _ = writeln!(
+                out,
+                "{label} link {}: {} -> {} ({})",
+                l.id, l.from, l.to, l.kind
+            );
+        }
+    }
+    for (label, cases) in [("Added", &s.added_cases), ("Removed", &s.removed_cases)] {
+        for c in cases {
+            let _ = writeln!(out, "{label} case {} ({})", c.name, c.id);
+        }
+    }
+    for c in &s.modified_cases {
+        let _ = writeln!(out, "Modified case {} ({}): {}", c.name, c.id, c.summary);
+    }
+    out
+}
+
 fn render_markdown(report: &WorkspaceDiffReport) -> String {
     let mut out = String::new();
     let status_label = if report.has_regressions {
@@ -912,8 +1063,14 @@ fn render_markdown(report: &WorkspaceDiffReport) -> String {
     );
     let _ = writeln!(out);
 
+    let _ = writeln!(out, "## Constraint Coverage\n");
+    for line in coverage_lines(report) {
+        let _ = writeln!(out, "- {}", md_escape(&line).replace('<', "&lt;"));
+    }
+    let _ = writeln!(out);
+
     // Gate Transitions
-    let _ = writeln!(out, "## Gate Transitions");
+    let _ = writeln!(out, "## Enforced Gate Transitions");
     let _ = writeln!(out);
     if report.gate_transitions.is_empty() {
         let _ = writeln!(out, "_No gate transitions._");
@@ -1059,6 +1216,11 @@ fn render_html(report: &WorkspaceDiffReport) -> String {
 
     let base_id = html_escape(&report.base_doc_id);
     let head_id = html_escape(&report.head_doc_id);
+
+    let mut coverage_html = String::new();
+    for line in coverage_lines(report) {
+        let _ = write!(coverage_html, "<li>{}</li>", html_escape(&line));
+    }
 
     // Gate transitions HTML
     let mut gates_html = String::new();
@@ -1367,7 +1529,11 @@ tbody tr:last-child td {{ border-bottom: none; }}
     </div>
   </header>
   <section>
-    <h2>Gate Transitions</h2>
+    <h2>Constraint Coverage</h2>
+    <ul class="change-list">{coverage_html}</ul>
+  </section>
+  <section>
+    <h2>Enforced Gate Transitions</h2>
     {gates_html}
   </section>
   <section>
@@ -1459,6 +1625,7 @@ mod tests {
                 }],
                 active_tab: "main".to_string(),
                 symbols,
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,
@@ -1495,10 +1662,70 @@ mod tests {
             overrides: BTreeMap::new(),
             tab_selections: BTreeMap::new(),
             muted_cards: Vec::new(),
+            muted_gates: BTreeMap::new(),
             active_counts: BTreeMap::new(),
             added_cards: Vec::new(),
             added_links: Vec::new(),
         }
+    }
+
+    #[test]
+    fn coverage_shows_lost_citation_and_muted_wall_without_changing_equations() {
+        let mut card = make_card(
+            "c",
+            "Limit",
+            vec!["x = 9", "x <= 10", "x >= 5"],
+            BTreeMap::new(),
+        );
+        let wall = manifold_protocol::GateMeta {
+            provenance: Some(manifold_protocol::Provenance::Cited {
+                reference: "Fixture range".into(),
+            }),
+            ..Default::default()
+        };
+        card.model.as_mut().unwrap().gates =
+            BTreeMap::from([("x<=".into(), wall.clone()), ("x>=".into(), wall)]);
+        let base = make_doc("review", 1, vec![card], vec![nominal_case()]);
+        let mut head = base.clone();
+        head.cards
+            .get_mut("c")
+            .unwrap()
+            .model
+            .as_mut()
+            .unwrap()
+            .gates
+            .remove("x<=");
+        head.cases[0]
+            .muted_gates
+            .insert("c".into(), vec!["x>=".into()]);
+        let report = compute_workspace_diff(&base, &head, None);
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["coverageBefore"]["ungroundedHardGates"], 0);
+        assert_eq!(json["coverageAfter"]["ungroundedHardGates"], 1);
+        assert_eq!(json["coverageBefore"]["mutedGates"], 0);
+        assert_eq!(json["coverageAfter"]["mutedGates"], 1);
+        assert_eq!(json["coverageAfter"]["topLoadBearing"][0]["gateKey"], "x<=");
+        assert!(report.structural.modified_cards[0].summary.contains("x<="));
+        assert!(report.structural.modified_cases[0]
+            .summary
+            .contains("muted gates"));
+        for format in [DiffFormat::Md, DiffFormat::Text, DiffFormat::Html] {
+            let rendered = render_diff(&report, format).unwrap();
+            assert!(rendered.contains("Ungrounded hard gates: 0 -"));
+            assert!(rendered.contains("Muted gates: 0 -"));
+            assert!(rendered.contains("Head · Muted · c") && rendered.contains("(Wall)"));
+            assert!(rendered.contains("Head · Load-bearing · Limit (c)"));
+        }
+        let reverse = compute_workspace_diff(&head, &base, None);
+        assert!(render_text(&reverse).contains("Base · Load-bearing · Limit (c)"));
+        assert!(reverse.coverage_after.top_load_bearing.is_empty());
+
+        let model = head.cards.get_mut("c").unwrap().model.as_mut().unwrap();
+        model.tabs[0].lines.push("x >= 12".into());
+        model.gates.entry("x>=#2".into()).or_default().tier = GateTier::Target;
+        let advisory = compute_workspace_diff(&base, &head, None);
+        assert!(!advisory.has_regressions);
+        assert_eq!(advisory.gate_transitions, report.gate_transitions);
     }
 
     #[test]

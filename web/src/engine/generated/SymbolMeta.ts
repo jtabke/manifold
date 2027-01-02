@@ -4,6 +4,7 @@ import type { OptimizeDir } from "./OptimizeDir";
 import type { Provenance } from "./Provenance";
 import type { RollupKind } from "./RollupKind";
 import type { SymbolLock } from "./SymbolLock";
+import type { SymbolRole } from "./SymbolRole";
 
 export type SymbolMeta = { unit?: string | null, 
 /**
@@ -18,6 +19,10 @@ busOp?: RollupKind | null,
  * Whether this symbol scales by `card.count` (e.g. `mass`) or `card.active_count` (e.g. `P_out`).
  */
 scaleBy: MultiplicityScale, lock: SymbolLock, 
+/**
+ * Semantic role (Design knob vs Condition vs Assumption vs Limit).
+ */
+role: SymbolRole, 
 /**
  * Optional optimization direction (`Minimize` | `Maximize`) guiding Pareto & Back-Solve.
  */

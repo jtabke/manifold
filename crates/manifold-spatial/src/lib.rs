@@ -252,6 +252,7 @@ mod tests {
                     ],
                     active_tab: "t1".into(),
                     symbols: BTreeMap::new(),
+                    gates: BTreeMap::new(),
                     iterative: false,
                 }),
                 data: None,

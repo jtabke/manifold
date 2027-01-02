@@ -3,10 +3,12 @@ import type { Card, Document, EvaluatedSnapshot, FeasibleMap2DResult, FeasibleMa
 import { effectiveActiveCount } from "../state.ts";
 import { clamp, fmtCompact, fmtDisplayValUnit, fmtNum, fmtValUnit, formatScaledUnit, parseAnyQuantity } from "./mathFormat.ts";
 import type { HitRegion } from "./renderer.ts";
-import { FONT_MONO_BOLD, FONT_SMALL, MONO_FAMILY, drawPill, drawRightBadge, drawTextPill, getTheme, roundRect, subsystemAccent, truncateToWidth, type ThemeId, type ThemePalette } from "./theme.ts";
+import { FONT_MONO_BOLD, FONT_SMALL, MONO_FAMILY, drawPill, drawRightBadge, drawTextPill, getTheme, gradeDash, roundRect, subsystemAccent, truncateToWidth, type ThemeId, type ThemePalette } from "./theme.ts";
 
 export const MAP2D_PAD = { l: 34, r: 8, t: 8, b: 22 } as const;
-export interface DrawMap2DOptions { doc?: Document; snap?: EvaluatedSnapshot; theme?: ThemeId; cursorX?: number; cursorY?: number; showCrosshair?: boolean; }
+export interface DrawMap2DOptions { doc?: Document; snap?: EvaluatedSnapshot; theme?: ThemeId; cursorX?: number; cursorY?: number; showCrosshair?: boolean; hoverGateIndex?: number; }
+/** Placed wall label pill in normalized `[0..1]` map-canvas coords (for `mapWall` hit regions). */
+export interface MapWallPill { gateIndex: number; x: number; y: number; w: number; h: number }
 
 const lerp = (a: number, b: number, t: number): number => Math.round(a + (b - a) * clamp(t, 0, 1));
 
@@ -76,11 +78,23 @@ export function drawMap2DProposal(ctx: CanvasRenderingContext2D, x: number, y: n
   drawProposalVector(ctx, x + toPxX(res.xCurrent, true), y + toPxY(res.yCurrent, true), x + toPxX(propX, true), y + toPxY(propY, true));
 }
 
-export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: number, res: FeasibleMap2DResult, opts: DrawMap2DOptions = {}): void {
+/** 45° hatch over every cell where `gateIndex` is the sole blocker (reads Rust's `soleBlockerGateIndex`; zero recompute). */
+export function drawMap2DSoleHatch(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, res: FeasibleMap2DResult, gateIndex: number, stroke: string): void {
+  const sole = res.soleBlockerGateIndex, { l, t, pw, ph, n } = map2DGeom(w, h, res);
+  if (!sole || n <= 0 || !sole.includes(gateIndex)) return;
+  const cw = pw / n, ch = ph / n;
+  ctx.save(); ctx.beginPath();
+  for (let i = 0; i < n * n; i++) if (sole[i] === gateIndex) ctx.rect(x + l + (i % n) * cw, y + t + (n - 1 - Math.floor(i / n)) * ch, cw + 0.5, ch + 0.5);
+  ctx.clip(); ctx.beginPath();
+  for (let d = -ph; d < pw; d += 5) { ctx.moveTo(x + l + d, y + t + ph); ctx.lineTo(x + l + d + ph, y + t); }
+  ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.globalAlpha = 0.8; ctx.stroke(); ctx.restore();
+}
+
+export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: number, res: FeasibleMap2DResult, opts: DrawMap2DOptions = {}): MapWallPill[] {
   const { l: padL, t: padT, pw, ph, n, xLo, xHi, yLo, yHi, toPxX, toPxY } = map2DGeom(w, h, res);
-  const themeDef = opts.theme ? getTheme(opts.theme) : null, isDark = themeDef ? themeDef.polarity === "dark" : true;
+  const themeDef = opts.theme ? getTheme(opts.theme) : null, isDark = themeDef ? themeDef.polarity === "dark" : true, pills: MapWallPill[] = [];
   ctx.clearRect(0, 0, w, h);
-  if (n <= 0 || res.worstMarginPct.length < n * n) return;
+  if (n <= 0 || res.worstMarginPct.length < n * n) return pills;
   const cw = pw / n, ch = ph / n;
   for (let yi = 0; yi < n; yi++) {
     const yTop = padT + (n - 1 - yi) * ch;
@@ -90,23 +104,34 @@ export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: num
     }
   }
 
-  const wallSums = new Map<number, { sx: number; sy: number; count: number }>();
-  const addWall = (failIdx: number, mx: number, my: number) => {
-    const gi = res.bindingGateIndex[failIdx] ?? -1;
-    if (gi < 0 || !res.gates[gi]) return;
-    const cur = wallSums.get(gi);
-    if (cur) { cur.sx += mx; cur.sy += my; cur.count++; } else wallSums.set(gi, { sx: mx, sy: my, count: 1 });
-  };
-  ctx.strokeStyle = "rgba(255,255,255,0.92)"; ctx.lineWidth = 1.6; ctx.beginPath();
-  for (let yi = 0; yi < n; yi++) {
-    const yTop = padT + (n - 1 - yi) * ch;
-    for (let xi = 0; xi < n; xi++) {
-      const idx = yi * n + xi, pass = (res.worstMarginPct[idx] ?? 0) >= 0;
-      if (xi + 1 < n && ((res.worstMarginPct[idx + 1] ?? 0) >= 0) !== pass) { const ex = padL + (xi + 1) * cw; ctx.moveTo(ex, yTop); ctx.lineTo(ex, yTop + ch); addWall(pass ? idx + 1 : idx, ex, yTop + ch * 0.5); }
-      if (yi + 1 < n && ((res.worstMarginPct[(yi + 1) * n + xi] ?? 0) >= 0) !== pass) { const ex = padL + xi * cw; ctx.moveTo(ex, yTop); ctx.lineTo(ex + cw, yTop); addWall(pass ? (yi + 1) * n + xi : idx, ex + cw * 0.5, yTop); }
+  const walls = res.walls ?? [];
+  ctx.save();
+  for (const wall of walls) {
+    const grade = wall.visualGrade ?? "guess";
+    ctx.strokeStyle = isDark ? "rgba(255,255,255,0.92)" : "rgba(15,23,42,0.88)";
+    ctx.lineWidth = grade === "wall" ? 2 : grade === "target" ? 1.5 : 1.2;
+    ctx.globalAlpha = grade === "guess" ? 0.65 : 0.94;
+    ctx.setLineDash(gradeDash(grade));
+    ctx.beginPath();
+    for (let i = 0; i + 3 < wall.segments.length; i += 4) {
+      const x1 = padL + wall.segments[i] * pw, y1 = padT + (1 - wall.segments[i + 1]) * ph;
+      const x2 = padL + wall.segments[i + 2] * pw, y2 = padT + (1 - wall.segments[i + 3]) * ph;
+      ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+    }
+    ctx.stroke();
+    if (grade === "wall") {
+      ctx.setLineDash([]); ctx.lineWidth = 0.9; ctx.globalAlpha = 0.45; ctx.beginPath();
+      const [nx, ny] = wall.failNormal;
+      for (let i = 0; i + 3 < wall.segments.length; i += 12) {
+        const mx = padL + 0.5 * (wall.segments[i] + wall.segments[i + 2]) * pw;
+        const my = padT + (1 - 0.5 * (wall.segments[i + 1] + wall.segments[i + 3])) * ph;
+        ctx.moveTo(mx, my); ctx.lineTo(mx + nx * 4.5, my - ny * 4.5);
+      }
+      ctx.stroke();
     }
   }
-  ctx.stroke();
+  ctx.restore();
+  if (opts.hoverGateIndex !== undefined) drawMap2DSoleHatch(ctx, 0, 0, w, h, res, opts.hoverGateIndex, isDark ? "#f8fafc" : "#0f172a");
 
   ctx.strokeStyle = themeDef?.palette.cardBorder ?? "rgba(148,163,184,0.35)"; ctx.lineWidth = 1; ctx.strokeRect(padL + 0.5, padT + 0.5, pw - 1, ph - 1);
   ctx.fillStyle = themeDef?.palette.inkMuted ?? "#94a3b8"; ctx.font = `9px ${MONO_FAMILY}`;
@@ -117,17 +142,23 @@ export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: num
 
   const cx0 = toPxX(res.xCurrent), cy0 = toPxY(res.yCurrent);
   const placed: Array<{ x: number; y: number; w: number; h: number }> = [{ x: cx0 - 8, y: cy0 - 8, w: 16, h: 16 }];
-  ctx.save(); ctx.font = `600 10px ${MONO_FAMILY}`; ctx.textBaseline = "middle";
-  for (const [gi, acc] of [...wallSums.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 3)) {
-    const raw = res.gates[gi].raw.trim(), lbl = raw.length > 16 ? `${raw.slice(0, 15)}…` : raw;
+  ctx.save(); ctx.textBaseline = "middle";
+  for (const wall of [...walls].sort((a, b) => b.segments.length - a.segments.length).slice(0, 3)) {
+    const gRef = res.gates[wall.gateIndex];
+    if (!gRef) continue;
+    const grade = wall.visualGrade ?? "guess";
+    ctx.font = grade === "guess" ? `italic 500 10px ${MONO_FAMILY}` : `600 10px ${MONO_FAMILY}`;
+    const raw = gRef.raw.trim(), lbl = raw.length > 16 ? `${raw.slice(0, 15)}…` : raw;
     const bw = ctx.measureText(lbl).width + 8, bh = 14;
-    const bx = clamp(acc.sx / acc.count - bw * 0.5, padL + 3, padL + pw - bw - 3);
-    let by = clamp(acc.sy / acc.count - bh * 0.5, padT + 3, padT + ph - bh - 3);
+    const ax = padL + wall.labelAnchor[0] * pw, ay = padT + (1 - wall.labelAnchor[1]) * ph;
+    const bx = clamp(ax - bw * 0.5, padL + 3, padL + pw - bw - 3);
+    let by = clamp(ay - bh * 0.5, padT + 3, padT + ph - bh - 3);
     const hit = (y0: number) => placed.some((p) => bx < p.x + p.w + 2 && bx + bw + 2 > p.x && y0 < p.y + p.h + 2 && y0 + bh + 2 > p.y);
     if (hit(by)) { const dn = Math.min(padT + ph - bh - 3, by + bh + 3), up = Math.max(padT + 3, by - bh - 3); by = !hit(dn) ? dn : !hit(up) ? up : by; }
     if (hit(by)) continue;
-    placed.push({ x: bx, y: by, w: bw, h: bh });
-    drawTextPill(ctx, bx, by, bw, bh, 3, isDark ? "rgba(15,23,42,0.86)" : "rgba(255,255,255,0.92)", isDark ? "#f8fafc" : "#0f172a", lbl, bx + 4, by + bh * 0.5 + 0.5, isDark ? "rgba(255,255,255,0.28)" : "rgba(15,23,42,0.24)");
+    placed.push({ x: bx, y: by, w: bw, h: bh }); pills.push({ gateIndex: wall.gateIndex, x: bx / w, y: by / h, w: bw / w, h: bh / h });
+    ctx.setLineDash(grade === "target" ? [3, 2] : []);
+    drawTextPill(ctx, bx, by, bw, bh, 3, isDark ? "rgba(15,23,42,0.86)" : "rgba(255,255,255,0.92)", grade === "guess" ? (themeDef?.palette.inkMuted ?? "#94a3b8") : (isDark ? "#f8fafc" : "#0f172a"), lbl, bx + 4, by + bh * 0.5 + 0.5, grade === "guess" ? undefined : (isDark ? "rgba(255,255,255,0.34)" : "rgba(15,23,42,0.28)"));
   }
   ctx.restore();
 
@@ -147,6 +178,7 @@ export function drawMap2DCanvas(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.restore();
   if (opts.cursorX !== undefined && opts.cursorY !== undefined) drawMap2DCrosshair(ctx, 0, 0, w, h, res, opts.cursorX, opts.cursorY, true);
   else if (opts.showCrosshair) drawMap2DCrosshair(ctx, 0, 0, w, h, res, res.xCurrent, res.yCurrent, false);
+  return pills;
 }
 
 export function drawMap3DVolume(

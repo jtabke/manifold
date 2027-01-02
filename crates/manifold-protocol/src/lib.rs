@@ -5,11 +5,13 @@
 
 pub mod commands;
 pub mod eval;
+pub mod gate_key;
 pub mod graph;
 pub mod plugin;
 
 pub use commands::*;
 pub use eval::*;
+pub use gate_key::*;
 pub use graph::*;
 pub use plugin::*;
 
@@ -51,6 +53,7 @@ mod tests {
         CalibrateTarget::export_all(&cfg).expect("export CalibrateTarget");
         CalibrateResult::export_all(&cfg).expect("export CalibrateResult");
         TornadoResult::export_all(&cfg).expect("export TornadoResult");
+        ConstraintAuditResult::export_all(&cfg).expect("export ConstraintAuditResult");
         ComputePluginManifest::export_all(&cfg).expect("export ComputePluginManifest");
         PluginEvalRequest::export_all(&cfg).expect("export PluginEvalRequest");
         PluginEvalResponse::export_all(&cfg).expect("export PluginEvalResponse");

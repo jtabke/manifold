@@ -260,6 +260,7 @@ pub fn import_bom_csv(
             }],
             active_tab: "bom".to_string(),
             symbols,
+            gates: BTreeMap::new(),
             iterative: false,
         }),
         data: Some(DataLayer {
@@ -2005,6 +2006,7 @@ mod tests {
                 }],
                 active_tab: "main".to_string(),
                 symbols,
+                gates: BTreeMap::new(),
                 iterative: false,
             }),
             data: None,

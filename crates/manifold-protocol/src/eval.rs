@@ -7,7 +7,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::graph::{AssetHash, CardId, CaseId, DataColumn, LinkId, RevId, SketchAxis, TabId};
+use crate::graph::{
+    AssetHash, CardId, CaseId, DataColumn, GateTier, GateVisualGrade, GroundingStatus, LinkId,
+    RevId, SketchAxis, TabId,
+};
 
 /// Universal engineering value primitive: Scalar, Correlated Ensemble (replaces naive intervals),
 /// AxisSeries (time/phase/sweep), or TableRef.
@@ -72,6 +75,49 @@ pub enum CardStatus {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct BottleneckGate {
+    pub card_id: CardId,
+    pub card_name: String,
+    pub line_index: u32,
+    pub gate_key: String,
+    pub raw: String,
+    pub margin_pct: f64,
+    pub pass: bool,
+    pub tier: GateTier,
+    pub grounding: GroundingStatus,
+    pub visual_grade: GateVisualGrade,
+}
+
+/// Kind of load-bearing ungrounded/estimated element driving the design.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LoadBearingKind {
+    Gate,
+    Input,
+}
+
+/// One ungrounded or estimated input/gate that is currently binding or driving design outcomes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadBearingItem {
+    pub card_id: CardId,
+    pub card_name: String,
+    pub kind: LoadBearingKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_index: Option<u32>,
+    pub raw: String,
+    pub grounding: GroundingStatus,
+    pub visual_grade: GateVisualGrade,
+    pub score: f64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct EvaluatedSnapshot {
     #[ts(type = "number")]
     pub revision: RevId,
@@ -80,6 +126,18 @@ pub struct EvaluatedSnapshot {
     pub links: Vec<LinkEval>,
     pub total_gates: u32,
     pub passing_gates: u32,
+    #[serde(default)]
+    pub advisory_total_gates: u32,
+    #[serde(default)]
+    pub advisory_passing_gates: u32,
+    #[serde(default)]
+    pub muted_gates: u32,
+    #[serde(default)]
+    pub ungrounded_hard_gates: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottleneck: Option<BottleneckGate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub load_bearing: Vec<LoadBearingItem>,
     #[serde(default)]
     pub case_errors: BTreeMap<String, String>,
     pub compare_matrix: CompareMatrix,
@@ -100,6 +158,8 @@ pub struct SymbolEval {
 #[serde(rename_all = "camelCase")]
 pub struct GateEval {
     pub line_index: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gate_key: String,
     pub raw: String,
     pub pass: bool,
     pub actual_formatted: String,
@@ -112,6 +172,16 @@ pub struct GateEval {
     pub fail_prob: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary_note: Option<String>,
+    #[serde(default)]
+    pub tier: GateTier,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub grounding: GroundingStatus,
+    #[serde(default)]
+    pub visual_grade: GateVisualGrade,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_source: Option<String>,
 }
 
 /// Pre-binned display telemetry so immediate-mode Canvas2D only paints (zero stats in JS).
@@ -306,6 +376,12 @@ pub struct CompareColumn {
     pub name: String,
     pub total_gates: u32,
     pub passing_gates: u32,
+    #[serde(default)]
+    pub advisory_total_gates: u32,
+    #[serde(default)]
+    pub advisory_passing_gates: u32,
+    #[serde(default)]
+    pub muted_gates: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -404,6 +480,9 @@ pub struct ParetoCandidate {
     pub summary: String,
     pub passing_gates: u32,
     pub total_gates: u32,
+    /// Number of baseline enforced gates absent in this candidate (e.g. from muting a card or switching tabs).
+    #[serde(default)]
+    pub missing_baseline_gates: u32,
     pub worst_margin_pct: f64,
     pub objective_value: f64,
     pub objective_formatted: String,
@@ -460,7 +539,30 @@ pub struct GateRef {
     pub card_id: CardId,
     pub card_name: String,
     pub line_index: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gate_key: String,
     pub raw: String,
+    #[serde(default)]
+    pub visual_grade: GateVisualGrade,
+    #[serde(default)]
+    pub grounding: GroundingStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_source: Option<String>,
+}
+
+/// Pre-traced 0% constraint wall contour in normalized `[0..=1]` map space emitted by Rust.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FeasibleMapWall {
+    pub gate_index: u32,
+    pub visual_grade: GateVisualGrade,
+    /// Flat segment endpoints `[u1, v1, u2, v2, ...]` in normalized `[0..=1]` plot coords.
+    pub segments: Vec<f64>,
+    /// Label anchor `[u, v]` in normalized `[0..=1]` plot coords.
+    pub label_anchor: [f64; 2],
+    /// Unit normal `[nx, ny]` pointing toward the infeasible side (for 45° ground hatch ticks).
+    pub fail_normal: [f64; 2],
+    pub sole_block_pct: f64,
 }
 
 /// 2D Feasible Design Space Map across two continuous tunable knobs,
@@ -487,6 +589,12 @@ pub struct FeasibleMap2DResult {
     pub worst_margin_pct: Vec<f64>,
     /// Index into `gates` for the tightest/binding gate at each cell (`-1` when no gates exist).
     pub binding_gate_index: Vec<i32>,
+    /// Index into `gates` when that gate is the *sole* failing gate at this cell (`-1` otherwise).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sole_blocker_gate_index: Vec<i32>,
+    /// Pre-traced 0% constraint walls in normalized `[0..=1]` coords for immediate-mode Canvas2D.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub walls: Vec<FeasibleMapWall>,
     pub available_knobs: Vec<ShadowPriceDriver>,
 }
 
@@ -709,4 +817,76 @@ pub struct TornadoResult {
     pub gate_raw: String,
     pub baseline_margin_pct: f64,
     pub drivers: Vec<VarianceDriver>,
+}
+
+/// Finite counterfactual relaxation experiment for one binding or failing gate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GateRelaxationCounterfactual {
+    pub card_id: CardId,
+    pub card_name: String,
+    pub line_index: u32,
+    pub gate_key: String,
+    pub raw: String,
+    pub tier: GateTier,
+    pub grounding: GroundingStatus,
+    pub visual_grade: GateVisualGrade,
+    pub margin_pct: f64,
+    pub pass: bool,
+    pub sole_blocker: bool,
+    pub muting_unlocks_feasibility: bool,
+    pub relax_pct: f64,
+    pub relaxed_pass: bool,
+    pub relaxed_margin_pct: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective_delta_pct: Option<f64>,
+    pub summary: String,
+}
+
+/// Finite decision-reversal threshold: smallest error % on an assumption/input that flips
+/// pass/fail compliance or reverses the preferred architecture Tab/Case.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionReversal {
+    pub card_id: CardId,
+    pub card_name: String,
+    pub symbol: String,
+    pub grounding: GroundingStatus,
+    pub break_even_error_pct: f64,
+    pub direction: String,
+    pub flips_what: String,
+    pub summary: String,
+}
+
+/// Compact model-coverage summary highlighting unverified blind spots at review/adoption time.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverageSummary {
+    pub total_cases: u32,
+    pub active_cases: u32,
+    pub enforced_gates: u32,
+    pub passing_enforced_gates: u32,
+    pub advisory_gates: u32,
+    pub muted_gates: u32,
+    pub ungrounded_hard_gates: u32,
+    pub stale_provenance_links: u32,
+    pub pending_plugins: u32,
+}
+
+/// Unified Constraint & Assumption Audit result (`explore { action: "audit" }`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ConstraintAuditResult {
+    pub coverage: CoverageSummary,
+    #[serde(default)]
+    pub load_bearing: Vec<LoadBearingItem>,
+    #[serde(default)]
+    pub gate_relaxations: Vec<GateRelaxationCounterfactual>,
+    #[serde(default)]
+    pub joint_blockers: Vec<String>,
+    #[serde(default)]
+    pub decision_reversals: Vec<DecisionReversal>,
+    #[serde(default)]
+    pub recommended_questions: Vec<String>,
+    pub runtime_ms: f64,
 }
