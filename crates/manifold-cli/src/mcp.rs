@@ -297,7 +297,7 @@ fn capabilities_for_topic(topic: &str, ctx: &McpContext) -> JsonValue {
             "visualViewKinds": ["plot", "feasibleMap2D", "feasibleMap3D", "pareto", "tornado", "blueprint2D", "compareMatrix"],
             "sketchFrame": { "unit": "m|mm|in", "aspectLock": true, "yUp": true, "pad": 0.1, "sharedAutoFit": true },
             "sketchModifiers": ["array (linear|grid|radial, count, active?, inactiveStyle)", "mirror (x|y|xy)", "transform (tx, ty, rotDeg, scale)", "stack (x|y, gap, align)", "trim (progress, label?)", "colorize (gate?|heatmap?)"],
-            "sketchMarks": ["pen", "line (arrow?)", "rect (fill?)", "circle", "arc", "path", "sampledCurve (var, from, to, samples, xExpr, yExpr, colorExpr?)", "dimension (boundsOf?)", "text ({sym})", "group (tabId?, visibleIf?, mate?, modifiers)"],
+            "sketchMarks": ["pen", "line (arrow?)", "rect (fill?)", "circle", "arc", "path", "sampledCurve (var, from, to, samples, xExpr, yExpr, colorExpr?)", "dimension (boundsOf?)", "text ({sym})", "group (tabId?, visibleIf?, mate?, modifiers)", "handles (direct CAD scrubbers bound to cardId.symbol)"],
             "implicitSolverSyntax": "x = solve(residual_expr, x, guess_with_unit)"
         }),
         "link" => json!({

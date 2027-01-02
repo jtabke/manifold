@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 use manifold_math::{evaluate_expr, parse_statement};
 use manifold_protocol::{
     Card, CardEval, CardId, CardStatus, CardTelemetry, CaseId, Document, EvaluatedPrimitive,
-    EvaluatedSketch, LinkAnchor, LinkKind, ScalarOrExpr, SketchArrayMode, SketchArrow, SketchAxis,
-    SketchFrame, SketchInactiveStyle, SketchMark, SketchModifier, SketchStackAlign, TabId,
-    VisualLayer,
+    EvaluatedSketch, EvaluatedSketchHandle, LinkAnchor, LinkKind, ScalarOrExpr, SketchArrayMode,
+    SketchArrow, SketchAxis, SketchFrame, SketchHandle, SketchInactiveStyle, SketchMark,
+    SketchModifier, SketchStackAlign, SymbolLock, TabId, Value, VisualLayer,
 };
 use manifold_units::{parse_unit_expression, Quantity};
 
@@ -79,6 +79,7 @@ enum WorldPrim {
         x2: f64,
         y2: f64,
         label: String,
+        uncertainty_frac: Option<f64>,
     },
     Stop {
         color: String,
@@ -93,6 +94,8 @@ struct SketchScope {
     formatted: BTreeMap<String, String>,
     /// Gate health keyed by gate LHS symbol (e.g. `"TWR"`, `"endurance"`, `"m_total"`): `(pass, margin_pct)`.
     gates: BTreeMap<String, (bool, Option<f64>)>,
+    /// Relative `±1σ` uncertainty fraction (`0.02..=0.35`) for uncertain `Ensemble` symbols.
+    uncertainties: BTreeMap<String, f64>,
     active_tab: Option<TabId>,
     unit: String,
     errors: Vec<String>,
@@ -124,11 +127,12 @@ pub(crate) fn evaluate_sketches(doc: &Document, active_cases: &[CaseId], interna
             marks,
             frame,
             modifiers,
+            handles,
         }) = &card.visual
         else {
             continue;
         };
-        if !needs_eval(marks, frame.as_ref(), modifiers) {
+        if !needs_eval(marks, frame.as_ref(), modifiers) && handles.is_empty() {
             continue;
         }
 
@@ -140,7 +144,14 @@ pub(crate) fn evaluate_sketches(doc: &Document, active_cases: &[CaseId], interna
                 "Sketch capped at {MAX_EVALUATED_PRIMITIVES} primitives."
             ));
         }
-        let evaluated = project_world(world, frame.as_ref(), scope.errors, scope.warnings);
+        let world_handles = eval_handles(doc, internal, handles, &mut scope);
+        let evaluated = project_world(
+            world,
+            world_handles,
+            frame.as_ref(),
+            scope.errors,
+            scope.warnings,
+        );
 
         let entry = internal
             .snapshot
@@ -232,6 +243,22 @@ fn build_scope(
     let mut syms: BTreeMap<String, Quantity> = BTreeMap::new();
     let mut formatted: BTreeMap<String, String> = BTreeMap::new();
     let mut gates: BTreeMap<String, (bool, Option<f64>)> = BTreeMap::new();
+    let mut uncertainties: BTreeMap<String, f64> = BTreeMap::new();
+    let rec_unc = |k: &str, v: &Value, dst: &mut BTreeMap<String, f64>| {
+        if let Value::Ensemble {
+            nominal,
+            p05: Some(lo),
+            p95: Some(hi),
+            ..
+        } = v
+        {
+            let span = (hi - lo).abs();
+            if span > 1e-9 && nominal.abs() > 1e-9 {
+                let frac = (span / (3.29 * nominal.abs())).clamp(0.02, 0.35);
+                dst.entry(k.to_string()).or_insert(frac);
+            }
+        }
+    };
 
     // 1. Card's own symbols & gates
     if let Some(raw) = internal.raw_card_values.get(&card.id) {
@@ -242,6 +269,7 @@ fn build_scope(
     if let Some(ce) = internal.snapshot.cards.get(&card.id) {
         for (k, se) in &ce.symbols {
             formatted.insert(k.clone(), se.formatted.clone());
+            rec_unc(k, &se.value, &mut uncertainties);
         }
         record_gates(&ce.gates, &mut gates);
     }
@@ -292,6 +320,7 @@ fn build_scope(
                 if let Some(ce) = internal.snapshot.cards.get(src_id) {
                     if let Some(se) = ce.symbols.get(symbol) {
                         formatted.insert(target_name.to_string(), se.formatted.clone());
+                        rec_unc(target_name, &se.value, &mut uncertainties);
                     }
                     for g in &ce.gates {
                         let lhs = gate_lhs(&g.raw);
@@ -312,6 +341,7 @@ fn build_scope(
                         formatted
                             .entry(k.clone())
                             .or_insert_with(|| se.formatted.clone());
+                        rec_unc(k, &se.value, &mut uncertainties);
                     }
                     record_gates(&ce.gates, &mut gates);
                 }
@@ -336,6 +366,7 @@ fn build_scope(
         syms,
         formatted,
         gates,
+        uncertainties,
         active_tab,
         unit,
         errors: Vec::new(),
@@ -867,6 +898,10 @@ fn eval_single_mark(mark: &SketchMark, scope: &mut SketchScope, depth: usize) ->
                 .map(str::to_string)
                 .or_else(|| color.clone())
                 .unwrap_or_else(|| "#94a3b8".to_string());
+            let uncertainty_frac = gate.as_deref().and_then(|g| {
+                let target_sym = g.split(['<', '>', '=', '≤', '≥']).next()?.trim();
+                scope.uncertainties.get(target_sym).copied()
+            });
             vec![WorldPrim::Dim {
                 color: col,
                 x1,
@@ -874,6 +909,7 @@ fn eval_single_mark(mark: &SketchMark, scope: &mut SketchScope, depth: usize) ->
                 x2,
                 y2,
                 label: txt,
+                uncertainty_frac,
             }]
         }
         SketchMark::Text {
@@ -1399,8 +1435,92 @@ fn prims_bbox(prims: &[WorldPrim]) -> Option<[f64; 4]> {
     any.then_some(bb)
 }
 
+fn eval_handles(
+    doc: &Document,
+    internal: &InternalEval,
+    handles: &[SketchHandle],
+    scope: &mut SketchScope,
+) -> Vec<(EvaluatedSketchHandle, f64, f64)> {
+    let mut out = Vec::new();
+    for h in handles {
+        let Some(target) = doc.cards.get(&h.card_id) else {
+            continue;
+        };
+        if target.muted {
+            continue;
+        }
+        let hx = eval_len(&h.u, scope);
+        let hy = eval_len(&h.v, scope);
+        if h.symbol == "count" {
+            let val = target.count;
+            out.push((
+                EvaluatedSketchHandle {
+                    id: h.id.clone(),
+                    u: hx,
+                    v: hy,
+                    axis: h.axis,
+                    card_id: h.card_id.clone(),
+                    symbol: h.symbol.clone(),
+                    label: h.label.clone().unwrap_or_else(|| target.name.clone()),
+                    value: val,
+                    unit: "×".to_string(),
+                    sensitivity: h.sensitivity.unwrap_or(6.0),
+                },
+                hx,
+                hy,
+            ));
+            continue;
+        }
+        if target
+            .model
+            .as_ref()
+            .and_then(|m| m.symbols.get(&h.symbol))
+            .is_some_and(|meta| meta.lock == SymbolLock::Sacred)
+        {
+            continue;
+        }
+        let Some(se) = internal
+            .snapshot
+            .cards
+            .get(&h.card_id)
+            .and_then(|ce| ce.symbols.get(&h.symbol))
+        else {
+            continue;
+        };
+        let (val, unit) = match &se.value {
+            Value::Scalar { value, unit, .. } => (*value, unit.clone()),
+            Value::Ensemble { nominal, unit, .. } => (*nominal, unit.clone()),
+            _ => continue,
+        };
+        if !val.is_finite() {
+            continue;
+        }
+        let sens = h
+            .sensitivity
+            .unwrap_or_else(|| (val.abs() * 1.5).max(1.0));
+        out.push((
+            EvaluatedSketchHandle {
+                id: h.id.clone(),
+                u: hx,
+                v: hy,
+                axis: h.axis,
+                card_id: h.card_id.clone(),
+                symbol: h.symbol.clone(),
+                label: h.label.clone().unwrap_or_else(|| h.symbol.clone()),
+                value: val,
+                unit,
+                sensitivity: sens,
+            },
+            hx,
+            hy,
+        ));
+    }
+    out
+}
+
 fn project_world(
     world: Vec<WorldPrim>,
+    world_handles: Vec<(EvaluatedSketchHandle, f64, f64)>,
     frame: Option<&SketchFrame>,
     errors: Vec<String>,
     warnings: Vec<String>,
@@ -1541,6 +1661,7 @@ fn project_world(
                 x2,
                 y2,
                 label,
+                uncertainty_frac,
             } => EvaluatedPrimitive::DimCallout {
                 color,
                 u1: px(x1),
@@ -1548,6 +1669,7 @@ fn project_world(
                 u2: px(x2),
                 v2: py(y2),
                 label,
+                uncertainty_frac,
             },
             WorldPrim::Stop { color, x, y, label } => EvaluatedPrimitive::StopMarker {
                 color,
@@ -1558,8 +1680,18 @@ fn project_world(
         })
         .collect();
 
+    let handles = world_handles
+        .into_iter()
+        .map(|(mut h, hx, hy)| {
+            h.u = px(hx);
+            h.v = py(hy);
+            h
+        })
+        .collect();
+
     EvaluatedSketch {
         primitives,
+        handles,
         bbox,
         unit,
         errors,

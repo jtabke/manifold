@@ -784,12 +784,14 @@ pub fn execute_batch(
                         marks: Vec::new(),
                         frame: None,
                         modifiers: Vec::new(),
+                        handles: Vec::new(),
                     });
                 }
                 if let Some(VisualLayer::Sketch {
                     marks: marks_vec,
                     frame: frame_opt,
                     modifiers: mods_vec,
+                    ..
                 }) = &mut card.visual
                 {
                     if let Some(f) = frame {
@@ -1048,11 +1050,21 @@ fn rename_in_marks(marks: &mut [SketchMark], old_sym: &str, new_sym: &str) {
 
 fn rename_symbol_in_sketch(card: &mut Card, old_sym: &str, new_sym: &str) {
     if let Some(VisualLayer::Sketch {
-        marks, modifiers, ..
+        marks,
+        modifiers,
+        handles,
+        ..
     }) = &mut card.visual
     {
         rename_in_marks(marks, old_sym, new_sym);
         rename_in_modifiers(modifiers, old_sym, new_sym);
+        for h in handles {
+            if h.symbol == old_sym {
+                h.symbol = new_sym.to_string();
+            }
+            rename_ident_in_soe(&mut h.u, old_sym, new_sym);
+            rename_ident_in_soe(&mut h.v, old_sym, new_sym);
+        }
     }
 }
 

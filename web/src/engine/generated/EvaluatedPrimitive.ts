@@ -7,4 +7,8 @@ export type EvaluatedPrimitive = { "kind": "polyline", color: string, width: num
 /**
  * Isotropic radius normalized against `min(cardW, cardH)` so circles never squash!
  */
-rIso: number, dashed: boolean, fillAlpha: number, } | { "kind": "arc", color: string, width: number, cu: number, cv: number, rIso: number, startRad: number, endRad: number, dashed: boolean, } | { "kind": "text", color: string, u: number, v: number, text: string, } | { "kind": "dimCallout", color: string, u1: number, v1: number, u2: number, v2: number, label: string, } | { "kind": "stopMarker", color: string, u: number, v: number, label: string, };
+rIso: number, dashed: boolean, fillAlpha: number, } | { "kind": "arc", color: string, width: number, cu: number, cv: number, rIso: number, startRad: number, endRad: number, dashed: boolean, } | { "kind": "text", color: string, u: number, v: number, text: string, } | { "kind": "dimCallout", color: string, u1: number, v1: number, u2: number, v2: number, label: string, 
+/**
+ * Optional relative `±1σ` whisker span along the dimension line (`0..0.35`) for uncertain Ensemble values.
+ */
+uncertaintyFrac?: number | null, } | { "kind": "stopMarker", color: string, u: number, v: number, label: string, };

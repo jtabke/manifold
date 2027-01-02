@@ -1,4 +1,4 @@
-import type { Card, CardEval, Document, EvaluatedSnapshot, ImpactGraph, LinkEval, Point2D, Rect, SketchMark, SymbolEval, Tab } from "../engine/generated/index.ts";
+import type { Card, CardEval, Document, EvaluatedSketchHandle, EvaluatedSnapshot, ImpactGraph, LinkEval, Point2D, Rect, SketchMark, SymbolEval, Tab } from "../engine/generated/index.ts";
 import { activeTabOf, effectiveActiveCount, ERR_LINK_STATUS, hiddenByCollapsedParent, parseAssignSym, type BlueprintTemplate, type CachedViewMap, type CachedViewMap3D, type CachedViewPareto, type CachedViewTornado, type DraftInkState, type KnobEnvelope } from "../state.ts";
 import { compactValueText, drawEquationText, drawFormattedMath, drawTelemetryValue, extractFreeRhsVars, fmtNum, formatScaledUnit, measureTelemetryValue, parseAnyQuantity, parseScrubLiteral } from "./mathFormat.ts";
 import { drawCardSweepPlot, drawDraftingGrid, drawErrorTooltip, drawMinimap, drawProbeHud, drawRadialPieMenu, drawXrayPopover, type Camera, type CardPlotData, type HoveredErrorState, type PieMenuState, type ProbeHudState, type XrayTargetState } from "./overlays.ts";
@@ -12,9 +12,9 @@ export interface HitRegion {
   kind:
     | "title" | "count" | "tab" | "addTab" | "line" | "addLine" | "scrub" | "gate"
     | "outHandle" | "inHandle" | "resize" | "link" | "plot" | "map2d" | "map3d" | "mapAxes" | "subsystem" | "subsystemHeader" | "bundle" | "csvBadge"
-    | "errorRow" | "valueXray" | "runPlugin" | "sankeyUnit" | "extrude" | "toggleFx" | "unitPip" | "artboardFocus" | "artboardFork";
+    | "errorRow" | "valueXray" | "runPlugin" | "sankeyUnit" | "extrude" | "toggleFx" | "unitPip" | "artboardFocus" | "artboardFork" | "sketchHandle";
   cardId: string; subsystemTag?: string; bundleKey?: string; linkIds?: string[];
-  tabId?: string; linkId?: string; lineIndex?: number; symbol?: string; text?: string; rect: Rect;
+  tabId?: string; linkId?: string; lineIndex?: number; symbol?: string; text?: string; handle?: EvaluatedSketchHandle; rect: Rect;
 }
 
 export interface DraftLinkState {
@@ -1203,6 +1203,11 @@ function drawEvaluatedSketch(ctx: CanvasRenderingContext2D, sk: NonNullable<Card
       ctx.font = FONT_SMALL_BOLD; ctx.textBaseline = "middle"; ctx.fillText(p.text, x + p.u * w, y + p.v * h);
     } else if (p.kind === "dimCallout" && !ghost) {
       const x1 = x + p.u1 * w, y1 = y + p.v1 * h, x2 = x + p.u2 * w, y2 = y + p.v2 * h, ang = Math.atan2(y2 - y1, x2 - x1), nx = -Math.sin(ang) * 4.5, ny = Math.cos(ang) * 4.5;
+      if (p.uncertaintyFrac && p.uncertaintyFrac > 0) {
+        const dx = (x2 - x1) * p.uncertaintyFrac * 0.5, dy = (y2 - y1) * p.uncertaintyFrac * 0.5;
+        ctx.save(); ctx.globalAlpha *= 0.34; ctx.lineWidth = 4.5; ctx.beginPath();
+        ctx.moveTo(x1 - dx, y1 - dy); ctx.lineTo(x1 + dx, y1 + dy); ctx.moveTo(x2 - dx, y2 - dy); ctx.lineTo(x2 + dx, y2 + dy); ctx.stroke(); ctx.restore();
+      }
       ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.moveTo(x1 - nx, y1 - ny); ctx.lineTo(x1 + nx, y1 + ny); ctx.moveTo(x2 - nx, y2 - ny); ctx.lineTo(x2 + nx, y2 + ny); ctx.stroke();
       ctx.font = FONT_LINK_PILL; const lw = ctx.measureText(p.label).width + 10, mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
       drawTextPill(ctx, mx - lw / 2, my - 7.5, lw, 15, 4, t.cardBg, p.color, p.label, mx - lw / 2 + 5, my, p.color, 0.9);
@@ -1258,6 +1263,23 @@ function drawSketchCard(ctx: CanvasRenderingContext2D, state: RenderState, t: Th
   }
   if (card.markup.length > 0) drawCardMarkup(ctx, card.markup, x, y, w, h, card.planes[1].opacity);
   const isEditing = state.editingSketchCardId === card.id;
+  if (ce?.sketch?.handles?.length) {
+    const showLbl = isSelected || isHovered || isEditing;
+    for (const hd of ce.sketch.handles) {
+      const hx = sx + hd.u * sw, hy = y + hd.v * h, r = showLbl ? 5.2 : 3.8;
+      ctx.save(); ctx.globalAlpha = showLbl ? 0.98 : 0.65;
+      ctx.translate(hx, hy); ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = t.bg; ctx.fillRect(-(r + 1.4), -(r + 1.4), (r + 1.4) * 2, (r + 1.4) * 2);
+      ctx.fillStyle = t.accent; ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.restore();
+      if (showLbl) {
+        const tag = `${hd.axis === "y" ? "↕" : "↔"} ${hd.label}`;
+        ctx.font = FONT_LINK_PILL; const tw = ctx.measureText(tag).width + 8;
+        drawTextPill(ctx, hx + 8, hy - 8, tw, 15, 4, t.cardBg, t.accent, tag, hx + 12, hy - 0.5, t.accent, 0.9);
+      }
+      hitRegions.push({ kind: "sketchHandle", cardId: card.id, symbol: hd.symbol, text: hd.label, handle: hd, rect: { x: hx - 10, y: hy - 10, width: 20, height: 20 } });
+    }
+  }
   if (isSelected || isHovered || isEditing) {
     ctx.save(); ctx.setLineDash(isSelected || isEditing ? [] : [4, 3]); roundRect(ctx, x, y, w, h, 8);
     ctx.strokeStyle = isEditing && state.xrayModifierGroupId ? "#38bdf8" : isSelected || isEditing ? t.cardSelectedBorder : t.inkSubtle;

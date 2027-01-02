@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::graph::{AssetHash, CardId, CaseId, DataColumn, LinkId, RevId, TabId};
+use crate::graph::{AssetHash, CardId, CaseId, DataColumn, LinkId, RevId, SketchAxis, TabId};
 
 /// Universal engineering value primitive: Scalar, Correlated Ensemble (replaces naive intervals),
 /// AxisSeries (time/phase/sweep), or TableRef.
@@ -209,6 +209,9 @@ pub enum EvaluatedPrimitive {
         u2: f64,
         v2: f64,
         label: String,
+        /// Optional relative `±1σ` whisker span along the dimension line (`0..0.35`) for uncertain Ensemble values.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uncertainty_frac: Option<f64>,
     },
     StopMarker {
         color: String,
@@ -218,11 +221,29 @@ pub enum EvaluatedPrimitive {
     },
 }
 
+/// Evaluated direct-manipulation CAD handle ready for Canvas2D hit-testing and live scrubbing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EvaluatedSketchHandle {
+    pub id: String,
+    pub u: f64,
+    pub v: f64,
+    pub axis: SketchAxis,
+    pub card_id: CardId,
+    pub symbol: String,
+    pub label: String,
+    pub value: f64,
+    pub unit: String,
+    pub sensitivity: f64,
+}
+
 /// Sparse evaluated 2D living sketch emitted ONLY for parametric/physical sketches (never duplicating static Pen ink).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EvaluatedSketch {
     pub primitives: Vec<EvaluatedPrimitive>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handles: Vec<EvaluatedSketchHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bbox: Option<[f64; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

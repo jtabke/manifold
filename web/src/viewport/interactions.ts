@@ -30,10 +30,10 @@ type DragMode =
   | { kind: "map2dScrub"; cardId: string; rect: Rect; res: FeasibleMap2DResult; x: number; y: number }
   | { kind: "map3dOrbit"; cardId: string; startScreen: { x: number; y: number }; startYaw: number; startPitch: number }
   | { kind: "plotScrub"; cardId: string; rect: Rect; isSweep: boolean; currentX: number; minX: number; maxX: number; inputSymbol: string; inputUnit: string; outputLabel: string; outputUnit: string; xs: number[]; ys: number[] }
-  | { kind: "scrub"; startScreenX: number; cardId: string; tabId: string; lineIndex: number; lit: ScrubLiteral; currentNum: number };
+  | { kind: "scrub"; startScreenX: number; startScreenY?: number; vertical?: boolean; cardId: string; tabId: string; lineIndex: number; lit: ScrubLiteral; currentNum: number };
 
 const CURSOR_BY_KIND: Partial<Record<string, string>> = {
-  scrub: "ew-resize", plot: "ew-resize", map2d: "crosshair", map3d: "grab", mapAxes: "pointer", outHandle: "crosshair", inHandle: "crosshair", resize: "nwse-resize",
+  scrub: "ew-resize", sketchHandle: "ew-resize", plot: "ew-resize", map2d: "crosshair", map3d: "grab", mapAxes: "pointer", outHandle: "crosshair", inHandle: "crosshair", resize: "nwse-resize",
   tab: "pointer", addTab: "pointer", addLine: "pointer", gate: "pointer", count: "pointer", link: "pointer", csvBadge: "pointer",
   runPlugin: "pointer", sankeyUnit: "pointer", valueXray: "pointer", errorRow: "pointer", extrude: "pointer", toggleFx: "pointer", unitPip: "pointer", artboardFocus: "pointer", artboardFork: "pointer",
 };
@@ -462,6 +462,16 @@ export function initInteractions(state: AppState, hud: HudController): void {
       } else if (r.text) state.showToast(r.text, 4500);
       return true;
     }
+    if (r.kind === "sketchHandle" && r.handle) {
+      const h = r.handle, tc = state.doc.cards[h.cardId], tab = tc ? activeTabOf(tc, state.snap.cards[h.cardId]) : undefined;
+      if (!tc || !tab) return false;
+      const li = tab.lines.findIndex((l) => parseAssignSym(l) === h.symbol && parseScrubLiteral(l));
+      const lit = li >= 0 ? parseScrubLiteral(tab.lines[li]) : null;
+      if (!lit) return false;
+      state.baselineSnap = state.snap; state.deltaFadeUntil = 0;
+      setMode({ kind: "scrub", startScreenX: e.clientX, startScreenY: e.clientY, vertical: h.axis === "y", cardId: tc.id, tabId: tab.id, lineIndex: li, lit, currentNum: lit.num });
+      return true;
+    }
     if (r.kind === "scrub" && r.tabId && r.lineIndex !== undefined && r.symbol) {
       if (e.shiftKey) { openUnitSwitcher(state, r.cardId, r.symbol, r.lineIndex, e.clientX, e.clientY); return true; }
       const lit = parseScrubLiteral(getTab(r.cardId, r.tabId)?.lines[r.lineIndex] ?? "");
@@ -709,7 +719,8 @@ export function initInteractions(state: AppState, hud: HudController): void {
       return;
     } else if (mode.kind === "scrub") {
       const { lit } = mode, scale = Math.abs(lit.num) > 1e-30 ? Math.abs(lit.num) : 1;
-      mode.currentNum = Number((lit.num + (e.clientX - mode.startScreenX) * (e.shiftKey ? 0.002 : 0.01) * scale).toPrecision(4));
+      const deltaPx = mode.vertical ? (mode.startScreenY ?? e.clientY) - e.clientY : e.clientX - mode.startScreenX;
+      mode.currentNum = Number((lit.num + deltaPx * (e.shiftKey ? 0.002 : 0.01) * scale).toPrecision(4));
       state.scrubLabel = `${lit.sym} = ${mode.currentNum} ${lit.unit && lit.unit !== "1" ? lit.unit : ""}`.trim();
       const ov = [{ cardId: mode.cardId, symbol: lit.sym, value: mode.currentNum, unit: lit.unit || "1" }];
       state.snap = state.engine.previewEvaluate(ov);

@@ -187,6 +187,8 @@ pub enum VisualLayer {
         frame: Option<SketchFrame>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         modifiers: Vec<SketchModifier>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        handles: Vec<SketchHandle>,
     },
     View {
         view_kind: ViewKind,
@@ -277,12 +279,31 @@ pub enum SketchStackAlign {
     Max,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum SketchAxis {
+    #[default]
     X,
     Y,
     Xy,
+}
+
+/// Direct-manipulation CAD handle on a 2D Sketch that scrubs an upstream physics symbol (or card `count`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SketchHandle {
+    pub id: String,
+    pub u: ScalarOrExpr,
+    pub v: ScalarOrExpr,
+    #[serde(default)]
+    pub axis: SketchAxis,
+    pub card_id: CardId,
+    pub symbol: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Units changed per full-card drag width/height (defaults to `max(1.0, |value| * 1.5)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<f64>,
 }
 
 /// Non-destructive Blender-inspired 2D CAD Modifier evaluated top-to-bottom in Rust `manifold-eval`.
