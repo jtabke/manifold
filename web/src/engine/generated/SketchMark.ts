@@ -13,4 +13,4 @@ boundsOf?: string | null, axis?: SketchAxis | null,
 /**
  * Optional label template (e.g. `"{m_total} / 8.5 kg"`) or gate symbol name.
  */
-label?: string | null, gate?: string | null, } | { "shape": "text", id?: string | null, color: string, u: ScalarOrExpr, v: ScalarOrExpr, text: string, } | { "shape": "group", id?: string | null, tabId?: string | null, visibleIf?: ScalarOrExpr | null, mate?: [ScalarOrExpr, ScalarOrExpr] | null, marks: Array<SketchMark>, modifiers?: Array<SketchModifier>, };
+label?: string | null, gate?: string | null, } | { "shape": "text", id?: string | null, color: string, u: ScalarOrExpr, v: ScalarOrExpr, text: string, } | { "shape": "sampledCurve", id?: string | null, color: string, width: number, var: string, from: ScalarOrExpr, to: ScalarOrExpr, samples: number, xExpr: ScalarOrExpr, yExpr: ScalarOrExpr, colorExpr?: ScalarOrExpr | null, closed: boolean, } | { "shape": "group", id?: string | null, tabId?: string | null, visibleIf?: ScalarOrExpr | null, mate?: [ScalarOrExpr, ScalarOrExpr] | null, marks: Array<SketchMark>, modifiers?: Array<SketchModifier>, };

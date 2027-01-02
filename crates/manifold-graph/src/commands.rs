@@ -876,6 +876,7 @@ fn sketch_mark_id(m: &SketchMark) -> Option<&str> {
         | SketchMark::Path { id, .. }
         | SketchMark::Dimension { id, .. }
         | SketchMark::Text { id, .. }
+        | SketchMark::SampledCurve { id, .. }
         | SketchMark::Group { id, .. } => id.as_deref(),
     }
 }
@@ -1008,6 +1009,21 @@ fn rename_in_marks(marks: &mut [SketchMark], old_sym: &str, new_sym: &str) {
             SketchMark::Text { u, v, .. } => {
                 rename_ident_in_soe(u, old_sym, new_sym);
                 rename_ident_in_soe(v, old_sym, new_sym);
+            }
+            SketchMark::SampledCurve {
+                from,
+                to,
+                x_expr,
+                y_expr,
+                color_expr,
+                ..
+            } => {
+                for val in [from, to, x_expr, y_expr] {
+                    rename_ident_in_soe(val, old_sym, new_sym);
+                }
+                if let Some(c) = color_expr {
+                    rename_ident_in_soe(c, old_sym, new_sym);
+                }
             }
             SketchMark::Group {
                 visible_if,

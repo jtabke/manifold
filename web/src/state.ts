@@ -49,22 +49,8 @@ const bpCard = (alias: string, name: string, dx: number, tag: string, lines: str
   ({ alias, name, dx, dy: 0, width: 250, height: 118, tags: [tag], lines });
 
 const BUILTIN_BLUEPRINTS: BlueprintTemplate[] = [
-  {
-    id: "builtin-2-stage-balance", name: "2-Stage Balance",
-    cards: [
-      bpCard("source", "Source", 0, "stage-1", ["supply = 100", "efficiency = 0.85", "output = supply * efficiency"]),
-      bpCard("sink", "Balance", 310, "stage-2", ["demand = 70", "net = output - demand", "net >= 0"]),
-    ],
-    links: [{ fromAlias: "source", fromSymbol: "output", toAlias: "sink", toSymbol: "output" }],
-  },
-  {
-    id: "builtin-gain-gate", name: "Gain + Gate",
-    cards: [
-      bpCard("input", "Input Stage", 0, "stage-1", ["x = 10", "gain = 2.5", "y = x * gain"]),
-      bpCard("gate", "Check Gate", 310, "stage-2", ["limit = 30", "margin = limit - y", "y <= limit"]),
-    ],
-    links: [{ fromAlias: "input", fromSymbol: "y", toAlias: "gate", toSymbol: "y" }],
-  },
+  { id: "builtin-2-stage-balance", name: "2-Stage Balance", cards: [bpCard("source", "Source", 0, "stage-1", ["supply = 100", "efficiency = 0.85", "output = supply * efficiency"]), bpCard("sink", "Balance", 310, "stage-2", ["demand = 70", "net = output - demand", "net >= 0"])], links: [{ fromAlias: "source", fromSymbol: "output", toAlias: "sink", toSymbol: "output" }] },
+  { id: "builtin-gain-gate", name: "Gain + Gate", cards: [bpCard("input", "Input Stage", 0, "stage-1", ["x = 10", "gain = 2.5", "y = x * gain"]), bpCard("gate", "Check Gate", 310, "stage-2", ["limit = 30", "margin = limit - y", "y <= limit"])], links: [{ fromAlias: "input", fromSymbol: "y", toAlias: "gate", toSymbol: "y" }] },
 ];
 
 function readUserBlueprints(): BlueprintTemplate[] {
@@ -104,6 +90,7 @@ export interface AppState {
   failingLevers: Map<string, "up" | "down">; knobEnvelopes: Map<string, KnobEnvelope>; previewMutedCards: Set<string> | null; impact: ImpactGraph | null; activeTag: string | null;
   globalPlanes: [boolean, boolean, boolean]; theme: ThemeId; activeTool: ToolMode; showMinimap: boolean;
   visualMode: boolean; expandedMathCards: Set<string>; conceptBoardMode: boolean; conceptSnapshots: Map<string, EvaluatedSnapshot>;
+  editingSketchCardId: string | null; xrayModifierGroupId: string | null;
   outlinerTab: "tree" | "cases"; proposalIndex: number; cachedCaseStatusRev: number;
   cachedCaseStatus: Map<string, { passing: number; total: number }>; lensIdx: number; inkMode: boolean;
   inkTool: InkTool; inkColor: string; inkWidth: number; draftInk: DraftInkState | null;
@@ -374,7 +361,7 @@ export function createAppState(
     hoveredCardId: null, hoveredSubsystemTag: null, hoveredBundleKey: null,
     gateFlipRipples: new Map(), shadowPrices: null, failingLevers: new Map(), knobEnvelopes: new Map(), previewMutedCards: null, impact: null, activeTag: null,
     globalPlanes: [true, true, true], theme: loadSavedThemeId(), activeTool: "select",
-    showMinimap: false, visualMode: true, expandedMathCards: new Set(), conceptBoardMode: false, conceptSnapshots: new Map(), outlinerTab: "tree", proposalIndex: 0,
+    showMinimap: false, visualMode: true, expandedMathCards: new Set(), conceptBoardMode: false, conceptSnapshots: new Map(), editingSketchCardId: null, xrayModifierGroupId: null, outlinerTab: "tree", proposalIndex: 0,
     cachedCaseStatusRev: -1, cachedCaseStatus: new Map(),
     lensIdx: 0, inkMode: false, inkTool: "pen", inkColor: "#ef4444", inkWidth: 2.4, draftInk: null, blinkActive: false, hoverPreviewCase: null,
     plotEnabledCards: new Set(), cardPlots: new Map(), plotCursorX: new Map(),

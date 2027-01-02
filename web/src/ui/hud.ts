@@ -57,13 +57,11 @@ export function initHud(state: AppState): HudController {
   const toolDock = $("tool-dock"), inkBar = $("ink-bar"), selectionBar = $("selection-bar"), sequenceBar = $("sequence-bar");
   const btnSeqPlay = $<HTMLButtonElement>("btn-seq-play"), seqStepsEl = $("seq-steps");
   const seqWaveform = $<HTMLCanvasElement>("seq-waveform");
-
   let seqCaseId: string | null = null, seqCacheRev = -1, seqStepIdx = 0, seqPlaying = false, seqTimer: number | null = null;
   let seqFullSnap: EvaluatedSnapshot | null = null, seqStepSnaps: EvaluatedSnapshot[] = [];
   let bottleneckCardId: string | null = null;
   let activeErrors: Array<{ cardId: string | null; message: string }> = [];
   let paletteItems: Array<{ el: HTMLElement; run: () => void }> = [], paletteIdx = 0;
-
   const collectErrors = (snap: EvaluatedSnapshot) => {
     const out: Array<{ cardId: string | null; message: string }> = [];
     for (const ce of Object.values(snap.cards)) {
@@ -78,21 +76,18 @@ export function initHud(state: AppState): HudController {
     for (const [cid, msg] of Object.entries(snap.caseErrors)) out.push({ cardId: null, message: `Case ${cid}: ${msg}` });
     return out;
   };
-
   const syncGateStatus = (snap: typeof state.snap) => {
     const hasFail = snap.passingGates < snap.totalGates;
     statusGates.textContent = `${snap.passingGates}/${snap.totalGates} gates`;
     statusGates.classList.toggle("fail", hasFail);
     statusGates.classList.toggle("neutral", snap.totalGates === 0);
     btnMargins.classList.toggle("has-alert", hasFail);
-
     activeErrors = collectErrors(snap);
     statusErrors.classList.toggle("hidden", activeErrors.length === 0);
     if (activeErrors.length > 0) {
       statusErrors.textContent = `${activeErrors.length} error${activeErrors.length === 1 ? "" : "s"}`;
       statusErrors.title = `${activeErrors[0].message} — click to jump`;
     }
-
     let best: { cardId: string; cardName: string; gateRaw: string; marginPct: number; pass: boolean } | null = null;
     if (snap.totalGates > 0) {
       for (const ce of Object.values(snap.cards)) {
@@ -115,12 +110,10 @@ export function initHud(state: AppState): HudController {
       statusBottleneck.title = `Tightest gate: ${best.cardName} (${best.gateRaw}, ${pctStr}) — click to jump`;
     }
   };
-
   function stopSeqPlayback(): void {
     if (seqTimer !== null) { window.clearInterval(seqTimer); seqTimer = null; }
     seqPlaying = false; btnSeqPlay.innerHTML = ICON_PLAY; btnSeqPlay.classList.remove("active"); btnSeqPlay.title = "Play Sequence";
   }
-
   function drawSeqWaveform(): void {
     const kase = state.doc.cases.find((c) => c.id === seqCaseId);
     if (!kase || kase.kind.kind !== "sequence" || kase.kind.steps.length === 0) return;
@@ -131,7 +124,6 @@ export function initHud(state: AppState): HudController {
     if (!ctx) return;
     const p = getTheme(state.theme).palette;
     ctx.save(); ctx.scale(dpr, dpr); ctx.fillStyle = p.plotBg; ctx.fillRect(0, 0, w, h);
-
     const totalDur = steps.reduce((s, st) => s + Math.max(1e-6, st.durationS), 0);
     const bands: Array<{ x0: number; x1: number; cx: number }> = [];
     for (let i = 0, cur = 0; i < steps.length; i++) {
@@ -141,7 +133,6 @@ export function initHud(state: AppState): HudController {
       if (i > 0) { ctx.strokeStyle = p.divider; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(Math.round(x0) + 0.5, 0); ctx.lineTo(Math.round(x0) + 0.5, h); ctx.stroke(); }
       cur = x1;
     }
-
     type Trace = { label: string; kind: "margin" | "series"; xs: number[]; ys: number[]; fails?: boolean };
     const traces: Trace[] = [], used = new Set<string>();
     if (seqStepSnaps.length === steps.length) {
@@ -174,7 +165,6 @@ export function initHud(state: AppState): HudController {
         }
       }
     }
-
     const padT = 13, padB = 4, mTraces = traces.filter((t) => t.kind === "margin"), sTraces = traces.filter((t) => t.kind === "series");
     const split = mTraces.length > 0 && sTraces.length > 0, midY = Math.round(h * 0.54);
     const mTop = padT, mBot = split ? midY - 3 : h - padB, sTop = split ? midY + 11 : padT, sBot = h - padB;
@@ -190,7 +180,6 @@ export function initHud(state: AppState): HudController {
       ctx.fillText("0%", w - 4, Math.max(mTop + 8, zeroY - 1)); ctx.textAlign = "left";
     }
     if (split) { ctx.strokeStyle = p.divider; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, midY + 0.5); ctx.lineTo(w, midY + 0.5); ctx.stroke(); }
-
     const palette = [p.accent, p.passFg, p.amberFg], activeCx = bands[seqStepIdx]?.cx ?? 0;
     const drawLane = (lane: Trace[], y0: number, y1: number, legY: number, isMargin: boolean) => {
       const laneH = Math.max(6, y1 - y0); let legX = 6;
@@ -210,13 +199,11 @@ export function initHud(state: AppState): HudController {
     };
     if (mTraces.length) drawLane(mTraces, mTop, mBot, 6.5, true);
     if (sTraces.length) drawLane(sTraces, sTop, sBot, split ? midY + 6 : 6.5, false);
-
     const playX = Math.round(activeCx) + 0.5;
     ctx.strokeStyle = p.accent; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(playX, 0); ctx.lineTo(playX, h); ctx.stroke();
     ctx.fillStyle = p.accent; ctx.beginPath(); ctx.moveTo(playX - 3.5, 0); ctx.lineTo(playX + 3.5, 0); ctx.lineTo(playX, 4.5); ctx.closePath(); ctx.fill();
     ctx.restore();
   }
-
   function applySeqStep(idx: number): void {
     const kase = state.doc.cases.find((c) => c.id === seqCaseId);
     if (!kase || kase.kind.kind !== "sequence" || kase.kind.steps.length === 0) return;
@@ -236,7 +223,6 @@ export function initHud(state: AppState): HudController {
     seqStepsEl.querySelectorAll<HTMLButtonElement>("button[data-seq-idx]").forEach((b) => b.classList.toggle("active", Number(b.dataset.seqIdx) === seqStepIdx));
     drawSeqWaveform(); state.scheduleDraw();
   }
-
   function renderSequenceBar(activeCase: (typeof state.doc.cases)[number] | undefined): void {
     if (!activeCase || activeCase.kind.kind !== "sequence" || activeCase.kind.steps.length === 0) {
       stopSeqPlayback(); seqCaseId = null; seqCacheRev = -1; seqFullSnap = null; seqStepSnaps = [];
@@ -268,7 +254,6 @@ export function initHud(state: AppState): HudController {
     });
     if (switched) applySeqStep(0); else if (revChanged) applySeqStep(seqStepIdx); else drawSeqWaveform();
   }
-
   function openScreenInput(box: { left: number; top: number; width: number; height: number }, initialValue: string, onCommit: (val: string, wires?: AutoWireRef[]) => void, opts?: InputOpts): void {
     Object.assign(inlineHost.style, { left: `${Math.max(8, Math.min(box.left, window.innerWidth - 220))}px`, top: `${Math.max(8, Math.min(box.top, window.innerHeight - 36))}px`, width: `${Math.max(200, box.width)}px`, height: `${Math.max(24, box.height)}px` });
     inlineHost.innerHTML = ""; inlineHost.classList.remove("hidden");
@@ -285,7 +270,6 @@ export function initHud(state: AppState): HudController {
     };
     let hideAc = () => { acItems = []; acIdx = 0; }, applyAc = (_it: AcItem) => {}, renderAc = () => {};
     const syncHint = () => { if (hintEl) hintEl.classList.toggle("hidden", input.value.trim().length > 0 || acItems.length > 0); };
-
     if (opts?.autocomplete) {
       const seen = new Set<string>(), acPool: AcItem[] = [];
       const push = (it: AcItem) => { const k = `${it.kind}:${it.cardId ?? ""}:${it.text}`; if (it.text && !seen.has(k)) { seen.add(k); acPool.push(it); } };
@@ -368,12 +352,10 @@ export function initHud(state: AppState): HudController {
     };
     input.onblur = () => close(true); input.focus(); input.select();
   }
-
   function openTransientInput(rect: Rect, initialValue: string, onCommit: (val: string, wires?: AutoWireRef[]) => void, opts?: InputOpts): void {
     const pos = state.worldToScreen(rect.x, rect.y);
     openScreenInput({ left: pos.x, top: pos.y, width: rect.width * state.camera.zoom, height: rect.height * state.camera.zoom }, initialValue, onCommit, opts);
   }
-
   function commitLineWithAutoWires(cardId: string, tabId: string, lineIndex: number | "new", rawVal: string, wires: AutoWireRef[] = []): number | null {
     const card = state.doc.cards[cardId], tab = card?.model?.tabs.find((t) => t.id === tabId);
     if (!card || !tab) return null;
@@ -395,7 +377,6 @@ export function initHud(state: AppState): HudController {
     if (wiredCount > 0) state.showToast(`Auto-wired ${wiredCount} upstream signal${wiredCount > 1 ? "s" : ""}`, 1800);
     return committedIdx;
   }
-
   function openEquationFlow(cardId: string, tabId: string, lineIndex: number | "new"): void {
     const card = state.doc.cards[cardId], tab = card?.model?.tabs.find((t) => t.id === tabId);
     if (!card?.model || !tab) return;
@@ -418,7 +399,6 @@ export function initHud(state: AppState): HudController {
       },
     });
   }
-
   function startNewCardFlow(cardId: string): void {
     const nc = state.doc.cards[cardId]; if (!nc) return;
     state.expandedMathCards.add(cardId);
@@ -428,7 +408,6 @@ export function initHud(state: AppState): HudController {
     const goEq = (val: string) => { commitName(val); const tab = activeTabOf(state.doc.cards[cardId]); if (tab) openEquationFlow(cardId, tab.id, 0); };
     openTransientInput(titleRect, nc.name, commitName, { placeholder: "Card name (Enter → equations)", onEnterNext: goEq, onTabCommit: goEq });
   }
-
   function openBlockEditor(cardId: string): void {
     const card = state.doc.cards[cardId], tab = activeTabOf(card, state.snap.cards[cardId]);
     if (!card || !tab) return;
@@ -450,7 +429,6 @@ export function initHud(state: AppState): HudController {
     pop.append(head, el("div", "csv-hint", "Paste or edit multi-line physics · +- auto-converts to ±"), ta, acts);
     document.body.appendChild(pop); ta.focus();
   }
-
   function openCsvEditor(cardId: string): void {
     const card = state.doc.cards[cardId]; if (!card) return;
     document.getElementById("csv-editor-popover")?.remove();
@@ -507,7 +485,6 @@ export function initHud(state: AppState): HudController {
     pop.append(head, el("div", "csv-hint", `Click any cell to copy lookup("${card.name}", …) · Raw pastes TSV`), tblWrap, ta, actions);
     document.body.appendChild(pop);
   }
-
   const spawnCardAtCenter = (name: string, lines: string[], editFirstLine = false) => {
     const center = state.screenToWorld(state.canvas.clientWidth / 2, state.canvas.clientHeight / 2);
     const beforeIds = new Set(Object.keys(state.doc.cards));
@@ -518,7 +495,6 @@ export function initHud(state: AppState): HudController {
       else state.selectCard(newId);
     }
   };
-
   function renderPaletteList(): void {
     const q = spawnInput.value.trim().toLowerCase();
     paletteResults.innerHTML = "";
@@ -534,7 +510,6 @@ export function initHud(state: AppState): HudController {
       paletteItems.push({ el: node, run });
     };
     const syncPaletteActive = () => paletteItems.forEach((it, i) => it.el.classList.toggle("active", i === paletteIdx));
-
     if (!q) {
       const starters: Array<[string, string, string, () => void]> = [
         [ICON_CARD, "Blank Equation Card", `<span class="status-muted">Card</span>`, () => spawnCardAtCenter("Component", ["x = 10"], true)],
@@ -564,11 +539,9 @@ export function initHud(state: AppState): HudController {
       addItem(`<span class="ctx-label">${escapeHtml(act.label)}</span>${act.shortcut ? `<kbd>${escapeHtml(act.shortcut)}</kbd>` : ""}`, () => act.run(state, controller));
     }
   }
-
   function openPalette(): void {
     state.closeAllPopovers(); spawnPalette.classList.remove("hidden"); spawnInput.value = ""; renderPaletteList(); spawnInput.focus();
   }
-
   function renderOutliner(): void {
     const q = outlinerSearch.value.trim().toLowerCase();
     $("outliner-tab-tree").classList.toggle("active", state.outlinerTab === "tree");
@@ -600,7 +573,6 @@ export function initHud(state: AppState): HudController {
       }
     }
   }
-
   function renderThemeMenu(): void {
     const list = $("theme-menu-list"), activeName = document.getElementById("theme-active-name");
     const cur = THEME_LIST.find((t) => t.id === state.theme) ?? THEME_LIST[0];
@@ -618,7 +590,6 @@ export function initHud(state: AppState): HudController {
       list.appendChild(btn);
     }
   }
-
   function openSequenceBuilder(): void {
     const overlays = state.doc.cases.filter((c) => c.kind.kind === "overlay");
     if (!overlays.length) { state.showToast("Create at least one Case before building a Sequence"); return; }
@@ -656,18 +627,15 @@ export function initHud(state: AppState): HudController {
     foot.append(btnAdd, btnNewPhase, btnCreate); wrap.append(nameIn, rowsEl, foot);
     casePopover.appendChild(wrap); casePopover.classList.remove("hidden"); nameIn.focus(); nameIn.select();
   }
-
   function renderHud(): void {
     const docNameEl = $("doc-name");
     docNameEl.textContent = state.doc.id;
     docNameEl.classList.toggle("is-dirty", Boolean(state.isDirty));
     $("empty-state").classList.toggle("hidden", Object.keys(state.doc.cards).length > 0);
     renderThemeMenu();
-
     const activeCaseId = state.snap.activeCases[0] ?? state.doc.cases[0]?.id;
     if (state.cachedCaseStatusRev !== state.doc.revision) { state.cachedCaseStatus.clear(); state.cachedCaseStatusRev = state.doc.revision; }
     if (activeCaseId) state.cachedCaseStatus.set(activeCaseId, { passing: state.snap.passingGates, total: state.snap.totalGates });
-
     const makeCaseBtn = (c: (typeof state.doc.cases)[number]) => {
       const btn = el("button", `pill-btn${c.id === activeCaseId ? " active" : ""}`), col = state.cachedCaseStatus.get(c.id);
       const dotCls = col && col.total > 0 ? (col.passing === col.total ? "pass" : "fail") : "neutral";
@@ -691,7 +659,6 @@ export function initHud(state: AppState): HudController {
       };
       return btn;
     };
-
     casePillsEl.innerHTML = ""; casePopover.innerHTML = "";
     const maxPills = 4, visibleCases = state.doc.cases.slice(0, maxPills);
     const activeCaseObj = state.doc.cases.find((c) => c.id === activeCaseId);
@@ -706,7 +673,6 @@ export function initHud(state: AppState): HudController {
     const newSeqBtn = el("button", "menu-item");
     newSeqBtn.innerHTML = `<span class="ctx-label">${ICON_SEQ}<span>+ New Sequence…</span></span>`;
     newSeqBtn.onclick = openSequenceBuilder; casePopover.appendChild(newSeqBtn);
-
     const tags = new Set<string>(Object.values(state.doc.cards).flatMap((c) => c.tags));
     $("btn-filter").classList.toggle("hidden", tags.size === 0);
     const filterLabel = document.getElementById("btn-filter-label");
@@ -717,7 +683,6 @@ export function initHud(state: AppState): HudController {
       btn.onclick = () => { state.activeTag = isAll ? null : t; tagPopover.classList.add("hidden"); renderHud(); state.scheduleDraw(); };
       tagPillsEl.appendChild(btn);
     }
-
     const showPlanes = Object.values(state.doc.cards).some((c) => Boolean(c.visual) || c.markup.length > 0) || state.activeTool === "ink" || state.inkMode || state.globalPlanes.some((v) => !v);
     planePillsEl.classList.toggle("hidden", !showPlanes);
     planePillsEl.querySelectorAll<HTMLButtonElement>("button[data-plane]").forEach((b) => b.classList.toggle("active", state.globalPlanes[Number(b.dataset.plane)]));
@@ -739,16 +704,14 @@ export function initHud(state: AppState): HudController {
     $<HTMLButtonElement>("btn-undo").disabled = !state.engine.canUndo();
     $<HTMLButtonElement>("btn-redo").disabled = !state.engine.canRedo();
     btnZoom.textContent = `${Math.round(state.camera.zoom * 100)}%`;
-
     const perfStr = `rev ${state.doc.revision} · ${state.engine.lastEvalMs.toFixed(1)} ms`;
     syncGateStatus(state.snap); statusGates.title = `Jump to failing requirement gate · ${perfStr}`;
     renderSequenceBar(activeCaseObj);
     if (!outlinerRail.classList.contains("hidden")) renderOutliner();
   }
-
   function positionSelectionBar(): void {
     const ctxOpen = !document.getElementById("context-menu")?.classList.contains("hidden"), cards = selectedCardsOf(state);
-    if (!cards.length || state.isDragging || ctxOpen || state.canvas.classList.contains("hidden") || state.conceptBoardMode) { selectionBar.classList.add("hidden"); return; }
+    if (!cards.length || state.isDragging || ctxOpen || state.canvas.classList.contains("hidden") || state.conceptBoardMode || state.editingSketchCardId) { selectionBar.classList.add("hidden"); return; }
     const isMulti = cards.length > 1;
     $("sel-single-group").classList.toggle("hidden", isMulti); $("sel-multi-group").classList.toggle("hidden", !isMulti);
     if (isMulti) $("sel-multi-count").textContent = `${cards.length} selected`;
@@ -764,7 +727,6 @@ export function initHud(state: AppState): HudController {
     selectionBar.style.left = `${Math.max(140, Math.min(window.innerWidth - 140, topCenter.x))}px`;
     selectionBar.style.top = `${Math.max(54, topCenter.y)}px`; selectionBar.classList.remove("hidden");
   }
-
   function alignSelectedCards(mode: "left" | "top" | "distH" | "distV"): void {
     const cards = selectedCardsOf(state); if (cards.length < 2) return;
     const axis = mode === "left" || mode === "distH" ? "x" : "y";
@@ -773,13 +735,11 @@ export function initHud(state: AppState): HudController {
     else if (cards.length >= 3) { const sorted = [...cards].sort((a, b) => a.bounds[axis] - b.bounds[axis]), step = (sorted[sorted.length - 1].bounds[axis] - sorted[0].bounds[axis]) / (sorted.length - 1); moves = sorted.map((c, idx) => ({ cardId: c.id, x: axis === "x" ? Math.round(sorted[0].bounds.x + idx * step) : c.bounds.x, y: axis === "y" ? Math.round(sorted[0].bounds.y + idx * step) : c.bounds.y })); }
     if (moves.length) state.commit([{ op: "moveCards", moves }], `Align (${mode})`);
   }
-
   function duplicateSelectedCards(): void {
     const beforeIds = new Set(Object.keys(state.doc.cards)), commands = selectedCardsOf(state).map((c) => ({ op: "addCard" as const, card: { ...JSON.parse(JSON.stringify(c)), id: "", name: `${c.name} copy`, bounds: { ...c.bounds, x: c.bounds.x + 36, y: c.bounds.y + 36 } } }));
     if (!commands.length) return;
     state.commit(commands, "Duplicate card(s)"); state.selectedCardIds = new Set(Object.keys(state.doc.cards).filter((id) => !beforeIds.has(id))); state.scheduleDraw();
   }
-
   // Palette input (Starter items + fuzzy Jump + Actions + Smart Spawn)
   const spawnFromQuery = (rawInput: string) => {
     const raw = rawInput.trim();
@@ -810,7 +770,6 @@ export function initHud(state: AppState): HudController {
       else spawnFromQuery(spawnInput.value);
     }
   };
-
   function clearWorkspaceCaches(): void {
     stopSeqPlayback(); seqCaseId = null; seqCacheRev = -1; seqFullSnap = null; seqStepSnaps = [];
     state.activeSeqStepIndex = null; state.activeSeqStepCaseId = null; state.xrayTarget = null; state.hoveredError = null;
@@ -825,7 +784,6 @@ export function initHud(state: AppState): HudController {
     state.engine = await EngineClient.create(docId); seed?.(state.engine);
     state.refresh(); if (seed) state.fitCameraToCards(); if (toast) state.showToast(toast);
   }
-
   btnSeqPlay.onclick = () => {
     if (seqPlaying) { stopSeqPlayback(); return; }
     if (!seqCaseId) return;
@@ -833,7 +791,6 @@ export function initHud(state: AppState): HudController {
     applySeqStep(seqStepIdx + 1);
     seqTimer = window.setInterval(() => applySeqStep(seqStepIdx + 1), 1400);
   };
-
   let scrubbingWave = false;
   const scrubWaveformAt = (clientX: number) => {
     const kase = state.doc.cases.find((c) => c.id === seqCaseId);
@@ -848,7 +805,6 @@ export function initHud(state: AppState): HudController {
   seqWaveform.onpointermove = (e) => { if (scrubbingWave) scrubWaveformAt(e.clientX); };
   seqWaveform.onpointerup = (e) => { if (!scrubbingWave) return; scrubbingWave = false; if (seqWaveform.hasPointerCapture(e.pointerId)) seqWaveform.releasePointerCapture(e.pointerId); };
   seqWaveform.onpointercancel = () => { scrubbingWave = false; };
-
   // Button bindings
   for (const [btnId, popId] of [["btn-menu", "file-menu"], ["btn-menu-help", "help-popover"], ["btn-case-more", "case-popover"], ["btn-filter", "tag-popover"], ["btn-help", "help-popover"]] as const) {
     $(btnId).onclick = () => state.togglePopover($(popId));
@@ -881,7 +837,6 @@ export function initHud(state: AppState): HudController {
     }],
   ] as const) $(id).onclick = fn;
   $("btn-add-case").onclick = () => { const id = uniqueCaseId(state.doc, "case"), num = id.slice(5); state.commit([{ op: "upsertCase", case: makeCase(id, `Case ${num}`) }, { op: "setActiveCases", caseIds: [id] }], `Add Case ${num}`); state.showToast(`Created Case ${num} — edits now override this Case (click pill to inspect)`, 3200); };
-
   planePillsEl.querySelectorAll<HTMLButtonElement>("button[data-plane]").forEach((btn) => {
     btn.onclick = () => { state.globalPlanes[Number(btn.dataset.plane)] = !state.globalPlanes[Number(btn.dataset.plane)]; renderHud(); state.scheduleDraw(); };
   });
@@ -896,7 +851,6 @@ export function initHud(state: AppState): HudController {
       state.showToast(`Copied live share link (${kb} KB)`);
     } catch { state.showToast("Share link encoding unavailable in this browser", 3000); }
   };
-
   let tipTimer: number | null = null, tipTarget: HTMLElement | null = null, lastTipHideMs = 0;
   const hideTooltip = () => { if (tipTimer !== null) { window.clearTimeout(tipTimer); tipTimer = null; } if (!tooltipEl.classList.contains("hidden")) lastTipHideMs = performance.now(); tooltipEl.classList.add("hidden"); tipTarget = null; };
   const showTooltip = (target: HTMLElement, tip: string) => {
@@ -924,7 +878,6 @@ export function initHud(state: AppState): HudController {
   inkBar.querySelectorAll<HTMLButtonElement>("button[data-ink-tool]").forEach((btn) => { btn.onclick = () => { state.inkTool = btn.dataset.inkTool as InkTool; renderHud(); }; });
   inkBar.querySelectorAll<HTMLButtonElement>("button[data-ink-color]").forEach((btn) => { btn.onclick = () => { state.inkColor = btn.dataset.inkColor ?? "#ef4444"; if (state.inkTool === "eraser") state.inkTool = "pen"; renderHud(); }; });
   inkBar.querySelectorAll<HTMLButtonElement>("button[data-ink-width]").forEach((btn) => { btn.onclick = () => { state.inkWidth = Number(btn.dataset.inkWidth) || 2.4; if (state.inkTool === "eraser") state.inkTool = "pen"; renderHud(); }; });
-
   $("btn-compare").onclick = () => toggleWorkspacePreset("review");
   $("doc-name").onclick = () => openScreenInput($("doc-name").getBoundingClientRect(), state.doc.id, (val) => { const id = val.trim(); if (id && id !== state.doc.id) state.commit([{ op: "renameDocument", id }], `Rename workspace → ${id}`); });
   $("btn-undo").onclick = () => { if (state.undo()) state.refresh(); }; $("btn-redo").onclick = () => { if (state.redo()) state.refresh(); };
@@ -944,7 +897,6 @@ export function initHud(state: AppState): HudController {
   $("btn-organize").onclick = $("sel-organize").onclick = () => state.organizeLayout();
   const btnMap = $<HTMLButtonElement>("btn-map"); btnMap.onclick = () => { state.showMinimap = !state.showMinimap; btnMap.classList.toggle("active", state.showMinimap); state.scheduleDraw(); };
   statusBottleneck.onclick = () => { if (bottleneckCardId && state.doc.cards[bottleneckCardId]) state.selectCard(bottleneckCardId, true); };
-
   statusGates.onclick = () => {
     const failingCards = Object.values(state.snap.cards).filter((c) => c.gates.some((g) => !g.pass));
     if (!failingCards.length) { state.fitCameraToCards(); state.showToast("All gates passing"); return; }
@@ -966,12 +918,10 @@ export function initHud(state: AppState): HudController {
     }
     state.togglePopover(gatesPopover);
   };
-
   $("btn-outliner").onclick = () => { outlinerRail.classList.toggle("hidden"); if (!outlinerRail.classList.contains("hidden")) renderOutliner(); };
   $("btn-close-outliner").onclick = () => outlinerRail.classList.add("hidden");
   $("outliner-tab-tree").onclick = () => { state.outlinerTab = "tree"; renderOutliner(); }; $("outliner-tab-cases").onclick = () => { state.outlinerTab = "cases"; renderOutliner(); };
   outlinerSearch.oninput = renderOutliner;
-
   $("sel-inspect").onclick = () => { const [id] = state.selectedCardIds; if (id) { const r = $("sel-inspect").getBoundingClientRect(); openCardInspector(state, id, { x: r.left - 80, y: r.bottom + 8 }); } };
   $("sel-promote").onclick = () => { const [id] = state.selectedCardIds; if (id) { const r = $("sel-promote").getBoundingClientRect(); openCrystallizeMenu(state, controller, id, r.left, r.bottom + 6); } };
   $("sel-more").onclick = () => { const [id] = state.selectedCardIds; if (id) { const r = $("sel-more").getBoundingClientRect(); openCardContextMenu(state, controller, id, r.left, r.bottom + 6); } };
@@ -985,7 +935,6 @@ export function initHud(state: AppState): HudController {
   $("sel-dup").onclick = duplicateSelectedCards;
   $("sel-del").onclick = $("sel-multi-del").onclick = () => { if (!state.selectedCardIds.size) return; const cardIds = Array.from(state.selectedCardIds); state.selectedCardIds.clear(); state.impact = null; state.commit([{ op: "deleteCards", cardIds }], "Delete cards"); };
   for (const [id, m] of [["sel-align-left", "left"], ["sel-align-top", "top"], ["sel-dist-h", "distH"], ["sel-dist-v", "distV"]] as const) $(id).onclick = () => alignSelectedCards(m);
-
   const jumpToFirstError = () => { const first = activeErrors[0]; if (!first) return; if (first.cardId && state.doc.cards[first.cardId]) state.selectCard(first.cardId, true); state.showToast(first.message, 4000); };
   const controller: HudController = { renderHud, renderOutliner, positionSelectionBar, duplicateSelectedCards, openTransientInput, openEquationFlow, openBlockEditor, startNewCardFlow, openCsvEditor, openPalette, jumpToFirstError };
   return controller;

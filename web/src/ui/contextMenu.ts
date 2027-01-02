@@ -6,6 +6,7 @@ import { THEME_LIST, subsystemAccent } from "../viewport/theme.ts";
 import { ACTIONS, addCsvCard, addFeasibleMapCard, addOutputCard, addSankeyCard, runPluginCard } from "./actions.ts";
 import { toggleWorkspacePreset } from "./workspace.ts";
 import { ICON_ATTACH, ICON_CMD, ICON_DEL, ICON_DUP, ICON_EDIT, ICON_LOCK, ICON_MUTE, ICON_PLOT, ICON_PLUS, ICON_SLIDERS, ICON_SPARK, ICON_TABLE, ICON_TAG, ICON_UNIT, ICON_VIEW } from "./icons.ts";
+import { openSketchEditPopover } from "./inspector.ts";
 import { crystallizeSketchCard, PHYSICS_BLOCKS } from "./shelf.ts";
 import type { HudController } from "./hud.ts";
 
@@ -370,6 +371,7 @@ export function openCardContextMenu(
   if (cardStatus?.state === "error") entries.push(errBanner(cardStatus.message));
 
   if (card.visual?.type === "sketch" && !card.model) {
+    entries.push(item("Edit Sketch & Modifiers…", () => openSketchEditPopover(state, cardId), { icon: ICON_SLIDERS, shortcut: "Tab" }));
     entries.push(item("Crystallize into Physics", undefined, { icon: ICON_SPARK, submenu: [...PHYSICS_BLOCKS.map((b) => item(b.name, () => crystallizeSketchCard(state, hud, cardId, b), { shortcut: b.tag })), "sep", item("Custom Equations…", () => crystallizeSketchCard(state, hud, cardId))] }));
   }
   if (activeTab?.fidelity.kind === "plugin") entries.push(item(`Run Plugin (${activeTab.fidelity.pluginId})`, () => runPluginCard(state, cardId), { icon: ICON_SPARK }));

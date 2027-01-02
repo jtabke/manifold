@@ -293,6 +293,19 @@ fn canonicalize_sketch_marks(marks: &mut [SketchMark]) {
                 round_soe(u);
                 round_soe(v);
             }
+            SketchMark::SampledCurve {
+                width,
+                from,
+                to,
+                x_expr,
+                y_expr,
+                ..
+            } => {
+                *width = round_coord(*width);
+                for val in [from, to, x_expr, y_expr] {
+                    round_soe(val);
+                }
+            }
             SketchMark::Group { marks: inner, .. } => canonicalize_sketch_marks(inner),
         }
     }

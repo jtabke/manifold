@@ -50,6 +50,7 @@ export interface RenderState {
   hoveredError?: HoveredErrorState | null; xrayTarget?: XrayTargetState | null; draftInk?: DraftInkState | null;
   visualMode?: boolean; expandedMathCards?: Set<string>;
   conceptBoardMode?: boolean; conceptSnapshots?: Map<string, EvaluatedSnapshot>; hideSharedRefs?: boolean;
+  editingSketchCardId?: string | null; xrayModifierGroupId?: string | null;
 }
 
 interface PortAnchors { out: Map<string, Point2D>; in: Map<string, Point2D> }
@@ -221,7 +222,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     }
   }
   ctx.translate(camera.x, camera.y); ctx.scale(camera.zoom, camera.zoom);
-
   if (state.conceptBoardMode && doc.cases.length > 1 && state.conceptSnapshots?.size) {
     const cards = Object.values(doc.cards).filter((c) => !c.muted);
     const sharedRefs = cards.filter((c) => !c.model && c.visual?.type === "sketch" && !snap.cards[c.id]?.sketch);
@@ -246,7 +246,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     const totals = doc.cases.map((k) => { const sn = state.conceptSnapshots!.get(k.id) ?? snap; return cards.reduce((sum, c) => { if (!c.model || k.mutedCards.includes(c.id)) return sum; const v = sn.cards[c.id]?.symbols[bSym]?.value; const n = v?.kind === "scalar" ? v.value : v?.kind === "ensemble" ? v.nominal : 0; return sum + (Number.isFinite(n) && n > 0 && v && "unit" in v && v.unit === bUnit ? n : 0); }, 0); });
     const maxTot = Math.max(1e-12, ...totals);
     const baseSnap = state.conceptSnapshots!.get(doc.cases[0].id) ?? snap;
-
     doc.cases.forEach((k, idx) => {
       const bx = (idx % cols) * (bw + gap), by = Math.floor(idx / cols) * (bh + gap), isAct = k.id === activeId;
       const sn = state.conceptSnapshots!.get(k.id) ?? snap, ok = sn.passingGates >= sn.totalGates;
@@ -272,14 +271,12 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       ctx.textAlign = "left";
       hitRegions.push({ kind: "artboardFocus", cardId: k.id, rect: { x: bx, y: by, width: bw, height: bh } }, { kind: "artboardFocus", cardId: k.id, rect: focusRect }, { kind: "artboardFork", cardId: k.id, rect: forkRect });
       drawDivider(ctx, bx, by + 58, bw, theme.divider);
-
       // Render live evaluated system inside artboard body (seamless edge-to-edge fill)
       ctx.save(); ctx.beginPath(); ctx.rect(bx + 2, by + 59, bw - 4, bh - 101); ctx.clip();
       ctx.fillStyle = theme.bg; ctx.fillRect(bx + 2, by + 59, bw - 4, bh - 101);
       ctx.translate(bx + 40 - minX, by + 72 - minY);
       renderCanvas(ctx, bw, bh, { ...state, snap: sn, baselineSnap: idx > 0 ? baseSnap : null, blinkActive: false, deltaAlpha: idx > 0 ? 0.9 : 0, conceptBoardMode: false, hideSharedRefs: true, camera: { x: 0, y: 0, zoom: 1 }, selectedCardIds: new Set(), hoveredCardId: null, showMinimap: false, pieMenu: null, probe: null });
       ctx.restore();
-
       // Proportional stacked budget bar at artboard bottom
       if (bSym && totals[idx] > 0) {
         drawDivider(ctx, bx, by + bh - 42, bw, theme.divider);
@@ -306,7 +303,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     ctx.restore();
     return hitRegions;
   }
-
   if (state.alignGuides) {
     const lines: Array<[number, number, number, number]> = [];
     if (state.alignGuides.x !== undefined) lines.push([state.alignGuides.x, -5000, state.alignGuides.x, 5000]);
@@ -317,7 +313,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     const { x: ox, y: oy } = state.grabAxis.originWorld, isX = state.grabAxis.axis === "x";
     drawDashedGuide(ctx, isX ? "#ef4444" : "#22c55e", 1.2 / camera.zoom, [6 / camera.zoom, 4 / camera.zoom], [isX ? [ox - 5000, oy, ox + 5000, oy] : [ox, oy - 5000, ox, oy + 5000]]);
   }
-
   const collapsedParents = state.collapsedParents ?? new Set<string>(), hiddenCards = hiddenByCollapsedParent(doc, collapsedParents);
   for (const c of Object.values(doc.cards)) if ((!c.muted && snap.cards[c.id]?.status.state === "muted") || (state.hideSharedRefs && !c.model && c.visual?.type === "sketch" && !snap.cards[c.id]?.sketch)) hiddenCards.add(c.id);
   const collapsedAncestorOf = new Map<string, string>(), collapsedDescendants = new Map<string, Card[]>();
@@ -330,7 +325,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     }
   }
   const staleLinkIds = new Set(snap.staleLinks.map((s) => s.linkId));
-
   const cardHeights = new Map<string, number>(), portAnchors = new Map<string, PortAnchors>();
   const cardAabbs: Array<{ id: string; x: number; y: number; w: number; h: number }> = [];
   for (const card of Object.values(doc.cards)) {
@@ -351,11 +345,9 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     if (Number.isFinite(mag)) { flowMag.set(l.id, mag); unitMaxMag.set(unit, Math.max(unitMaxMag.get(unit) ?? 0, mag)); }
   }
   const upstreamSet = new Set(state.impact?.upstream ?? []), downstreamSet = new Set(state.impact?.downstream ?? []), focusId = state.impact?.focusCardId ?? null;
-
   const lod: 0 | 1 | 2 = camera.zoom < 0.32 ? 2 : camera.zoom < 0.56 ? 1 : 0;
   const hulls = computeSubsystemHulls(doc, snap, state.cardPlots, getCardHeight), hullByTag = new Map(hulls.map((h) => [h.tag, h]));
   const lod2Bundled = lod === 2 && hulls.length >= 2, hulledIds = new Set(lod2Bundled ? hulls.flatMap((h) => h.cardIds) : []);
-
   if (hulls.length >= 2) {
     const focusSub = state.hoveredSubsystemTag ?? null, connectedSubs = new Set<string>();
     if (focusSub) {
@@ -374,14 +366,12 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       });
     }
   }
-
   // 1. Links
   const hoverId = !state.isDragging ? state.hoveredCardId : null, placedPills: Rect[] = [];
   const deferredPills: Array<{ px: number; py: number; pw: number; ph: number; label: string; bg: string; border: string; fg: string; alpha: number }> = [];
   const portOrEdge = (card: Card, effId: string, ep: { cardId: string; anchor: string; symbol?: string }, side: "out" | "in"): Point2D =>
     (effId === ep.cardId && ep.anchor === "symbol" && ep.symbol && portAnchors.get(card.id)?.[side].get(ep.symbol))
     || { x: card.bounds.x + (side === "out" ? card.bounds.width : 0), y: card.bounds.y + getCardHeight(card) * 0.5 };
-
   // Group multi-source busOp:"sum" links (e.g. 3 mass -> m_total) into a visible Σ junction
   const sumGroups = new Map<string, { toCard: Card; toSym: string; end: Point2D; count: number; drawn: boolean }>();
   for (const l of Object.values(doc.links)) {
@@ -393,7 +383,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     const cur = sumGroups.get(key) ?? { toCard: tc, toSym: l.to.symbol, end: portOrEdge(tc, tId, l.to, "in"), count: 0, drawn: false };
     cur.count++; sumGroups.set(key, cur);
   }
-
   let laneCounter = 0;
   for (const link of Object.values(doc.links)) {
     const effFromId = collapsedAncestorOf.get(link.from.cardId) ?? link.from.cardId, effToId = collapsedAncestorOf.get(link.to.cardId) ?? link.to.cardId;
@@ -402,7 +391,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     if (hiddenCards.has(effFromId) || hiddenCards.has(effToId)) continue;
     const fromCard = doc.cards[effFromId], toCard = doc.cards[effToId];
     if (!fromCard || !toCard) continue;
-
     const fromTag = fromCard.tags[0] ?? null, toTag = toCard.tags[0] ?? null;
     const isCrossSubsystem = Boolean(hulls.length >= 2 && fromTag && toTag && fromTag !== toTag);
     const start = portOrEdge(fromCard, effFromId, link.from, "out"), rawEnd = portOrEdge(toCard, effToId, link.to, "in");
@@ -419,8 +407,8 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     const dimByFocus = focusId !== null && !isHighlighted;
     const dimByTag = state.activeTag !== null && !fromCard.tags.includes(state.activeTag) && !toCard.tags.includes(state.activeTag);
     const blockers = cardAabbs.filter((b) => b.id !== fromCard.id && b.id !== toCard.id && segmentIntersectsRect(start.x, start.y, end.x, end.y, b.x - 10, b.y - 10, b.w + 20, b.h + 20));
-
     ctx.save();
+    if (state.editingSketchCardId && toCard.id !== state.editingSketchCardId) ctx.globalAlpha *= 0.2;
     const isProvenance = link.kind.type === "provenance", isStale = isProvenance && staleLinkIds.has(link.id);
     const baseAlpha = lod === 1 && !isHighlighted ? (isCrossSubsystem ? 0.34 : 0.2) : isStale ? 0.92 : isProvenance ? 0.6 : 0.88;
     ctx.globalAlpha = dimByFocus || dimByTag ? 0.1 : link.muted ? 0.25 : isHover1Hop ? 0.98 : (hoverId !== null && !isHighlighted) ? 0.28 : baseAlpha;
@@ -428,7 +416,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     const subCol = !isProvenance && fromCard.tags.length ? subsystemAccent(fromCard.tags) : theme.linkDefault;
     const stroke = isLinkSelected ? theme.ink : isErr ? theme.failFg : isStale ? theme.amberFg : isUpLink ? theme.amberFg
       : isDownLink ? theme.accent : isHover1Hop ? (toCard.id === hoverId ? theme.amberFg : subCol) : isProvenance ? theme.inkSubtle : subCol;
-
     ctx.strokeStyle = stroke;
     const fm = flowMag.get(link.id), fUnit = link.from.anchor === "symbol" ? ((snap.cards[link.from.cardId]?.symbols[link.from.symbol]?.value as { unit?: string } | undefined)?.unit ?? "") : "";
     const fMax = unitMaxMag.get(fUnit) ?? 0;
@@ -436,7 +423,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     const screenW = isLinkSelected ? Math.max(2.6, flowW + 0.6) : isHover1Hop ? Math.max(2.1, flowW + 0.5) : isHighlighted ? Math.max(1.9, flowW + 0.3) : isProvenance ? 1.15 : flowW;
     ctx.lineWidth = lod === 0 ? screenW : screenW / camera.zoom;
     if (link.muted) ctx.setLineDash([5, 4]); else if (isProvenance) ctx.setLineDash([4, 4]);
-
     let midpoint: Point2D;
     if (isProvenance) {
       const h = Math.max(48, Math.min(200, Math.abs(end.x - start.x) * 0.44));
@@ -458,17 +444,14 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       drawRoundedPolyline(ctx, [start, { x: busX, y: start.y }, { x: busX, y: end.y }, end], 8);
       ctx.stroke(); midpoint = { x: busX, y: (start.y + end.y) * 0.5 };
     }
-
     const shouldPulse = !isProvenance && !link.muted && !dimByFocus && !dimByTag && (fm === undefined || fm > 1e-9);
     if (shouldPulse) drawSignalPulse(ctx, isErr ? theme.failFg : isUpLink || (hoverId && toCard.id === hoverId) ? theme.amberFg : stroke, theme.ink, lod, camera.zoom, state.nowMs ?? 0);
     ctx.setLineDash([]);
-
     if (lod === 0 || isHighlighted || (lod === 1 && isCrossSubsystem)) {
       const s = lod === 0 ? 1 : 1 / camera.zoom;
       ctx.fillStyle = stroke; ctx.beginPath(); ctx.arc(start.x, start.y, 2.8 * s, 0, Math.PI * 2); ctx.fill();
       if (!useSumHub) drawArrowhead(ctx, end.x, end.y, 0, 6.8 * s, 0.45);
     }
-
     if (useSumHub && sumGrp && !sumGrp.drawn) {
       sumGrp.drawn = true;
       ctx.save(); ctx.globalAlpha = 0.94; ctx.strokeStyle = theme.accent; ctx.lineWidth = 2.0;
@@ -486,7 +469,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       deferredPills.push({ px: sx, py: sy, pw: sw, ph: sh, label: sumLbl, alpha: 0.96, bg: theme.linkPillBg, border: theme.accent, fg: theme.ink });
       ctx.restore();
     }
-
     const showQuietPill = lod === 0 && !isProvenance && !link.muted && !useSumHub && !state.hideSharedRefs && end.x - start.x >= 96;
     if (isLinkSelected || isHighlighted || isHover1Hop || isErr || isStale || showQuietPill) {
       const errLbl = le?.status === "cycle" ? "! CYCLE" : le?.status === "unit-mismatch" ? "! UNIT" : le?.status === "missing-source" ? "! MISSING"
@@ -519,7 +501,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     ctx.save(); ctx.globalAlpha = p.alpha; ctx.font = FONT_LINK_PILL;
     drawTextPill(ctx, p.px, p.py, p.pw, p.ph, 4, p.bg, p.fg, p.label, p.px + 5, p.py + p.ph / 2, p.border); ctx.restore();
   }
-
   for (const g of state.dragGhosts ?? []) drawConstructionGhost(ctx, g);
   for (const g of state.proposalGhostRects ?? []) drawConstructionGhost(ctx, g, "+ NEW");
   if (state.proposalGhostLinks?.length) {
@@ -530,30 +511,35 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     }
     ctx.restore();
   }
-
   // 2. Unified 3-Plane Cards (frustum-culled with 80px margin; at LOD 2, still render un-hulled cards)
   const activeIds = state.activeSeqStepCaseId ? [...snap.activeCases, state.activeSeqStepCaseId] : snap.activeCases;
   const focusIsView = focusId !== null && doc.cards[focusId]?.visual?.type === "view";
   const cullPad = 80;
   const worldMinX = -camera.x / camera.zoom - cullPad, worldMaxX = (width - camera.x) / camera.zoom + cullPad;
   const worldMinY = -camera.y / camera.zoom - cullPad, worldMaxY = (height - camera.y) / camera.zoom + cullPad;
+  const editSkId = state.editingSketchCardId ?? null;
+  const editDrivers = new Set<string>();
+  const hoverDrivers = new Set<string>();
+  if (editSkId) for (const l of Object.values(doc.links)) if (!l.muted && l.kind.type === "flow" && l.to.cardId === editSkId) editDrivers.add(l.from.cardId);
+  if (hoverId && doc.cards[hoverId]?.visual?.type === "sketch") for (const l of Object.values(doc.links)) if (!l.muted && l.kind.type === "flow" && l.to.cardId === hoverId) hoverDrivers.add(l.from.cardId);
   for (const card of Object.values(doc.cards)) {
     if (hiddenCards.has(card.id) || (lod2Bundled && hulledIds.has(card.id))) continue;
     const ch = getCardHeight(card);
     if (card.bounds.x + card.bounds.width < worldMinX || card.bounds.x > worldMaxX || card.bounds.y + ch < worldMinY || card.bounds.y > worldMaxY) continue;
     const ce = snap.cards[card.id], baseCe = state.baselineSnap?.cards[card.id];
     const isSelected = state.selectedCardIds.has(card.id), isHovered = state.hoveredCardId === card.id || Boolean(state.draftLink);
-    const isUpstream = upstreamSet.has(card.id), isDownstream = downstreamSet.has(card.id);
+    const isUpstream = editSkId ? editDrivers.has(card.id) : (upstreamSet.has(card.id) || hoverDrivers.has(card.id)), isDownstream = editSkId ? false : downstreamSet.has(card.id);
     const dimByFocus = focusId !== null && !focusIsView && card.visual?.type !== "view" && card.id !== focusId && !isUpstream && !isDownstream;
     const dimByTag = state.activeTag !== null && !card.tags.includes(state.activeTag);
+    const dimByEdit = editSkId !== null && card.id !== editSkId && !editDrivers.has(card.id);
     const blinkChanged = state.blinkActive && cardChangedFromBaseline(ce, baseCe);
     const chipKids = collapsedParents.has(card.id) ? collapsedDescendants.get(card.id) : undefined;
-
     ctx.save();
     ctx.globalAlpha = dimByTag ? 0.14 : dimByFocus ? 0.24 : state.blinkActive && !blinkChanged ? 0.5
       : card.muted || ce?.status.state === "muted" ? 0.42
       : state.lens === "margin" && (!ce || ce.gates.length === 0) && !isSelected && !isHovered ? 0.46 : 1.0;
-
+    if (dimByEdit) ctx.globalAlpha *= 0.26;
+    else if (editSkId !== null && editDrivers.has(card.id)) ctx.globalAlpha *= 0.88;
     const effCount = effectiveActiveCount(doc, card, activeIds, state.activeSeqStepIndex);
     const isPureSketch = card.visual?.type === "sketch" && !card.model;
     const isRichVisual = isPureSketch || card.visual?.type === "view" || card.visual?.type === "media" || card.visual?.type === "crop";
@@ -563,14 +549,12 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     else drawCardSemanticPlate(ctx, card, ce, ch, { theme, zoom: camera.zoom, isSelected, isUpstream, isDownstream, hitRegions });
     ctx.restore();
   }
-
   if (lod2Bundled) {
     drawSubsystemFlowBundles(ctx, doc, hulls, hullByTag, linkEvalMap, theme, camera.zoom, {
       hoveredSubsystemTag: state.hoveredSubsystemTag ?? null, hoveredBundleKey: state.hoveredBundleKey ?? null,
       selectedBundleLinkIds: state.selectedBundleLinkIds ?? null, previewMutedCards: state.previewMutedCards ?? null, hitRegions,
     });
   }
-
   if (state.draftLink) {
     const dl = state.draftLink, targetPt = dl.snappedTarget?.point ?? dl.mismatchTarget?.point ?? dl.cursorWorld;
     const handle = Math.max(48, Math.abs(targetPt.x - dl.startWorld.x) * 0.45);
@@ -590,13 +574,11 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     }
     ctx.restore();
   }
-
   if (state.cropCardId && state.cropDragRect) {
     const r = state.cropDragRect; ctx.save();
     drawBoxOverlay(ctx, r, "rgba(245, 158, 11, 0.14)", "#f59e0b", 1.8 / camera.zoom, [5 / camera.zoom, 4 / camera.zoom]);
     ctx.font = FONT_MONO_BOLD; drawTextPill(ctx, r.x, r.y - 18, 42, 16, 4, "#f59e0b", "#111214", "CROP", r.x + 6, r.y - 10); ctx.restore();
   }
-
   if (state.activeBlueprint && state.blueprintCursor) {
     const gx = Math.round(state.blueprintCursor.x / 20) * 20, gy = Math.round(state.blueprintCursor.y / 20) * 20, byAlias = new Map<string, Rect>();
     for (const c of state.activeBlueprint.cards) { const r: Rect = { x: gx + c.dx, y: gy + c.dy, width: c.width, height: c.height }; byAlias.set(c.alias, r); drawConstructionGhost(ctx, r, c.name); }
@@ -604,7 +586,6 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     for (const l of state.activeBlueprint.links) { const f = byAlias.get(l.fromAlias), to = byAlias.get(l.toAlias); if (f && to) { ctx.beginPath(); ctx.moveTo(f.x + f.width, f.y + f.height * 0.5); ctx.lineTo(to.x, to.y + to.height * 0.5); ctx.stroke(); } }
     ctx.restore();
   }
-
   if (state.draftInk && state.draftInk.points.length >= 2) {
     const di = state.draftInk, pts = di.points, p0 = pts[0], p1 = pts[pts.length - 1];
     ctx.save(); ctx.strokeStyle = di.color; ctx.lineWidth = di.width; ctx.lineCap = "round"; ctx.lineJoin = "round";
@@ -619,16 +600,20 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     }
     ctx.restore();
   }
-
   if (state.marquee) { ctx.save(); drawBoxOverlay(ctx, state.marquee, "rgba(56, 189, 248, 0.1)", theme.accent, 1 / camera.zoom); ctx.restore(); }
   ctx.restore();
-
   // Screen-space overlays
   if (state.probe) drawProbeHud(ctx, state.probe, state.probe.worldX * camera.zoom + camera.x, state.probe.worldY * camera.zoom + camera.y, width, height, theme);
   if (state.xrayTarget) drawXrayPopover(ctx, state.xrayTarget, doc, snap, width, height, theme, camera);
   if (state.hoveredError) drawErrorTooltip(ctx, state.hoveredError, width, height, theme);
   if (state.showMinimap && Object.keys(doc.cards).length >= 2) drawMinimap(ctx, doc, snap, state.selectedCardIds, camera, width, height, theme);
   if (state.pieMenu) drawRadialPieMenu(ctx, state.pieMenu, theme);
+  if (state.editingSketchCardId && doc.cards[state.editingSketchCardId]) {
+    const skCard = doc.cards[state.editingSketchCardId], lbl = state.xrayModifierGroupId ? `X-Ray Modifier: ${state.xrayModifierGroupId} · Tab to exit` : `Edit Sketch: ${skCard.name} · Tab / Esc to exit`;
+    ctx.save(); ctx.font = FONT_MONO_BOLD; const tw = ctx.measureText(lbl).width + 24;
+    drawTextPill(ctx, width / 2 - tw / 2, 54, tw, 24, 12, theme.cardBg, theme.accent, lbl, width / 2 - tw / 2 + 12, 66, theme.accent, 1.3);
+    ctx.restore();
+  }
   if (state.scrubLabel) {
     ctx.save(); ctx.font = FONT_MONO_BOLD;
     const tw = ctx.measureText(state.scrubLabel).width + 22;
@@ -718,7 +703,6 @@ function drawSubsystemChip(
   let totalGates = 0, failGates = 0;
   for (const child of children) { const cce = snap.cards[child.id]; if (cce) { totalGates += cce.gates.length; failGates += cce.gates.filter((g) => !g.pass).length; } }
   const hasFail = failGates > 0, hasPass = totalGates > 0 && !hasFail;
-
   ctx.save(); ctx.strokeStyle = isSelected ? t.cardSelectedBorder : t.cardBorder; ctx.lineWidth = 2;
   for (const frac of [0.3, 0.5, 0.7]) { const py = y + h * frac; ctx.beginPath(); ctx.moveTo(x - 5, py); ctx.lineTo(x, py); ctx.moveTo(x + w, py); ctx.lineTo(x + w + 5, py); ctx.stroke(); }
   ctx.restore();
@@ -727,17 +711,14 @@ function drawSubsystemChip(
   ctx.strokeStyle = isSelected ? t.cardSelectedBorder : hasFail ? t.failFg : isUpstream ? t.amberFg : isDownstream ? t.accent : t.cardBorder;
   ctx.lineWidth = isSelected ? 1.6 : 1.25; ctx.stroke();
   if (isSelected) drawCornerReticle(ctx, x, y, w, h, R, t.cardSelectedBorder);
-
   let rightCursor = x + w - 10;
   if (hasFail) rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "FAIL", t.failBg, t.failFg, t.failFg) - 5;
   else if (hasPass) rightCursor = drawRightBadge(ctx, rightCursor, y + 17, "PASS", t.passBg, t.passFg) - 5;
   rightCursor = drawRightBadge(ctx, rightCursor, y + 17, `${children.length} cards`, t.pillBg, t.inkMuted, t.divider);
-
   ctx.font = FONT_SANS; ctx.fillStyle = t.inkMuted; ctx.textBaseline = "middle"; ctx.fillText("▸", x + 10, y + 17);
   ctx.fillStyle = t.ink; ctx.fillText(truncateToWidth(ctx, card.name, Math.max(40, rightCursor - x - 30)), x + 23, y + 17);
   hitRegions.push({ kind: "title", cardId: card.id, rect: { x, y, width: w, height: h } });
   drawDivider(ctx, x, y + 34, w, t.divider);
-
   const rollups = Object.entries(ce?.subtreeRollups ?? {});
   let curY = y + 46;
   if (!rollups.length) { ctx.font = FONT_SMALL; ctx.fillStyle = t.inkSubtle; ctx.textBaseline = "middle"; ctx.fillText("Double-click or Tab to expand", x + 12, curY + 4); return; }
@@ -758,7 +739,6 @@ function drawCard(
   const hasErr = Boolean(ce?.status.state === "error" || (ce && (Object.keys(ce.errors).length > 0 || Object.values(ce.symbols).some((s) => Boolean(s.error)))));
   const domainCode = subsystemCode(card.tags), deltaAlpha = state.deltaAlpha ?? 0, dark = getTheme(state.theme).polarity === "dark";
   const amberChipBg = dark ? t.amberBg : "rgba(217, 119, 6, 0.14)", amberChipFg = dark ? t.amberFg : "#92400e", amberChipBorder = dark ? "rgba(252, 211, 77, 0.28)" : "rgba(180, 83, 9, 0.35)";
-
   drawCardShell(ctx, x, y, w, h, R, c.blinkChanged ? t.cardBgBlink : t.cardBg, c.isSelected || c.isHovered, t);
   const worstMargin = ce && ce.gates.length > 0 ? Math.min(...ce.gates.map((g) => g.marginPct ?? (g.pass ? 25 : -25))) : null;
   ctx.save(); roundRect(ctx, x, y, w, h, R); ctx.clip();
@@ -767,13 +747,11 @@ function drawCard(
     ctx.globalAlpha *= worstMargin >= 0 && worstMargin < 15 ? 0.22 : 0.85; ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;
   }
   ctx.fillStyle = "rgba(255, 255, 255, 0.055)"; ctx.fillRect(x, y, w, 1); ctx.restore();
-
   if (state.proposalCardIds.has(card.id)) {
     const prev = Boolean(state.proposalPreviewActive);
     ctx.save(); ctx.globalAlpha *= prev ? 0.42 : 0.85; ctx.setLineDash([6, 4]);
     drawPill(ctx, x - 4, y - 4, w + 8, h + 8, R + 3, prev ? "rgba(56, 189, 248, 0.14)" : "transparent", prev ? "#38bdf8" : t.accent, prev ? 1.8 : 1.6); ctx.restore();
   }
-
   const frame = cardFrameStyle(t, { isSelected: c.isSelected, lens: state.lens, blinkChanged: c.blinkChanged, isUpstream: c.isUpstream, isDownstream: c.isDownstream }, hasFail || hasErr, worstMargin);
   ctx.save(); ctx.globalAlpha *= frame.alpha; roundRect(ctx, x, y, w, h, R); ctx.strokeStyle = frame.border; ctx.lineWidth = frame.lineWidth; ctx.stroke(); ctx.restore();
   const ripple = state.gateFlipRipples?.get(card.id);
@@ -790,7 +768,6 @@ function drawCard(
     }
   }
   if (c.isSelected) drawCornerReticle(ctx, x, y, w, h, R, t.cardSelectedBorder);
-
   if (state.globalPlanes[0] && card.planes[0]?.visible) {
     const art = ce?.artifacts?.[0];
     let img: HTMLImageElement | undefined, cropRect: [number, number, number, number] | null = null;
@@ -813,7 +790,6 @@ function drawCard(
       ctx.restore();
     }
   }
-
   let rightCursor = x + w - 10;
   const activeTabObj = activeTabOf(card, ce);
   const pushHeaderBadge = (kind: HitRegion["kind"], right: number, text: string, bg: string, fg: string, border?: string) => {
@@ -835,13 +811,11 @@ function drawCard(
   if (card.visual?.type === "view" && (card.visual.viewKind.kind === "feasibleMap2D" || card.visual.viewKind.kind === "feasibleMap3D")) {
     rightCursor = pushHeaderBadge("mapAxes", rightCursor - 5, "Axes ↻", t.pillBg, t.accent, t.divider);
   }
-
   const isDegradedCount = c.effectiveActiveCount < card.count, countLabel = isDegradedCount ? `${c.effectiveActiveCount}/${card.count}×` : `${card.count}×`;
   let countX: number;
   if (isDegradedCount) countX = drawRightBadge(ctx, rightCursor - 5, y + 17, countLabel, amberChipBg, amberChipFg, amberChipBorder);
   else { ctx.font = FONT_MONO_BOLD; countX = rightCursor - 7 - ctx.measureText(countLabel).width; ctx.fillStyle = t.inkSubtle; ctx.textBaseline = "middle"; ctx.fillText(countLabel, countX, y + 17); }
   c.hitRegions.push({ kind: "count", cardId: card.id, rect: { x: countX - 4, y: y + 8, width: rightCursor - countX + 2, height: 18 } });
-
   let titleLeftX = x + 11;
   const pipColor = hasFail || hasErr ? t.failFg : hasPass ? t.passFg : t.inkSubtle;
   if (domainCode) {
@@ -852,7 +826,6 @@ function drawCard(
     ctx.fillStyle = t.inkMuted; ctx.textBaseline = "middle"; ctx.fillText(domainCode, titleLeftX + 12, y + 17);
     ctx.letterSpacing = "0px"; titleLeftX += keyW + 8;
   } else { ctx.fillStyle = pipColor; ctx.fillRect(titleLeftX, y + 15, 4, 4); titleLeftX += 10; }
-
   ctx.font = FONT_SANS; ctx.fillStyle = t.ink; ctx.textBaseline = "middle";
   const displayTitle = card.model && card.model.tabs.length > 1 && activeTabObj ? activeTabObj.name : card.name;
   ctx.fillText(truncateToWidth(ctx, displayTitle, Math.max(40, countX - titleLeftX - 8)), titleLeftX, y + 17);
@@ -867,7 +840,6 @@ function drawCard(
       if (rTot > rVal * 1.01) rollupShare = Math.min(1, rVal / rTot);
     }
   }
-
   if (state.globalPlanes[2] && card.planes[2]?.visible && card.model && card.visual?.type !== "view") {
     ctx.save(); ctx.globalAlpha *= card.planes[2].opacity;
     const activeTabId = ce?.activeTab ?? card.model.activeTab;
@@ -890,7 +862,6 @@ function drawCard(
       if (tx < maxTabX) c.hitRegions.push({ kind: "addTab", cardId: card.id, rect: { x: tx - 4, y: curY + 2, width: Math.min(18, maxTabX - tx + 4), height: railH - 2 } });
       ctx.restore(); drawDivider(ctx, x, curY + railH, w, t.divider); curY += railH + 6;
     } else curY += 6;
-
     if (ce?.status.state === "error") {
       const msg = ce.status.message || "Evaluation error";
       drawPill(ctx, x + 10, curY - 1, w - 20, 17, 4, t.failBg, t.failFg, 0.7);
@@ -899,7 +870,6 @@ function drawCard(
       c.hitRegions.push({ kind: "errorRow", cardId: card.id, text: msg, rect: { x: x + 10, y: curY - 1, width: w - 20, height: 17 } });
       curY += 22;
     }
-
     if (activeTabObj) {
       if (instMode && ce) {
         const derivedLine = [...activeTabObj.lines].reverse().find((l) => { const s = parseAssignSym(l); return s && !parseScrubLiteral(l) && ce.symbols[s]; });
@@ -951,7 +921,6 @@ function drawCard(
         ctx.font = FONT_SMALL; ctx.fillStyle = t.inkMuted; ctx.textBaseline = "middle";
         ctx.fillText(truncateToWidth(ctx, `Linked ← ${srcName}`, w - 24), x + 12, curY + 7); curY += 18;
       }
-
       const gateByLine = new Map(ce?.gates.map((g) => [g.lineIndex, g]) ?? []), baseGateByLine = new Map(baseCe?.gates.map((g) => [g.lineIndex, g]) ?? []);
       const definedSyms = new Set(activeTabObj.lines.map(parseAssignSym).filter((s): s is string => Boolean(s)));
       const freeRhs = extractFreeRhsVars(activeTabObj.lines, definedSyms), boundSet = new Set(ce?.boundSymbols ?? []), incomingSyms = new Set<string>();
@@ -960,7 +929,6 @@ function drawCard(
           const s = l.to.anchor === "symbol" ? l.to.symbol : l.from.anchor === "symbol" ? l.from.symbol : ""; if (s) incomingSyms.add(s);
         }
       }
-
       let deltaChipsDrawn = 0;
       const rowH = 25;
       for (let i = 0; i < activeTabObj.lines.length; i++) {
@@ -969,13 +937,11 @@ function drawCard(
         const meta = symName ? card.model.symbols[symName] : undefined, isSacred = meta?.lock === "sacred";
         const isLiteral = Boolean(parseScrubLiteral(line)), isBoundOverride = symName ? boundSet.has(symName) : false;
         if (instMode && !gate && !(isLiteral && !isSacred)) continue;
-
         if (gate) {
           ctx.save(); roundRect(ctx, x + 1, y + 1, w - 2, h - 2, R - 1); ctx.clip();
           ctx.fillStyle = gate.pass ? t.passRowWash : t.failRowWash; ctx.fillRect(x + 1, curY - 2, w - 2, rowH + 9);
           ctx.fillStyle = t.divider; ctx.fillRect(x + 1, curY - 2, w - 2, 1); ctx.restore();
         }
-
         let badgeLeftX = x + w - 12;
         if (gate) {
           const margin = gate.marginPct != null ? ` ${gate.marginPct >= 0 ? "+" : ""}${gate.marginPct.toFixed(0)}%` : "";
@@ -1043,7 +1009,6 @@ function drawCard(
             }
           } else badgeLeftX = drawTelemetryValue(ctx, badgeLabel, x + w - 12, curY + 9, t) - 4;
           const valueLeftX = badgeLeftX;
-
           if (deltaAlpha > 0 && deltaChipsDrawn < 2 && !isLiteral && baseSymEval) {
             const deltaText = formatNumericDelta(symEval, baseSymEval);
             if (deltaText) { badgeLeftX = drawDeltaBadge(ctx, badgeLeftX - 3, curY + 9, deltaText, amberChipBg, amberChipFg, deltaAlpha, amberChipBorder); deltaChipsDrawn++; }
@@ -1060,14 +1025,12 @@ function drawCard(
             const deg = c.effectiveActiveCount < card.count;
             badgeLeftX = drawRightBadge(ctx, badgeLeftX - 2, curY + 9, `×${c.effectiveActiveCount}`, deg ? amberChipBg : t.pillBg, deg ? amberChipFg : t.inkMuted, deg ? amberChipBorder : t.divider) - 2;
           }
-
           const valRect = { x: valueLeftX, y: curY, width: x + w - 11 - valueLeftX, height: 19 };
           if (!isSacred && isLiteral) c.hitRegions.push({ kind: "scrub", cardId: card.id, tabId: activeTabObj.id, lineIndex: i, symbol: symName, rect: valRect });
           else if (!isLiteral) c.hitRegions.push({ kind: "valueXray", cardId: card.id, tabId: activeTabObj.id, lineIndex: i, symbol: symName, rect: valRect });
           if (c.isHovered || c.isSelected) drawPortSocket(ctx, x + w, curY + 9, 3.5, c.isSelected ? t.accent : t.cardBg, t.accent, 1.4);
           c.hitRegions.push({ kind: "outHandle", cardId: card.id, tabId: activeTabObj.id, lineIndex: i, symbol: symName, rect: { x: x + w - 10, y: curY, width: 20, height: 19 } });
         }
-
         // Left-edge sockets: unbound RHS free variables (hollow amber) emitted BEFORE LHS sockets
         const frees = freeRhs.get(i) ?? [];
         frees.forEach((fs, k) => {
@@ -1081,12 +1044,10 @@ function drawCard(
           if (!frees.length) drawRowSocket(ctx, x, curY + 9, card.id, symName, state.draftLink, t, false);
           c.hitRegions.push({ kind: "inHandle", cardId: card.id, tabId: activeTabObj.id, lineIndex: i, symbol: symName, rect: { x: x - 10, y: curY, width: 20, height: 19 } });
         }
-
         const maxTextW = Math.max(40, badgeLeftX - x - 18);
         drawEquationText(ctx, instMode && !gate && symName ? symName : line, x + 12, curY + 9, maxTextW, { theme: t, isError: Boolean(errMsg), isDerived: !isLiteral && !gate, isLiteral, isProvenance: state.lens === "provenance" });
         if (!gate) c.hitRegions.push({ kind: "line", cardId: card.id, tabId: activeTabObj.id, lineIndex: i, rect: { x: x + 8, y: curY - 2, width: maxTextW + 4, height: rowH } });
         curY += rowH + (gate ? 10 : 0);
-
         if (errMsg) {
           const ey = curY - 3;
           drawPill(ctx, x + 10, ey, w - 20, 15, 3.5, t.failBg, t.failFg, 0.65);
@@ -1096,7 +1057,6 @@ function drawCard(
           curY += 18;
         }
       }
-
       if (!instMode) for (const [sym, se] of extraCardSymbolRows(activeTabObj, ce, definedSyms)) {
         const valLeft = drawTelemetryValue(ctx, compactValueText(se.formatted), x + w - 12, curY + 9, t) - 4;
         ctx.fillStyle = activeTabObj.fidelity.kind === "plugin" ? t.accent : t.inkSecondary;
@@ -1106,11 +1066,9 @@ function drawCard(
         c.hitRegions.push({ kind: "outHandle", cardId: card.id, tabId: activeTabObj.id, symbol: sym, rect: { x: x + w - 10, y: curY, width: 20, height: 19 } });
         curY += rowH;
       }
-
       if (c.isHovered || c.isSelected) { ctx.font = FONT_SMALL; ctx.fillStyle = t.inkSubtle; ctx.textBaseline = "middle"; ctx.fillText("+ add equation", x + 12, curY + 5); }
       c.hitRegions.push({ kind: "addLine", cardId: card.id, tabId: activeTabObj.id, rect: { x: x + 8, y: curY - 2, width: 96, height: 18 } });
     }
-
     const activePlot = state.cardPlots.get(card.id) ?? axisSeriesToPlotData(card, ce, state.plotCursorX?.get(card.id));
     if (activePlot) {
       const plotRect: Rect = { x: x + 10, y: y + h - 90, width: w - 20, height: 80 };
@@ -1127,7 +1085,6 @@ function drawCard(
     }
     ctx.restore();
   }
-
   if (card.visual?.type === "view" && state.globalPlanes[2] && card.planes[2]?.visible) {
     const vk = card.visual.viewKind;
     if (vk.kind === "feasibleMap2D") {
@@ -1153,9 +1110,7 @@ function drawCard(
       if (cached) drawTornadoViewCard(ctx, x, y, w, h, cached.res, t);
     } else if (vk.kind === "blueprint2D") drawSankeyViewCard(ctx, x, y, w, h, state.doc, state.snap, t, card, c.hitRegions);
   }
-
   if (state.globalPlanes[1] && card.planes[1]?.visible && card.markup.length > 0) drawCardMarkup(ctx, card.markup, x, y, w, Math.max(1, h), card.planes[1].opacity);
-
   if (c.isSelected || c.isHovered) {
     drawResizeGrip(ctx, x, y, w, h, t.inkSubtle, card.id, c.hitRegions);
     if (card.model && card.visual?.type !== "view" && !state.draftLink) {
@@ -1230,7 +1185,7 @@ function drawSketchMarks(ctx: CanvasRenderingContext2D, marks: SketchMark[], x: 
   const num = (v: number | string) => (typeof v === "number" ? v : 0);
   ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
   for (const m of marks) {
-    if (m.shape === "group" || m.shape === "dimension" || m.shape === "arc" || m.shape === "path") continue;
+    if (m.shape === "group" || m.shape === "dimension" || m.shape === "arc" || m.shape === "path" || m.shape === "sampledCurve") continue;
     ctx.strokeStyle = m.color; ctx.fillStyle = m.color;
     if (m.shape === "pen" && m.points.length >= 2) { ctx.beginPath(); m.points.forEach((p, idx) => (idx === 0 ? ctx.moveTo(x + p.u * w, y + p.v * h) : ctx.lineTo(x + p.u * w, y + p.v * h))); ctx.lineWidth = m.width; ctx.stroke(); }
     else if (m.shape === "line") { ctx.beginPath(); ctx.moveTo(x + num(m.u1) * w, y + num(m.v1) * h); ctx.lineTo(x + num(m.u2) * w, y + num(m.v2) * h); ctx.lineWidth = m.width; ctx.stroke(); }
@@ -1254,10 +1209,12 @@ function drawSketchCard(ctx: CanvasRenderingContext2D, state: RenderState, t: Th
     ctx.save(); ctx.globalAlpha *= card.planes[1].opacity; drawSketchMarks(ctx, card.visual.marks, x, y, w, h); ctx.restore();
   }
   if (card.markup.length > 0) drawCardMarkup(ctx, card.markup, x, y, w, h, card.planes[1].opacity);
-  if (isSelected || isHovered) {
-    ctx.save(); ctx.setLineDash(isSelected ? [] : [4, 3]); roundRect(ctx, x, y, w, h, 6);
-    ctx.strokeStyle = isSelected ? t.cardSelectedBorder : t.inkSubtle; ctx.lineWidth = isSelected ? 1.4 : 1; ctx.stroke(); ctx.setLineDash([]);
-    if (isSelected) { drawCornerReticle(ctx, x, y, w, h, 6, t.cardSelectedBorder); drawResizeGrip(ctx, x, y, w, h, t.inkSubtle, card.id, hitRegions); }
+  const isEditing = state.editingSketchCardId === card.id;
+  if (isSelected || isHovered || isEditing) {
+    ctx.save(); ctx.setLineDash(isSelected || isEditing ? [] : [4, 3]); roundRect(ctx, x, y, w, h, 6);
+    ctx.strokeStyle = isEditing && state.xrayModifierGroupId ? "#38bdf8" : isSelected || isEditing ? t.cardSelectedBorder : t.inkSubtle;
+    ctx.lineWidth = isEditing ? 1.8 : isSelected ? 1.4 : 1; ctx.stroke(); ctx.setLineDash([]);
+    if (isSelected || isEditing) { drawCornerReticle(ctx, x, y, w, h, 6, t.cardSelectedBorder); drawResizeGrip(ctx, x, y, w, h, t.inkSubtle, card.id, hitRegions); }
     ctx.restore();
   }
 }

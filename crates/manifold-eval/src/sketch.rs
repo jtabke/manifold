@@ -195,7 +195,8 @@ fn mark_is_parametric(m: &SketchMark) -> bool {
         SketchMark::Group { .. }
         | SketchMark::Dimension { .. }
         | SketchMark::Arc { .. }
-        | SketchMark::Path { .. } => true,
+        | SketchMark::Path { .. }
+        | SketchMark::SampledCurve { .. } => true,
         SketchMark::Rect {
             u, v, w, h, fill, dashed, ..
         } => *dashed || fill.is_some() || [u, v, w, h].into_iter().any(soe_is_expr),
@@ -883,6 +884,66 @@ fn eval_single_mark(mark: &SketchMark, scope: &mut SketchScope, depth: usize) ->
             y: eval_len(v, scope),
             text: format_template(text, scope),
         }],
+        SketchMark::SampledCurve {
+            color,
+            width,
+            var,
+            from,
+            to,
+            samples,
+            x_expr,
+            y_expr,
+            color_expr,
+            closed,
+            ..
+        } => {
+            let n = (*samples as usize).clamp(2, 128);
+            let a = eval_scalar(from, scope);
+            let b = eval_scalar(to, scope);
+            let prev = scope.syms.get(var).copied();
+            let mut pts = Vec::with_capacity(n);
+            let mut cols = Vec::with_capacity(n);
+            for k in 0..n {
+                let u = k as f64 / (n - 1) as f64;
+                let tv = a + (b - a) * u;
+                scope.syms.insert(var.clone(), Quantity::scalar(tv));
+                pts.push([eval_len(x_expr, scope), eval_len(y_expr, scope)]);
+                if let Some(ce) = color_expr {
+                    cols.push(heatmap_color(eval_scalar(ce, scope)));
+                }
+            }
+            if let Some(q) = prev {
+                scope.syms.insert(var.clone(), q);
+            } else {
+                scope.syms.remove(var);
+            }
+            if cols.len() == pts.len() {
+                pts.windows(2)
+                    .enumerate()
+                    .map(|(k, w)| WorldPrim::Polyline {
+                        color: cols[k].clone(),
+                        width: *width,
+                        pts: vec![w[0], w[1]],
+                        closed: false,
+                        dashed: false,
+                        fill_alpha: 0.0,
+                        arrow_end: false,
+                        arrow_start: false,
+                    })
+                    .collect()
+            } else {
+                vec![WorldPrim::Polyline {
+                    color: color.clone(),
+                    width: *width,
+                    pts,
+                    closed: *closed,
+                    dashed: false,
+                    fill_alpha: 0.0,
+                    arrow_end: false,
+                    arrow_start: false,
+                }]
+            }
+        }
         SketchMark::Group {
             id,
             tab_id,

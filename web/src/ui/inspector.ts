@@ -1,4 +1,4 @@
-import type { MultiplicityScale, RollupKind, SymbolMeta } from "../engine/generated/index.ts";
+import type { MultiplicityScale, RollupKind, SketchMark, SketchModifier, SymbolMeta } from "../engine/generated/index.ts";
 import { activeTabOf, el, escapeHtml, makeCase, parseAssignSym, uniqueCaseId, upsertCaseDelta, type AppState } from "../state.ts";
 import { openWorkspaceView } from "./workspace.ts";
 
@@ -8,8 +8,86 @@ const ROLLUP_LBL: Record<string, string> = { "": "—", sum: "Σ", max: "max", m
 const SCALES: readonly MultiplicityScale[] = ["none", "installedCount", "activeCount"];
 const SCALE_LBL: Record<MultiplicityScale, string> = { none: "1×", installedCount: "×inst", activeCount: "×act" };
 const LOCK_SVG = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+let activeEditState: AppState | null = null;
 
-export function closeInspector(): void { document.getElementById(POP_ID)?.remove(); }
+export function closeInspector(): void {
+  document.getElementById(POP_ID)?.remove();
+  if (activeEditState && (activeEditState.editingSketchCardId || activeEditState.xrayModifierGroupId)) {
+    activeEditState.editingSketchCardId = null; activeEditState.xrayModifierGroupId = null; activeEditState.scheduleDraw();
+  }
+  activeEditState = null;
+}
+
+export function openSketchEditPopover(state: AppState, cardId: string, anchor?: { x: number; y: number }): void {
+  const card = state.doc.cards[cardId];
+  if (!card || card.visual?.type !== "sketch") return;
+  const w = 336, scR = state.worldToScreen(card.bounds.x + card.bounds.width + 16, card.bounds.y);
+  const scL = state.worldToScreen(card.bounds.x - w - 16, card.bounds.y);
+  const scB = state.worldToScreen(card.bounds.x, card.bounds.y + card.bounds.height + 16);
+  const pos = anchor ?? (scR.x + w <= window.innerWidth - 12 ? scR : scL.x >= 12 ? scL : scB);
+  const pop = mountPopover(pos.x, pos.y, w);
+  state.editingSketchCardId = cardId; state.xrayModifierGroupId = null; state.selectCard(cardId);
+  activeEditState = state;
+  const redraw = () => openSketchEditPopover(state, cardId, pos);
+  const head = el("div", "insp-head"), doneBtn = el("button", "hud-btn primary-btn", "Done (Tab)");
+  doneBtn.onclick = closeInspector;
+  head.append(el("div", "insp-title", `Edit Sketch · ${card.name}`), doneBtn);
+  pop.appendChild(head);
+
+  // Driving upstream Flow links
+  const drivers = Object.values(state.doc.links).filter((l) => !l.muted && l.kind.type === "flow" && l.to.cardId === cardId).map((l) => state.doc.cards[l.from.cardId]).filter((c): c is NonNullable<typeof c> => Boolean(c));
+  if (drivers.length) {
+    const drvRow = el("div", "insp-actions");
+    for (const d of drivers) {
+      const b = el("button", "insp-chip active", `← ${d.name.slice(0, 16)}`);
+      b.onmouseenter = () => { state.hoveredCardId = d.id; state.scheduleDraw(); };
+      b.onmouseleave = () => { if (state.hoveredCardId === d.id) { state.hoveredCardId = null; state.scheduleDraw(); } };
+      drvRow.appendChild(b);
+    }
+    pop.appendChild(drvRow);
+  }
+
+  // Non-destructive Modifier Stack (root + every Group's modifiers)
+  const vis = card.visual, list = el("div", "insp-delta-list");
+  const commitSketch = (nextMarks: SketchMark[], nextMods: SketchModifier[], desc: string) => {
+    state.commit([{ op: "updateCard", cardId, patch: { visual: { type: "sketch", marks: nextMarks, frame: vis.frame ?? null, modifiers: nextMods } } }], desc);
+    redraw();
+  };
+  const modLabel = (m: SketchModifier) => m.op === "array" ? `Array (${m.mode} · ${m.count})` : m.op === "mirror" ? `Mirror (${m.axis.toUpperCase()})` : m.op === "trim" ? `Trim (${m.progress})` : m.op === "colorize" ? `Colorize (${m.gate ?? m.heatmap ?? "gate"})` : m.op === "stack" ? `Stack (${m.axis.toUpperCase()})` : `Transform`;
+  const pushModRow = (scopeLbl: string, m: SketchModifier, onToggle: () => void, onRemove: () => void) => {
+    const row = el("div", "insp-delta-row sketch-mod-row");
+    row.onmouseenter = () => { state.xrayModifierGroupId = scopeLbl; state.scheduleDraw(); };
+    row.onmouseleave = () => { if (state.xrayModifierGroupId === scopeLbl) { state.xrayModifierGroupId = null; state.scheduleDraw(); } };
+    row.innerHTML = `<span class="insp-delta-lbl"><b>${escapeHtml(scopeLbl)}</b> · ${escapeHtml(modLabel(m))}</span>`;
+    const bMute = el("button", `insp-chip${m.muted ? "" : " active"}`, m.muted ? "Off" : "On"), bRm = el("button", "cal-rm", "×");
+    bMute.title = "Toggle modifier on/off (non-destructive)"; bMute.onclick = onToggle;
+    bRm.title = "Remove modifier"; bRm.onclick = onRemove;
+    row.append(bMute, bRm); list.appendChild(row);
+  };
+  (vis.modifiers ?? []).forEach((m, mi) => pushModRow("Root", m,
+    () => commitSketch(vis.marks, vis.modifiers!.map((x, j) => j === mi ? { ...x, muted: !x.muted } : x), `Toggle ${m.op}`),
+    () => commitSketch(vis.marks, vis.modifiers!.filter((_, j) => j !== mi), `Remove ${m.op}`)));
+  vis.marks.forEach((mk, gi) => {
+    if (mk.shape !== "group") return;
+    (mk.modifiers ?? []).forEach((m, mi) => pushModRow(mk.id ?? `group-${gi}`, m,
+      () => commitSketch(vis.marks.map((x, k) => k === gi && x.shape === "group" ? { ...x, modifiers: x.modifiers!.map((mm, j) => j === mi ? { ...mm, muted: !mm.muted } : mm) } : x), vis.modifiers ?? [], `Toggle ${m.op}`),
+      () => commitSketch(vis.marks.map((x, k) => k === gi && x.shape === "group" ? { ...x, modifiers: x.modifiers!.filter((_, j) => j !== mi) } : x), vis.modifiers ?? [], `Remove ${m.op}`)));
+  });
+  if (!list.childElementCount) list.appendChild(el("div", "insp-empty", "No modifiers yet — add Array, Mirror, Trim, or Colorize below."));
+  pop.appendChild(list);
+
+  // 1-Click + Add Modifier strip
+  const addBar = el("div", "insp-actions");
+  const firstGate = drivers.flatMap((d) => state.snap.cards[d.id]?.gates ?? [])[0]?.raw.split(/[<>=≤≥]/)[0]?.trim() ?? "TWR";
+  const addMod = (m: SketchModifier, desc: string) => commitSketch(vis.marks, [...(vis.modifiers ?? []), m], desc);
+  const mkAdd = (lbl: string, fn: () => void) => { const b = el("button", "hud-btn", lbl); b.onclick = fn; addBar.appendChild(b); };
+  mkAdd("+ Radial Array", () => addMod({ op: "array", mode: "radial", count: 4, inactiveStyle: "fault", muted: false, radius: 0, startDeg: 0, sweepDeg: 360 }, "Add Radial Array"));
+  mkAdd("+ Mirror X", () => addMod({ op: "mirror", axis: "x", offset: 0.5, muted: false }, "Add Mirror X"));
+  mkAdd("+ Trim", () => { const e = window.prompt("Trim progress expression (0..1):", "endurance / (28 min)"); if (e?.trim()) addMod({ op: "trim", progress: e.trim(), muted: false }, "Add Trim modifier"); });
+  mkAdd("+ Colorize", () => addMod({ op: "colorize", gate: firstGate, muted: false }, `Colorize by ${firstGate}`));
+  pop.appendChild(addBar);
+  state.scheduleDraw();
+}
 function mountPopover(x: number, y: number, w = 316): HTMLElement {
   closeInspector();
   const pop = el("div", "popover inspector-popover"); pop.id = POP_ID;
@@ -19,6 +97,7 @@ function mountPopover(x: number, y: number, w = 316): HTMLElement {
 
 export function openCardInspector(state: AppState, cardId: string, anchor: { x: number; y: number }): void {
   const card = state.doc.cards[cardId]; if (!card) return;
+  if (!card.model && card.visual?.type === "sketch") { openSketchEditPopover(state, cardId, anchor); return; }
   const pop = mountPopover(anchor.x, anchor.y, 326), redraw = () => openCardInspector(state, cardId, anchor);
   const ac = state.getOverlayCase(), effActive = ac?.activeCounts[cardId] ?? card.activeCount ?? card.count;
   const head = el("div", "insp-head"), closeBtn = el("button", "cal-rm", "×");

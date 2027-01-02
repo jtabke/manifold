@@ -474,6 +474,24 @@ pub enum SketchMark {
         v: ScalarOrExpr,
         text: String,
     },
+    /// Parametric 1D curve `t -> (x(t), y(t))` with optional per-segment heatmap `colorExpr(t) in 0..1`.
+    SampledCurve {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        color: String,
+        width: f64,
+        var: String,
+        from: ScalarOrExpr,
+        to: ScalarOrExpr,
+        #[serde(default)]
+        samples: u32,
+        x_expr: ScalarOrExpr,
+        y_expr: ScalarOrExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color_expr: Option<ScalarOrExpr>,
+        #[serde(default)]
+        closed: bool,
+    },
     /// Sub-assembly group with its own local modifiers, optional tab-sync, visibility, and stack mate bounds.
     Group {
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -6,7 +6,7 @@ import {
 import { ACTIONS, addFeasibleMapCard, addOutputCard, addSankeyCard, runPluginCard } from "../ui/actions.ts";
 import { PHYSICS_BLOCKS, spawnPhysicsBlock } from "../ui/shelf.ts";
 import { handleCanvasContextMenu, openUnitSwitcher, showContextMenu, type ContextMenuEntry } from "../ui/contextMenu.ts";
-import { closeInspector, openCardInspector, openGateActionPopover } from "../ui/inspector.ts";
+import { closeInspector, openCardInspector, openGateActionPopover, openSketchEditPopover } from "../ui/inspector.ts";
 import type { HudController } from "../ui/hud.ts";
 import { loadBenchTargets, parseBenchCsv } from "../ui/workspace.ts";
 import {
@@ -41,14 +41,12 @@ const CURSOR_BY_KIND: Partial<Record<string, string>> = {
 export function initInteractions(state: AppState, hud: HudController): void {
   const { canvas } = state;
   const helpPopover = document.getElementById("help-popover")!;
-
   let mode: DragMode = { kind: "none" };
   const setMode = (next: DragMode) => { mode = next; state.isDragging = next.kind !== "none"; };
   const cardHeight = (c: Card) => computeCardHeight(c, state.snap.cards[c.id], state.cardPlots.has(c.id));
   const getTab = (cardId: string, tabId?: string) => state.doc.cards[cardId]?.model?.tabs.find((t) => t.id === tabId);
   const runAction = (id: string) => { const act = ACTIONS.find((a) => a.id === id); if (act && (!act.when || act.when(state))) act.run(state, hud); };
   const topHit = (wx: number, wy: number, pred?: (r: HitRegion) => boolean) => topHitRegion(state.hitRegions, wx, wy, pred);
-
   const startWireDrag = (fromCardId: string, fromSymbol: string, startWorld: { x: number; y: number }, cursorWorld: { x: number; y: number }) => {
     setMode({ kind: "wire" });
     const compat = state.engine.compatiblePorts(fromCardId, fromSymbol);
@@ -60,7 +58,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     };
     state.scheduleDraw();
   };
-
   const snapshotBounds = (ids: Iterable<string>): Map<string, Rect> => {
     const map = new Map<string, Rect>(), ghosts: Rect[] = [];
     for (const id of ids) {
@@ -72,12 +69,10 @@ export function initInteractions(state: AppState, hud: HudController): void {
     state.dragGhosts = ghosts.length ? ghosts : null;
     return map;
   };
-
   const cropImgRect = (cardId: string): Rect | null => {
     const c = state.doc.cards[cardId];
     return c ? { x: c.bounds.x + 2, y: c.bounds.y + 34, width: Math.max(1, c.bounds.width - 4), height: Math.max(1, cardHeight(c) - 36) } : null;
   };
-
   function hitTestCardInMemory(wx: number, wy: number): string | null {
     const cards = Object.values(state.doc.cards);
     for (let i = cards.length - 1; i >= 0; i--) {
@@ -86,7 +81,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     return null;
   }
-
   function commitLiteralLine(cardId: string, tabId: string, lineIndex: number, newVal: number, srcUnit?: string): void {
     const tab = getTab(cardId, tabId);
     const rawLine = tab?.lines[lineIndex];
@@ -104,7 +98,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     nextLines[lineIndex] = patched;
     state.commit([{ op: "patchTabLines", cardId, tabId, lines: nextLines }], `Scrub ${lit.sym}`);
   }
-
   function openLineEditor(cardId: string, tabId: string, lineIndex: number, rect: Rect): void {
     const card = state.doc.cards[cardId], tab = getTab(cardId, tabId);
     if (!card || !tab) return;
@@ -123,7 +116,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
       state.commit([{ op: "patchTabLines", cardId: card.id, tabId: tab.id, lines: nextLines }], `Edit line on ${card.name}`);
     }, { autocomplete: true, cardId });
   }
-
   function cycleSankeyUnit(cardId: string): void {
     const card = state.doc.cards[cardId];
     if (!card) return;
@@ -156,7 +148,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     ], `Sankey unit → ${nextUnit}`);
     state.showToast(`Sankey unit: ${nextUnit}`);
   }
-
   function pickWireTargetSymbol(targetId: string, dl: DraftLinkState): string {
     if (dl.snappedTarget) return dl.snappedTarget.symbol;
     const card = state.doc.cards[targetId], ce = state.snap.cards[targetId], tab = activeTabOf(card, ce);
@@ -169,7 +160,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
       ?? (dl.sourceUnit ? pool.find((s) => card?.model?.symbols[s]?.unit === dl.sourceUnit) : undefined) ?? (pool.length === 1 ? pool[0] : undefined);
     return pick(unboundRhs) ?? unboundRhs[0] ?? pick(anyRhs) ?? dl.fromSymbol;
   }
-
   function primaryOutputSymbol(cardId: string): string | null {
     const tab = activeTabOf(state.doc.cards[cardId], state.snap.cards[cardId]);
     if (tab) {
@@ -185,13 +175,11 @@ export function initInteractions(state: AppState, hud: HudController): void {
     const ce = state.snap.cards[cardId];
     return ce ? Object.keys(ce.symbols)[0] ?? null : null;
   }
-
   function finishScrub(committed: boolean, preBaseline: EvaluatedSnapshot | null): void {
     state.scrubLabel = null; setMode({ kind: "none" });
     if (committed && preBaseline) { state.baselineSnap = preBaseline; state.deltaFadeUntil = performance.now() + 800; state.scheduleDraw(); }
     else { state.baselineSnap = null; state.deltaFadeUntil = 0; if (!committed) state.refresh(); }
   }
-
   function applyPlotScrub(pm: Extract<DragMode, { kind: "plotScrub" }>, worldX: number): void {
     const t = clamp((worldX - (pm.rect.x + PLOT_PAD_L)) / Math.max(1, pm.rect.width - PLOT_PAD_L - PLOT_PAD_R), 0, 1);
     const xVal = Number((pm.minX + t * (pm.maxX - pm.minX)).toPrecision(4));
@@ -211,7 +199,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     state.scheduleDraw();
   }
-
   function applyMap2DScrub(mm: Extract<DragMode, { kind: "map2dScrub" }>, world: { x: number; y: number }): void {
     const { l, r, t, b } = MAP2D_PAD, n = mm.res.resolution;
     const xLo = mm.res.xValues[0] ?? 0, xHi = mm.res.xValues[n - 1] ?? 1, yLo = mm.res.yValues[0] ?? 0, yHi = mm.res.yValues[n - 1] ?? 1;
@@ -223,9 +210,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
     state.scrubLabel = ov.summary ?? null; state.snap = state.engine.previewCaseOverlay(ov);
     hud.renderHud(); state.scheduleDraw();
   }
-
   const clearMoveOverlays = () => { setMode({ kind: "none" }); state.grabAxis = null; state.alignGuides = null; state.dragGhosts = null; };
-
   function cancelActiveDrag(): void {
     if (mode.kind === "move" || mode.kind === "grab") {
       for (const [id, orig] of mode.origBounds) if (state.doc.cards[id]) state.doc.cards[id].bounds = { ...orig };
@@ -239,7 +224,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     state.draftLink = null; state.draftInk = null; state.marquee = null; state.cropCardId = null; state.cropDragRect = null;
     state.refresh();
   }
-
   function shapeToCardMarkup(tool: Exclude<InkTool, "eraser">, pts: MarkupPoint[]): MarkupPoint[] {
     if (tool === "pen" || pts.length < 2) return pts;
     const a = pts[0], b = pts[pts.length - 1];
@@ -248,7 +232,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     const cu = (a.u + b.u) / 2, cv = (a.v + b.v) / 2, ru = Math.abs(b.u - a.u) / 2, rv = Math.abs(b.v - a.v) / 2;
     return Array.from({ length: 25 }, (_, i) => { const th = (i / 24) * Math.PI * 2; return { u: cu + Math.cos(th) * ru, v: cv + Math.sin(th) * rv }; });
   }
-
   function remapMark(m: SketchMark, o: Rect, n: Rect): SketchMark {
     const rx = (u: number | string) => typeof u === "number" ? (o.x + u * o.width - n.x) / n.width : u;
     const ry = (v: number | string) => typeof v === "number" ? (o.y + v * o.height - n.y) / n.height : v;
@@ -261,7 +244,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     if (m.shape === "text") return { ...m, u: rx(m.u), v: ry(m.v) };
     return m;
   }
-
   function commitCanvasInk(tool: Exclude<InkTool, "eraser">, pts: Point2D[]): void {
     if (pts.length < 2) return;
     const p0 = pts[0], p1 = pts[pts.length - 1], pad = Math.max(10, state.inkWidth * 3);
@@ -298,7 +280,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
       state.commit([{ op: "addCard", card }], "Freehand sketch on canvas");
     }
   }
-
   function eraseAtWorld(wx: number, wy: number): void {
     const r = 14 / state.camera.zoom;
     for (const card of Object.values(state.doc.cards)) {
@@ -314,7 +295,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
       }
     }
   }
-
   function commitMoveDrag(): void {
     const moves: { cardId: string; x: number; y: number; width?: number; height?: number }[] = [];
     if (mode.kind === "move" || mode.kind === "grab") {
@@ -332,7 +312,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     if (moves.length > 0) state.commit([{ op: "moveCards", moves }], "Move/resize card(s)");
     else state.refresh();
   }
-
   function runUnitSafeGoalSeek(cardId: string, tabId: string, lineIndex: number): void {
     const card = state.doc.cards[cardId], tab = getTab(cardId, tabId);
     if (!card || !tab) return;
@@ -351,7 +330,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     state.showToast("Goal-Seek: no tunable literal input found on this card");
   }
-
   function handleHitRegionDown(r: HitRegion, world: { x: number; y: number }, e: PointerEvent): boolean {
     if (r.kind === "bundle" && r.linkIds?.length) {
       state.selectedCardIds.clear(); state.selectedLinkId = null; state.selectedBundleLinkIds = r.linkIds; state.impact = null;
@@ -582,16 +560,13 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     return false;
   }
-
   canvas.addEventListener("contextmenu", (e) => {
     if (mode.kind === "grab") { e.preventDefault(); cancelActiveDrag(); return; }
     handleCanvasContextMenu(e, state, hud);
   });
-
   canvas.addEventListener("pointerdown", (e) => {
     const world = state.screenToWorld(e.clientX, e.clientY);
     state.closeAllPopovers(); closeInspector(); document.getElementById("csv-editor-popover")?.remove();
-
     if (mode.kind === "grab") { if (e.button === 2) cancelActiveDrag(); else commitMoveDrag(); return; }
     if (e.button === 1 || (e.button === 0 && state.activeTool === "pan")) { state.cancelCameraAnim(); setMode({ kind: "pan", startScreen: { x: e.clientX, y: e.clientY } }); return; }
     if (e.button !== 0) return;
@@ -621,7 +596,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
       }
       if (fromCardId && fromSymbol) { startWireDrag(fromCardId, fromSymbol, startWorld, world); return; }
     }
-
     if (state.activeTool === "ink" || state.inkMode) {
       if (state.inkTool === "eraser") { setMode({ kind: "erase" }); eraseAtWorld(world.x, world.y); return; }
       if (state.inkTool === "text") {
@@ -643,9 +617,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
       state.scheduleDraw();
       return;
     }
-
     if (topHit(world.x, world.y, (r) => handleHitRegionDown(r, world, e))) return;
-
     const hits = state.engine.hitTest(world.x, world.y);
     if (hits.length > 0) {
       const topId = hits[0];
@@ -664,13 +636,10 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     state.scheduleDraw();
   });
-
   canvas.addEventListener("pointermove", (e) => {
     state.lastMouseScreen = { x: e.clientX, y: e.clientY };
     const world = state.screenToWorld(e.clientX, e.clientY);
-
     if (state.activeBlueprint) { state.blueprintCursor = world; canvas.style.cursor = "crosshair"; state.scheduleDraw(); return; }
-
     if (state.pieMenu) {
       let best: PieActionId | null = null, bestD = 56;
       for (const [id, , dx, dy] of PIE_WEDGES) {
@@ -710,7 +679,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
         state.hoveredSubsystemTag = nextSubHover; state.hoveredBundleKey = nextBundleHover; state.hoveredError = nextErr; state.scheduleDraw();
       }
       canvas.style.cursor = cursor;
-
       if (e.altKey && nextHover) {
         const card = state.doc.cards[nextHover];
         const symList = Object.entries(state.snap.cards[nextHover]?.symbols ?? {});
@@ -726,7 +694,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
       }
       return;
     }
-
     if (mode.kind === "pan") {
       state.camera.x += e.clientX - mode.startScreen.x;
       state.camera.y += e.clientY - mode.startScreen.y;
@@ -809,9 +776,7 @@ export function initInteractions(state: AppState, hud: HudController): void {
     } else return;
     state.scheduleDraw();
   });
-
   canvas.addEventListener("pointerleave", () => { if (state.hoveredError) { state.hoveredError = null; state.scheduleDraw(); } });
-
   canvas.addEventListener("pointerup", (e) => {
     if (mode.kind === "grab") return;
     if (mode.kind === "map2dScrub") {
@@ -898,7 +863,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     else if (mode.kind === "canvasInk") { const { tool, points } = mode; state.draftInk = null; setMode({ kind: "none" }); commitCanvasInk(tool, points); }
     else setMode({ kind: "none" });
   });
-
   canvas.addEventListener("dblclick", (e) => {
     const world = state.screenToWorld(e.clientX, e.clientY);
     for (const r of state.hitRegions) {
@@ -911,15 +875,18 @@ export function initInteractions(state: AppState, hud: HudController): void {
       if (r.kind === "subsystem" && r.subsystemTag) { const ids = cardsByTag(state.doc, r.subsystemTag).map((c) => c.id); if (ids.length) state.fitCameraToCards(ids); return; }
       if (r.kind === "title") {
         if (state.collapsedParents.has(r.cardId)) { state.toggleCollapseParent(r.cardId); return; }
-        const card = state.doc.cards[r.cardId]; if (card) hud.openTransientInput(r.rect, card.name, (val) => { if (val.trim()) state.commit([{ op: "updateCard", cardId: card.id, patch: { name: val.trim() } }], `Rename ${card.name} -> ${val.trim()}`); }); return;
+        const card = state.doc.cards[r.cardId];
+        if (card?.visual?.type === "sketch" && !card.model) { openSketchEditPopover(state, card.id); return; }
+        if (card) hud.openTransientInput(r.rect, card.name, (val) => { if (val.trim()) state.commit([{ op: "updateCard", cardId: card.id, patch: { name: val.trim() } }], `Rename ${card.name} -> ${val.trim()}`); }); return;
       }
       if (r.kind === "line" && r.tabId && r.lineIndex !== undefined) { openLineEditor(r.cardId, r.tabId, r.lineIndex, r.rect); return; }
     }
+    const hitCard = Object.values(state.doc.cards).find((c) => c.visual?.type === "sketch" && !c.model && pointInRect(world.x, world.y, c.bounds));
+    if (hitCard) { openSketchEditPopover(state, hitCard.id); return; }
     const beforeIds = new Set(Object.keys(state.doc.cards));
     state.commit([{ op: "addCard", card: makeCard("", "Component", { x: world.x - 130, y: world.y - 40 }, ["x = 10"]) }], "Quick-create Card on canvas");
     const newId = Object.keys(state.doc.cards).find((id) => !beforeIds.has(id)); if (newId) hud.startNewCardFlow(newId);
   });
-
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault(); state.cancelCameraAnim();
     if (e.ctrlKey || e.metaKey) {
@@ -930,7 +897,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     } else { state.camera.x -= e.deltaX; state.camera.y -= e.deltaY; }
     state.scheduleDraw();
   }, { passive: false });
-
   canvas.addEventListener("dragover", (e) => e.preventDefault());
   canvas.addEventListener("drop", async (e) => {
     e.preventDefault();
@@ -958,14 +924,12 @@ export function initInteractions(state: AppState, hud: HudController): void {
     if (newCardId) { state.selectCard(newCardId); hud.renderHud(); }
     state.showToast("Dropped datasheet — click Crop to extract & cite a region");
   });
-
   const toggleMuteSelection = () => {
     if (state.selectedBundleLinkIds?.length) { const next = !state.selectedBundleLinkIds.every((id) => state.doc.links[id]?.muted); state.commit(state.selectedBundleLinkIds.map((linkId) => ({ op: "setLinkMuted" as const, linkId, muted: next })), `${next ? "Mute" : "Restore"} interface bundle`); }
     else if (state.selectedLinkId) state.commit([{ op: "setLinkMuted", linkId: state.selectedLinkId, muted: !state.doc.links[state.selectedLinkId]?.muted }]);
     else if (state.selectedCardIds.size > 0) muteCards(state, Array.from(state.selectedCardIds));
     else if (state.hoveredSubsystemTag) { const tag = state.hoveredSubsystemTag, ids = cardsByTag(state.doc, tag).map((c) => c.id); if (ids.length) state.showToast(`${muteCards(state, ids, `Toggle ${tag.toUpperCase()}`) ? "Shed" : "Restored"} ${tag.toUpperCase()} (${ids.length} modules)`); }
   };
-
   const setTool = (tool: AppState["activeTool"]) => { state.activeTool = tool; state.inkMode = tool === "ink"; hud.renderHud(); };
   const SIMPLE_KEYS: Record<string, (e: KeyboardEvent) => void> = {
     a: (e) => { e.preventDefault(); hud.openPalette(); }, v: () => setTool("select"), l: () => setTool("link"), h: () => setTool("pan"),
@@ -974,12 +938,15 @@ export function initInteractions(state: AppState, hud: HudController): void {
     f: (e) => { e.preventDefault(); const ids = state.selectedCardIds.size ? Array.from(state.selectedCardIds) : state.hoveredSubsystemTag ? cardsByTag(state.doc, state.hoveredSubsystemTag).map((c) => c.id) : []; state.fitCameraToCards(ids.length ? ids : undefined); },
     g: (e) => { if (!state.selectedCardIds.size) return; e.preventDefault(); const fb = state.doc.cards[Array.from(state.selectedCardIds)[0]]?.bounds, startWorld = state.screenToWorld(state.lastMouseScreen.x, state.lastMouseScreen.y); setMode({ kind: "grab", startWorld, origBounds: snapshotBounds(state.selectedCardIds) }); state.grabAxis = { axis: "none", originWorld: fb ? { x: fb.x + fb.width / 2, y: fb.y + fb.height / 2 } : startWorld }; state.scheduleDraw(); },
   };
-
   window.addEventListener("keydown", (e) => {
     const active = document.activeElement as HTMLElement | null;
     if (active && (/^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName) || active.isContentEditable)) return;
     const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
-
+    if (e.key === "Tab" && !mod && !e.altKey) {
+      if (state.editingSketchCardId) { e.preventDefault(); closeInspector(); return; }
+      const [cid] = state.selectedCardIds;
+      if (cid && state.doc.cards[cid]?.visual?.type === "sketch") { e.preventDefault(); openSketchEditPopover(state, cid); return; }
+    }
     if (e.key === "Escape") {
       const csvPop = document.getElementById("csv-editor-popover"), inspPop = document.getElementById("inspector-popover");
       const anyPopoverOpen = Boolean(document.querySelector(".popover:not(.hidden), #spawn-palette:not(.hidden)"));
@@ -1032,7 +999,6 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     if (!mod && !e.altKey && (!e.shiftKey || !["v", "l", "h"].includes(k))) SIMPLE_KEYS[k]?.(e);
   });
-
   window.addEventListener("keyup", (e) => {
     if (e.key.toLowerCase() === "q" && state.pieMenu) {
       const act = state.pieMenu.hovered; state.pieMenu = null; state.scheduleDraw();
@@ -1043,6 +1009,5 @@ export function initInteractions(state: AppState, hud: HudController): void {
     }
     if (e.code === "Space" && state.blinkActive) { state.blinkActive = false; state.baselineSnap = null; state.refresh(); }
   });
-
   window.addEventListener("blur", () => { if (state.blinkActive) { state.blinkActive = false; state.baselineSnap = null; state.deltaFadeUntil = 0; state.refresh(); } else state.scheduleDraw(); });
 }
