@@ -131,10 +131,9 @@ function cardFrameStyle(
     return hasFail || worstMargin < 0 ? { border: t.failFg, lineWidth: 2.0, alpha: 1 }
       : worstMargin < 15 ? { border: t.amberFg, lineWidth: 1.8, alpha: 1 } : { border: t.passFg, lineWidth: 1.6, alpha: 1 };
   }
-  if (opts.blinkChanged) return { border: t.amberFg, lineWidth: 1.4, alpha: 0.72 };
+  if (opts.blinkChanged) return { border: t.accent, lineWidth: 1.4, alpha: 0.72 };
   if (hasFail) return { border: t.failFg, lineWidth: 1.15, alpha: 0.45 };
-  if (opts.isUpstream) return { border: t.amberFg, lineWidth: 1.25, alpha: 0.6 };
-  if (opts.isDownstream) return { border: t.accent, lineWidth: 1.25, alpha: 0.6 };
+  if (opts.isUpstream || opts.isDownstream) return { border: t.accent, lineWidth: 1.2, alpha: 0.55 };
   return { border: t.cardBorder, lineWidth: 1, alpha: 1 };
 }
 
@@ -275,7 +274,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       ctx.save(); ctx.beginPath(); ctx.rect(bx + 2, by + 59, bw - 4, bh - 101); ctx.clip();
       ctx.fillStyle = theme.bg; ctx.fillRect(bx + 2, by + 59, bw - 4, bh - 101);
       ctx.translate(bx + 40 - minX, by + 72 - minY);
-      renderCanvas(ctx, bw, bh, { ...state, snap: sn, baselineSnap: idx > 0 ? baseSnap : null, blinkActive: false, deltaAlpha: idx > 0 ? 0.9 : 0, conceptBoardMode: false, hideSharedRefs: true, camera: { x: 0, y: 0, zoom: 1 }, selectedCardIds: new Set(), hoveredCardId: null, showMinimap: false, pieMenu: null, probe: null });
+      renderCanvas(ctx, bw, bh, { ...state, snap: sn, baselineSnap: idx > 0 ? baseSnap : null, blinkActive: false, deltaAlpha: idx > 0 ? 0.9 : 0, conceptBoardMode: false, hideSharedRefs: true, impact: null, editingSketchCardId: null, xrayModifierGroupId: null, camera: { x: 0, y: 0, zoom: 1 }, selectedCardIds: new Set(), hoveredCardId: null, showMinimap: false, pieMenu: null, probe: null });
       ctx.restore();
       // Proportional stacked budget bar at artboard bottom
       if (bSym && totals[idx] > 0) {
@@ -415,8 +414,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
     ctx.globalAlpha = editSk ? (isDirectEditLink ? 0.95 : 0.14) : dimByFocus || dimByTag ? 0.1 : link.muted ? 0.25 : isHover1Hop ? 0.98 : (hoverId !== null && !isHighlighted) ? 0.28 : baseAlpha;
     const isErr = Boolean(le && ERR_LINK_STATUS.has(le.status));
     const subCol = !isProvenance && fromCard.tags.length ? subsystemAccent(fromCard.tags) : theme.linkDefault;
-    const stroke = isLinkSelected ? theme.ink : isDirectEditLink ? "#38bdf8" : isErr ? theme.failFg : isStale ? theme.amberFg : isUpLink ? theme.amberFg
-      : isDownLink ? theme.accent : isHover1Hop ? (toCard.id === hoverId ? theme.amberFg : subCol) : isProvenance ? theme.inkSubtle : subCol;
+    const stroke = isLinkSelected ? theme.ink : isDirectEditLink ? theme.accent : isErr ? theme.failFg : isStale ? theme.amberFg : isProvenance ? theme.inkSubtle : subCol;
     ctx.strokeStyle = stroke;
     const fm = flowMag.get(link.id), fUnit = link.from.anchor === "symbol" ? ((snap.cards[link.from.cardId]?.symbols[link.from.symbol]?.value as { unit?: string } | undefined)?.unit ?? "") : "";
     const fMax = unitMaxMag.get(fUnit) ?? 0;
@@ -446,7 +444,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, width: number, heigh
       ctx.stroke(); midpoint = { x: busX, y: (start.y + end.y) * 0.5 };
     }
     const shouldPulse = !isProvenance && !link.muted && !dimByFocus && !dimByTag && (!editSk || isDirectEditLink) && (fm === undefined || fm > 1e-9);
-    if (shouldPulse) drawSignalPulse(ctx, isErr ? theme.failFg : isUpLink || (hoverId && toCard.id === hoverId) ? theme.amberFg : stroke, theme.ink, lod, camera.zoom, state.nowMs ?? 0);
+    if (shouldPulse) drawSignalPulse(ctx, isErr ? theme.failFg : stroke, theme.ink, lod, camera.zoom, state.nowMs ?? 0);
     ctx.setLineDash([]);
     if (lod === 0 || isHighlighted || (lod === 1 && isCrossSubsystem)) {
       const s = lod === 0 ? 1 : 1 / camera.zoom;
@@ -711,7 +709,7 @@ function drawSubsystemChip(
   ctx.restore();
   drawCardShell(ctx, x, y, w, h, R, t.cardHeaderBg, isSelected, t);
   roundRect(ctx, x, y, w, h, R);
-  ctx.strokeStyle = isSelected ? t.cardSelectedBorder : hasFail ? t.failFg : isUpstream ? t.amberFg : isDownstream ? t.accent : t.cardBorder;
+  ctx.strokeStyle = isSelected ? t.cardSelectedBorder : hasFail ? t.failFg : isUpstream || isDownstream ? t.accent : t.cardBorder;
   ctx.lineWidth = isSelected ? 1.6 : 1.25; ctx.stroke();
   if (isSelected) drawCornerReticle(ctx, x, y, w, h, R, t.cardSelectedBorder);
   let rightCursor = x + w - 10;
